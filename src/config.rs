@@ -15,7 +15,7 @@
 //!   "platform": "youtube",
 //!   "options": { "tray": true, ... },
 //!   "shortcuts": { "mediaKeys": true },
-//!   "youtube": { "lastUrl": "...", "adblock": true },
+//!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true },
 //!   "twitch": { "lastUrl": "..." }
 //! }
 //! ```
@@ -211,13 +211,18 @@ pub struct YouTubeConfig {
     /// loading, try setting this to `false`.
     pub adblock: bool,
 
+    /// Run the bundled ImprovedTube browser extension on YouTube (see
+    /// src/extensions.rs). Its own settings are changed in its settings
+    /// window (menu bar → ImprovedTube), not here.
+    pub improved_tube: bool,
+
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Default for YouTubeConfig {
     fn default() -> Self {
-        Self { last_url: String::new(), adblock: true, extra: Map::new() }
+        Self { last_url: String::new(), adblock: true, improved_tube: true, extra: Map::new() }
     }
 }
 
@@ -336,6 +341,7 @@ mod tests {
         assert_eq!(json["options"]["closeToTray"], false);
         assert_eq!(json["shortcuts"]["mediaKeys"], true);
         assert_eq!(json["youtube"]["adblock"], true);
+        assert_eq!(json["youtube"]["improvedTube"], true);
     }
 
     #[test]

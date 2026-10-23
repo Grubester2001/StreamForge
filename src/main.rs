@@ -10,7 +10,8 @@
 //! | Page → Rust messages                      | [`bridge`] + `platform/*/bridge.js` |
 //! | Rust → page player commands               | [`player`]                     |
 //! | Settings file                             | [`config`]                     |
-//! | Menu bar (switch site)                    | [`menu_bar`]                   |
+//! | Menu bar (switch site, extension settings)| [`menu_bar`]                   |
+//! | Bundled browser extensions (ImprovedTube) | [`extensions`]                 |
 //! | Tray icon / media keys / single instance  | [`tray`], [`media_keys`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
@@ -29,6 +30,7 @@
 
 mod bridge;
 mod config;
+mod extensions;
 mod instance;
 mod media_keys;
 mod menu_bar;
@@ -41,11 +43,12 @@ use bridge::{BridgeMessage, MediaInfo};
 use config::Config;
 use global_hotkey::GlobalHotKeyEvent;
 use media_keys::MediaKeys;
-use menu_bar::MenuBar;
+use menu_bar::{MenuBar, MenuBarAction};
 use platform::Platform;
 use player::PlayerCommand;
+use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::{Fullscreen, Window};
 use tray::{Tray, TrayAction};
 use tray_icon::menu::MenuEvent;
@@ -60,6 +63,10 @@ const RESTARTED_FLAG: &str = "--restarted";
 /// not be secure" on sign-in.
 const OVERRIDE_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.152 Safari/537.36";
+
+/// The first page waits this long at most for the bundled extensions to be
+/// installed (so their scripts run on it) before loading anyway.
+const EXTENSION_WAIT: Duration = Duration::from_secs(5);
 
 /// Everything that can wake up the main event loop besides window events.
 #[derive(Debug)]
@@ -78,6 +85,8 @@ enum UserEvent {
     LoadUrl(String),
     /// The page title changed.
     TitleChanged(String),
+    /// WebView2 finished installing (or removing) the bundled extensions.
+    ExtensionsReady(extensions::SyncResult),
 }
 
 /// What is playing, as last reported by the page.
@@ -132,19 +141,37 @@ fn main() {
     // ---- 3. Window + web view -------------------------------------------------
     let window = window::create(&event_loop, &cfg);
     // Before the web view, so the view is laid out below the bar.
-    let menu_bar = MenuBar::new(&window);
+    let menu_bar = MenuBar::new(&window, cfg.youtube.improved_tube);
 
     // A URL on the command line (e.g. from a shortcut) wins over the config.
     let start_url = url_from_args(&args).unwrap_or_else(|| cfg.start_url());
 
-    // WebView2 keeps cookies (your sign-ins), cache, etc. in this folder.
-    let data_dir = dirs::data_local_dir()
-        .unwrap_or_else(|| ".".into())
-        .join(config::APP_DIR_NAME)
-        .join("webview");
-    let mut web_context = WebContext::new(Some(data_dir));
-    let webview = create_webview_with_retry(&window, &cfg, &start_url, &proxy, &mut web_context);
+    let app_data = dirs::data_local_dir().unwrap_or_else(|| ".".into()).join(config::APP_DIR_NAME);
+
+    // ImprovedTube: unpack the embedded copy (only rewritten when it changed).
+    let improvedtube = if cfg.youtube.improved_tube {
+        extensions::unpack(&app_data.join("extensions"), extensions::IMPROVEDTUBE_DIR)
+            .map_err(|e| eprintln!("[extensions] could not unpack ImprovedTube: {e}"))
+            .ok()
+    } else {
+        None
+    };
+
+    // WebView2 keeps cookies (your sign-ins), cache, installed extensions,
+    // etc. in this folder.
+    let mut web_context = WebContext::new(Some(app_data.join("webview")));
+    // With an extension to install, the first page waits for it (see
+    // `pending_start` below), so its content scripts run on that page too.
+    let defer_start = improvedtube.is_some();
+    let first_url = (!defer_start).then_some(start_url.as_str());
+    let webview = create_webview_with_retry(&window, &cfg, first_url, &proxy, &mut web_context);
     restore_zoom(&webview, &cfg);
+    {
+        let p = proxy.clone();
+        extensions::sync(&webview, improvedtube.as_ref(), move |result| {
+            let _ = p.send_event(UserEvent::ExtensionsReady(result));
+        });
+    }
 
     if cfg.options.app_visible {
         window.set_visible(true);
@@ -169,8 +196,13 @@ fn main() {
     // handler does not just hide the window.
     let mut quitting = false;
     let mut now = NowPlaying { platform: cfg.platform(), media: None, paused: true };
+    // The start page, while it waits for extensions (until the deadline).
+    let mut pending_start = defer_start.then(|| (start_url.clone(), Instant::now() + EXTENSION_WAIT));
+    // ImprovedTube's id once installed, and its settings window when open.
+    let mut improvedtube_id: Option<String> = None;
+    let mut settings: Option<(Window, WebView)> = None;
 
-    event_loop.run(move |event, _target, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         match event {
             Event::NewEvents(StartCause::Init) => {}
 
@@ -193,6 +225,14 @@ fn main() {
                 }
                 _ => {}
             },
+
+            // The settings window only needs closing; dropping it destroys
+            // its web view too.
+            Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. }
+                if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) =>
+            {
+                settings = None;
+            }
 
             // ---------------- our own events ----------------
             Event::UserEvent(user_event) => match user_event {
@@ -224,9 +264,20 @@ fn main() {
                 UserEvent::TrayIcon(_) => {}
 
                 UserEvent::Menu(event) => {
-                    // Menu bar: open that site. Otherwise it is a tray entry.
-                    if let Some(platform) = menu_bar.as_ref().and_then(|b| b.platform_for(&event)) {
-                        load_url(&webview, platform.home_url());
+                    // Menu bar entries first; otherwise it is a tray entry.
+                    if let Some(action) = menu_bar.as_ref().and_then(|b| b.action_for(&event)) {
+                        match action {
+                            MenuBarAction::Open(platform) => load_url(&webview, platform.home_url()),
+                            MenuBarAction::ImprovedTubeSettings => {
+                                if let Some((w, _)) = &settings {
+                                    show_window(w);
+                                } else if let Some(id) = &improvedtube_id {
+                                    settings = open_settings(target, id, &cfg, &proxy, &mut web_context);
+                                } else {
+                                    eprintln!("[extensions] ImprovedTube is not installed (see the log above)");
+                                }
+                            }
+                        }
                     } else {
                         match tray.as_ref().and_then(|t| t.action_for_menu(&event)) {
                             Some(TrayAction::PlayPause) => run_command(&PlayerCommand::PlayPause, &webview),
@@ -274,6 +325,15 @@ fn main() {
                     window.set_title(&title);
                 }
                 UserEvent::TitleChanged(_) => {}
+
+                UserEvent::ExtensionsReady(result) => {
+                    if let extensions::SyncResult::Installed(id) = result {
+                        improvedtube_id = Some(id);
+                    }
+                    if let Some((url, _)) = pending_start.take() {
+                        load_url(&webview, &url);
+                    }
+                }
             },
 
             Event::LoopDestroyed => save_now(&mut saver, &window, &webview, &mut cfg),
@@ -285,8 +345,17 @@ fn main() {
         if saver.take_due() {
             save_now(&mut saver, &window, &webview, &mut cfg);
         }
+        // Extensions took too long (or their callback never came): load the
+        // start page without waiting any longer.
+        if pending_start.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline)
+            && let Some((url, _)) = pending_start.take()
+        {
+            eprintln!("[extensions] not ready after {EXTENSION_WAIT:?}; loading the page anyway");
+            load_url(&webview, &url);
+        }
         if *control_flow != ControlFlow::Exit {
-            *control_flow = match saver.deadline() {
+            let deadline = [saver.deadline(), pending_start.as_ref().map(|(_, d)| *d)].into_iter().flatten().min();
+            *control_flow = match deadline {
                 Some(deadline) => ControlFlow::WaitUntil(deadline),
                 None => ControlFlow::Wait,
             };
@@ -305,7 +374,7 @@ fn main() {
 fn create_webview_with_retry(
     window: &Window,
     cfg: &Config,
-    start_url: &str,
+    start_url: Option<&str>,
     proxy: &EventLoopProxy<UserEvent>,
     web_context: &mut WebContext,
 ) -> WebView {
@@ -330,19 +399,22 @@ fn create_webview_with_retry(
     }
 }
 
-/// Create the web view inside `window`.
+/// Create the main web view inside `window`. Without a `start_url` it
+/// stays blank until something calls `load_url`.
 fn build_webview(
     window: &Window,
     cfg: &Config,
-    start_url: &str,
+    start_url: Option<&str>,
     proxy: &EventLoopProxy<UserEvent>,
     web_context: &mut WebContext,
 ) -> wry::Result<WebView> {
     let ipc_proxy = proxy.clone();
-    let new_window_proxy = proxy.clone();
     let title_proxy = proxy.clone();
 
-    let mut builder = WebViewBuilder::new_with_web_context(web_context).with_url(start_url);
+    let mut builder = with_shared_settings(WebViewBuilder::new_with_web_context(web_context), cfg, proxy);
+    if let Some(url) = start_url {
+        builder = builder.with_url(url);
+    }
 
     // Scripts of *every* platform: each one checks the page's host first, so
     // only the right one activates, and switching site needs no rebuild.
@@ -353,14 +425,8 @@ fn build_webview(
     }
 
     builder = builder
-        // Dark, like both sites' players, so there is no white flash.
-        .with_background_color((15, 15, 15, 255))
         // Let a resumed video start without a click.
         .with_autoplay(true)
-        // Right-click > Inspect only in debug builds.
-        .with_devtools(cfg!(debug_assertions))
-        // Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0 and pinch-to-zoom.
-        .with_hotkeys_zoom(true)
         // JS -> Rust messages. Only trusted from a platform's own pages,
         // not from sign-in pages, ads or other frames.
         .with_ipc_handler(move |req| {
@@ -377,8 +443,32 @@ fn build_webview(
             }
             Route::Block => false,
         })
-        // `target="_blank"` links and `window.open`: never open a second
-        // window. Our own sites load in this one, others in the browser.
+        .with_document_title_changed_handler(move |title| {
+            let _ = title_proxy.send_event(UserEvent::TitleChanged(title));
+        });
+
+    builder.build(window)
+}
+
+/// Settings every web view of the app shares. The browser switches and the
+/// extensions flag are *environment* options: WebView2 refuses a second web
+/// view on the same data folder whose options differ, so the main view and
+/// the settings window must get exactly the same ones.
+fn with_shared_settings<'a>(
+    mut builder: WebViewBuilder<'a>,
+    cfg: &Config,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> WebViewBuilder<'a> {
+    let new_window_proxy = proxy.clone();
+    builder = builder
+        // Dark, like both sites' players, so there is no white flash.
+        .with_background_color((15, 15, 15, 255))
+        // Right-click > Inspect only in debug builds.
+        .with_devtools(cfg!(debug_assertions))
+        // Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0 and pinch-to-zoom.
+        .with_hotkeys_zoom(true)
+        // `target="_blank"` links and `window.open`: never open another
+        // window. Our own sites load in the main one, others in the browser.
         .with_new_window_req_handler(move |url, _features| {
             match route(&url) {
                 Route::InApp => {
@@ -388,9 +478,6 @@ fn build_webview(
                 Route::Block => {}
             }
             NewWindowResponse::Deny
-        })
-        .with_document_title_changed_handler(move |title| {
-            let _ = title_proxy.send_event(UserEvent::TitleChanged(title));
         });
 
     if cfg.options.override_user_agent {
@@ -400,12 +487,61 @@ fn build_webview(
     #[cfg(windows)]
     {
         use wry::WebViewBuilderExtWindows;
+        // Always on, even when ImprovedTube is off, so the environment
+        // options never change between runs or between web views.
+        builder = builder.with_browser_extensions_enabled(true);
         if let Some(args) = browser_args(cfg) {
             builder = builder.with_additional_browser_args(args);
         }
     }
+    builder
+}
 
-    builder.build(window)
+/// Open ImprovedTube's settings page (its toolbar popup in Chrome) in a
+/// small window of its own. Same profile as the main view, so settings
+/// changes reach the YouTube page right away through `chrome.storage`.
+fn open_settings(
+    target: &EventLoopWindowTarget<UserEvent>,
+    extension_id: &str,
+    cfg: &Config,
+    proxy: &EventLoopProxy<UserEvent>,
+    web_context: &mut WebContext,
+) -> Option<(Window, WebView)> {
+    // ImprovedTube's settings are a fixed 320 x 584 panel (its popup in
+    // Chrome; its CSS caps `body` at that size even in a tab), so the
+    // window is made exactly that size.
+    let settings_window = window::create_secondary(target, "ImprovedTube settings", 320.0, 584.0)?;
+    let page = extensions::page_url(extension_id, extensions::IMPROVEDTUBE_SETTINGS_PAGE);
+    let own_origin = extensions::page_url(extension_id, "");
+    let nav_proxy = proxy.clone();
+    let built = with_shared_settings(WebViewBuilder::new_with_web_context(web_context), cfg, proxy)
+        .with_url(&page)
+        // Its own pages stay here; a YouTube link opens in the main window,
+        // anything else in the browser.
+        .with_navigation_handler(move |url| {
+            if url.starts_with(&own_origin) {
+                return true;
+            }
+            match route(&url) {
+                Route::InApp => {
+                    let _ = nav_proxy.send_event(UserEvent::LoadUrl(url));
+                }
+                Route::External => open_external(&url),
+                Route::Block => {}
+            }
+            false
+        })
+        .build(&settings_window);
+    match built {
+        Ok(view) => {
+            settings_window.set_visible(true);
+            Some((settings_window, view))
+        }
+        Err(e) => {
+            eprintln!("[extensions] could not open the ImprovedTube settings: {e}");
+            None
+        }
+    }
 }
 
 /// Extra Chromium switches for WebView2 (Windows only). Setting any

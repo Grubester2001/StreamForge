@@ -44,6 +44,26 @@ pub fn create<T: 'static>(target: &EventLoopWindowTarget<T>, cfg: &Config) -> Wi
     window
 }
 
+/// A small fixed-size extra window (e.g. ImprovedTube's settings), with the
+/// app icon. Created hidden; the caller shows it once its content exists.
+pub fn create_secondary<T: 'static>(
+    target: &EventLoopWindowTarget<T>,
+    title: &str,
+    width: f64,
+    height: f64,
+) -> Option<Window> {
+    WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(LogicalSize::new(width, height))
+        .with_resizable(false)
+        .with_maximizable(false)
+        .with_window_icon(load_icon())
+        .with_visible(false)
+        .build(target)
+        .map_err(|e| eprintln!("[window] could not create {title:?}: {e}"))
+        .ok()
+}
+
 /// The app icon, embedded into the binary at compile time.
 fn load_icon() -> Option<Icon> {
     let img = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();

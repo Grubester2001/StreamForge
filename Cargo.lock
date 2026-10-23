@@ -21,6 +21,8 @@ dependencies = [
  "tao",
  "tray-icon",
  "url",
+ "webview2-com",
+ "windows",
  "winresource",
  "wry",
 ]

@@ -10,7 +10,8 @@ cargo test           # unit tests (config, platforms, bridge, link routing, ...)
 ```
 
 Requires Windows 10/11 with the WebView2 Runtime (preinstalled on Windows 11).
-The finished program is `target\release\ai_youtube_twitch.exe` (about 2 MB).
+The finished program is `target\release\ai_youtube_twitch.exe` (about 5 MB,
+with the bundled ImprovedTube extension inside).
 
 ## Features
 
@@ -30,6 +31,12 @@ The finished program is `target\release\ai_youtube_twitch.exe` (about 2 MB).
   instead, with **audio still playing**; then use the tray's Quit to exit.
 - **YouTube ad blocking** (on by default), ported from ai_youtube_music: removes the
   ad entries from YouTube's player data so the player never schedules them.
+- **ImprovedTube** (on by default): the
+  [ImprovedTube](https://github.com/code-charity/youtube) browser extension
+  runs on YouTube, unmodified, as it does in Chrome or Edge. Its buttons
+  appear under the player, and **menu bar → ImprovedTube** opens its
+  settings (themes, player, shortcuts, playlist, channel, blocklist, ...).
+  See [ImprovedTube](#improvedtube) below.
 - **Media keys** (Play/Pause, Next, Previous) work system-wide.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
@@ -74,7 +81,8 @@ changes are overwritten when the app saves on exit.
   "shortcuts": { "mediaKeys": true },
   "youtube": {
     "lastUrl": "https://www.youtube.com/watch?v=...",  // updated automatically
-    "adblock": true                  // strip ads from YouTube's player data
+    "adblock": true,                 // strip ads from YouTube's player data
+    "improvedTube": true             // run the bundled ImprovedTube extension
   },
   "twitch": {
     "lastUrl": "https://www.twitch.tv/somechannel"     // updated automatically
@@ -82,8 +90,34 @@ changes are overwritten when the app saves on exit.
 }
 ```
 
-Login cookies and the WebView2 cache live in
+Login cookies, the WebView2 cache and ImprovedTube's own settings live in
 `%LOCALAPPDATA%\ai_youtube_twitch\webview`.
+
+## ImprovedTube
+
+The extension's files live in [extensions/improvedtube](extensions/improvedtube)
+and are compiled into the `.exe` (see [build.rs](build.rs)). On first run,
+and whenever those files change, the app unpacks them to
+`%LOCALAPPDATA%\ai_youtube_twitch\extensions\improvedtube` and installs them
+into WebView2 ([src/extensions.rs](src/extensions.rs)). The extension runs
+exactly as in a browser: its content scripts on youtube.com, its background
+service worker, and its settings page, which opens in a small window from
+the menu bar. Changes made there apply to the YouTube page immediately.
+
+- **Turning it off**: quit the app, set `"improvedTube": false`, restart.
+  The extension is *disabled*, not removed, so its settings come back
+  when you turn it on again.
+- **Updating it**: download the repository again and replace the files in
+  `extensions/improvedtube` (see [extensions/README.md](extensions/README.md)),
+  then rebuild. The app reinstalls it on the next start and keeps its
+  settings.
+- **Not available in WebView2**: the toolbar button and its right-click
+  menu (there is no toolbar; the menu bar entry replaces it), the side
+  panel, and **exporting settings to a file** (WebView2 has no `downloads`
+  API). Everything that runs on the YouTube page works.
+- **License**: ImprovedTube's own license applies to the files in
+  `extensions/improvedtube` (see its `LICENSE`; contributions are under GNU
+  AGPL-3.0). Keep that in mind if you distribute the app.
 
 ## How it works
 
@@ -121,7 +155,9 @@ config code never need to know which site is open.
 | [src/player.rs](src/player.rs) | Rust → page commands (`play`, `togglePlay`, `next`, `seekBy`, ...) |
 | [src/config.rs](src/config.rs) | settings file |
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
-| [src/menu_bar.rs](src/menu_bar.rs) | the YouTube / Twitch menu bar |
+| [src/menu_bar.rs](src/menu_bar.rs) | the YouTube / Twitch / ImprovedTube menu bar |
+| [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled ImprovedTube extension |
+| [extensions/improvedtube/](extensions/improvedtube) | ImprovedTube's files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
 
 To add another site, follow the steps at the top of

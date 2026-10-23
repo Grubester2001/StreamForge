@@ -24,6 +24,12 @@ open = "5.4.4"
 # Only used to decode the embedded icon PNGs.
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 
+# WebView2 COM interfaces for installing the bundled browser extensions
+# (src/extensions.rs). Same versions wry itself uses.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39.1"
+windows = "0.62.2"
+
 # Smaller, optimised release binary.
 [profile.release]
 strip = true
