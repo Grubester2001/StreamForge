@@ -1,0 +1,200 @@
+//! The streaming sites this app can show, and everything that differs
+//! between them.
+//!
+//! The rest of the app never talks to a site directly; it goes through two
+//! platform-neutral contracts:
+//!
+//! * **Rust → page:** [`crate::player::PlayerCommand`] becomes
+//!   `window.__appBridge.run("<command>", ...args)`. Each platform's
+//!   `bridge.js` implements the same command names (`play`, `pause`,
+//!   `togglePlay`, `next`, `previous`, `seekBy`, `setVolume`, `toggleMute`).
+//!   A command that makes no sense on a site (e.g. `seekBy` on a live
+//!   stream) is simply a no-op there.
+//! * **Page → Rust:** every `bridge.js` posts the same JSON messages,
+//!   [`crate::bridge::BridgeMessage`] (`ready`, `media-changed`,
+//!   `play-state`, `fullscreen`).
+//!
+//! ## Adding another site
+//! 1. Add it to [`Platform`] and [`Platform::ALL`], and fill in each `match`
+//!    below.
+//! 2. Write `src/platform/<site>/bridge.js` implementing the command names
+//!    above and posting the same messages. Return it from
+//!    [`Platform::init_scripts`].
+//! 3. Add a section to [`crate::config::Config`] for its settings and
+//!    resume URL, and handle it in [`crate::config::Config::last_url_mut`].
+//!
+//! The menu bar and tray list every entry of [`Platform::ALL`] automatically.
+//!
+//! Because every init script checks `location.hostname` before doing
+//! anything, the web view registers the scripts of **all** platforms at
+//! once (see `build_webview` in main.rs). Switching platform is then just a
+//! navigation; no web view rebuild is needed.
+
+use crate::config::Config;
+
+/// A streaming site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    YouTube,
+    Twitch,
+}
+
+impl Platform {
+    /// Every supported platform, in menu order.
+    pub const ALL: &[Platform] = &[Platform::YouTube, Platform::Twitch];
+
+    /// Stable id used in config.json (`"platform": "youtube"`).
+    pub fn id(self) -> &'static str {
+        match self {
+            Platform::YouTube => "youtube",
+            Platform::Twitch => "twitch",
+        }
+    }
+
+    /// Human-readable name, for menus and the tray tooltip.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Platform::YouTube => "YouTube",
+            Platform::Twitch => "Twitch",
+        }
+    }
+
+    /// Inverse of [`Platform::id`].
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|p| p.id().eq_ignore_ascii_case(id))
+    }
+
+    /// The page shown when nothing else is requested.
+    pub fn home_url(self) -> &'static str {
+        match self {
+            Platform::YouTube => "https://www.youtube.com/",
+            Platform::Twitch => "https://www.twitch.tv/",
+        }
+    }
+
+    /// True if pages on `host` run this platform's bridge.js, so their IPC
+    /// messages can be trusted. Deliberately narrow: other sites' sign-in
+    /// pages and ads are excluded.
+    pub fn owns_host(self, host: &str) -> bool {
+        match self {
+            Platform::YouTube => is_domain_or_subdomain(host, "youtube.com"),
+            // www.twitch.tv, m.twitch.tv, clips.twitch.tv, and the sign-in
+            // pages id.twitch.tv / passport.twitch.tv.
+            Platform::Twitch => is_domain_or_subdomain(host, "twitch.tv"),
+        }
+    }
+
+    /// True if a top-level navigation to `host` should stay inside the app.
+    /// Wider than [`Platform::owns_host`] because signing in visits other
+    /// sites. Everything else opens in the default browser.
+    pub fn allows_navigation(self, host: &str) -> bool {
+        if self.owns_host(host) {
+            return true;
+        }
+        match self {
+            // youtu.be short links, plus Google sign-in, which hops between
+            // accounts.google.com, accounts.youtube.com and sometimes a
+            // country domain such as www.google.co.uk.
+            Platform::YouTube => is_domain_or_subdomain(host, "youtu.be") || is_google_domain(host),
+            // Twitch signs in on its own subdomains (covered above).
+            Platform::Twitch => false,
+        }
+    }
+
+    /// Scripts injected into every document before the page's own scripts.
+    /// Each one must return early on hosts it is not meant for.
+    pub fn init_scripts(self, cfg: &Config) -> Vec<String> {
+        match self {
+            Platform::YouTube => {
+                let mut scripts = Vec::new();
+                // Ad pruning goes first so it is in place before YouTube's
+                // scripts parse any player data.
+                if cfg.youtube.adblock {
+                    scripts.push(include_str!("youtube/adblock.js").to_owned());
+                }
+                scripts.push(include_str!("youtube/bridge.js").to_owned());
+                scripts
+            }
+            Platform::Twitch => vec![include_str!("twitch/bridge.js").to_owned()],
+        }
+    }
+}
+
+/// The platform whose bridge runs on `host`, if any.
+pub fn owner_of(host: &str) -> Option<Platform> {
+    Platform::ALL.iter().copied().find(|p| p.owns_host(host))
+}
+
+/// The platform that may show a page on `host` in the app, if any.
+pub fn allowing(host: &str) -> Option<Platform> {
+    Platform::ALL.iter().copied().find(|p| p.allows_navigation(host))
+}
+
+/// `host` is `domain` itself or ends in `.domain` (so `evil-youtube.com`
+/// does not match `youtube.com`).
+fn is_domain_or_subdomain(host: &str, domain: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
+}
+
+/// `google.com`, `*.google.com`, and country domains like `google.de`,
+/// `www.google.co.uk` or `google.com.au`.
+fn is_google_domain(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    let labels: Vec<&str> = host.split('.').collect();
+    let Some(pos) = labels.iter().position(|l| *l == "google") else { return false };
+    match &labels[pos + 1..] {
+        [tld] => tld.chars().all(|c| c.is_ascii_alphabetic()),
+        [second, tld] => matches!(*second, "co" | "com") && tld.len() == 2,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn youtube_hosts() {
+        let yt = Platform::YouTube;
+        assert!(yt.owns_host("www.youtube.com"));
+        assert!(yt.owns_host("m.youtube.com"));
+        assert!(yt.owns_host("youtube.com"));
+        assert!(!yt.owns_host("evil-youtube.com"));
+        assert!(!yt.owns_host("youtube.com.evil.net"));
+        assert!(!yt.owns_host("accounts.google.com"));
+    }
+
+    #[test]
+    fn twitch_hosts() {
+        let tw = Platform::Twitch;
+        assert!(tw.owns_host("www.twitch.tv"));
+        assert!(tw.owns_host("clips.twitch.tv"));
+        assert!(tw.owns_host("id.twitch.tv"));
+        assert!(!tw.owns_host("nottwitch.tv"));
+        assert!(!tw.owns_host("www.youtube.com"));
+        assert_eq!(owner_of("www.twitch.tv"), Some(Platform::Twitch));
+        assert_eq!(owner_of("www.youtube.com"), Some(Platform::YouTube));
+    }
+
+    #[test]
+    fn sign_in_stays_in_app() {
+        assert_eq!(allowing("accounts.google.com"), Some(Platform::YouTube));
+        assert_eq!(allowing("www.google.co.uk"), Some(Platform::YouTube));
+        assert_eq!(allowing("google.de"), Some(Platform::YouTube));
+        assert_eq!(allowing("youtu.be"), Some(Platform::YouTube));
+        assert_eq!(allowing("passport.twitch.tv"), Some(Platform::Twitch));
+        assert_eq!(allowing("github.com"), None);
+        assert_eq!(allowing("google.evil.com"), None);
+        assert_eq!(allowing("notgoogle.com"), None);
+    }
+
+    #[test]
+    fn ids_round_trip() {
+        for p in Platform::ALL {
+            assert_eq!(Platform::from_id(p.id()), Some(*p));
+        }
+        assert_eq!(Platform::from_id("YouTube"), Some(Platform::YouTube));
+        assert_eq!(Platform::from_id("myspace"), None);
+    }
+}
