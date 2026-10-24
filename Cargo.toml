@@ -1,6 +1,6 @@
 [package]
 name = "ai_youtube_twitch"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Desktop YouTube video player (Twitch live streams planned), built on the ai_youtube_music architecture"
 
