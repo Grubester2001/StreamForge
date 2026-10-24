@@ -26,6 +26,25 @@ pub enum BridgeMessage {
     /// The page entered or left HTML fullscreen (the player's fullscreen
     /// button, `f`, Esc, double-click). The native window follows.
     Fullscreen { on: bool },
+
+    /// Twitch only (platform/twitch/adblock.js): headers of Twitch's own
+    /// API requests, for the ad blocker's backup-stream requests. Only the
+    /// values that changed are sent.
+    TwitchSession(TwitchSession),
+
+    /// Twitch only: the ad blocker reloaded the player.
+    TwitchPlayerReloaded,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TwitchSession {
+    pub client_id: Option<String>,
+    pub device_id: Option<String>,
+    pub client_version: Option<String>,
+    pub client_session: Option<String>,
+    pub client_integrity: Option<String>,
+    pub authorization: Option<String>,
 }
 
 /// What is playing. Platform-neutral: "channel" is the YouTube uploader or,
@@ -77,6 +96,17 @@ mod tests {
         .unwrap();
         assert!(matches!(msg, BridgeMessage::MediaChanged { media: Some(m) }
             if m.id == "abc" && m.duration_seconds == Some(61.5)));
+    }
+
+    #[test]
+    fn parses_twitch_messages() {
+        let msg = BridgeMessage::parse(r#"{"type":"twitch-session","deviceId":"abc","clientVersion":"v1"}"#).unwrap();
+        assert!(matches!(msg, BridgeMessage::TwitchSession(s)
+            if s.device_id.as_deref() == Some("abc") && s.authorization.is_none()));
+        assert!(matches!(
+            BridgeMessage::parse(r#"{"type":"twitch-player-reloaded"}"#).unwrap(),
+            BridgeMessage::TwitchPlayerReloaded
+        ));
     }
 
     #[test]

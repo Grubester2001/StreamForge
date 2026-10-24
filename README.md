@@ -31,10 +31,16 @@ with the bundled ImprovedTube extension inside).
   instead, with **audio still playing**; then use the tray's Quit to exit.
 - **YouTube ad blocking** (on by default), ported from ai_youtube_music: removes the
   ad entries from YouTube's player data so the player never schedules them.
+- **Twitch ad blocking** (on by default; **menu bar → Settings → Block
+  Twitch ads** switches it live): a Rust port of
+  [TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions)'
+  `vaft` script. When an ad starts, the stream is swapped for an ad-free
+  copy, and a "Blocking ads" notice shows over the player. See
+  [Twitch ad blocking](#twitch-ad-blocking) below.
 - **ImprovedTube** (on by default): the
   [ImprovedTube](https://github.com/code-charity/youtube) browser extension
   runs on YouTube, unmodified, as it does in Chrome or Edge. Its buttons
-  appear under the player, and **menu bar → ImprovedTube** opens its
+  appear under the player, and **Settings → ImprovedTube…** opens its
   settings (themes, player, shortcuts, playlist, channel, blocklist, ...).
   See [ImprovedTube](#improvedtube) below.
 - **Media keys** (Play/Pause, Next, Previous) work system-wide.
@@ -85,13 +91,65 @@ changes are overwritten when the app saves on exit.
     "improvedTube": true             // run the bundled ImprovedTube extension
   },
   "twitch": {
-    "lastUrl": "https://www.twitch.tv/somechannel"     // updated automatically
+    "lastUrl": "https://www.twitch.tv/somechannel",    // updated automatically
+    "adblock": {
+      "enabled": true,                                  // also: menu bar → Settings
+      "backupPlayerTypes": ["embed", "popout", "autoplay"],
+      "fallbackPlayerType": "embed",
+      "forceAccessTokenPlayerType": "popout",
+      "reloadPlayerAfterAd": true,
+      "adStripping": true,
+      "playerBufferingFix": true
+      // ...and the rest of the script's settings, see below
+    }
   }
 }
 ```
 
 Login cookies, the WebView2 cache and ImprovedTube's own settings live in
 `%LOCALAPPDATA%\ai_youtube_twitch\webview`.
+
+## Twitch ad blocking
+
+A port of TwitchAdSolutions' `vaft` user script (version 37.0.0). Twitch
+inserts ads into the video stream on its servers, so they cannot be
+filtered out of the page like YouTube's. Instead:
+
+1. Twitch's video player fetches *playlists* (lists of 2-second video
+   segments) every couple of seconds. The app intercepts those requests in
+   WebView2 and answers them itself, from Rust.
+2. When a playlist contains an ad, Rust asks Twitch for the same stream as
+   a different kind of player (`embed`, `popout`, `autoplay`), which Twitch
+   usually serves without ads, and gives the player that playlist instead.
+3. Ad segments that still get through are answered with a blank video.
+4. When the ad ends, the player is reloaded back onto the normal stream.
+
+| File | Ports |
+|---|---|
+| [src/twitch_adblock/engine.rs](src/twitch_adblock/engine.rs) | `processM3U8`, the master-playlist hook, `getAccessToken`, the backup-stream loop |
+| [src/twitch_adblock/m3u8.rs](src/twitch_adblock/m3u8.rs) | `parseAttributes`, `stripAdSegments`, `getStreamUrlForResolution`, server time, the HEVC swap (unit-tested) |
+| [src/twitch_adblock/options.rs](src/twitch_adblock/options.rs) | `declareOptions`: every setting, with its original name and default |
+| [src/twitch_adblock/webview.rs](src/twitch_adblock/webview.rs) | replaces the script's Web Worker hijack: WebView2 request interception |
+| [src/platform/twitch/adblock.js](src/platform/twitch/adblock.js) | the page-side parts: API header capture, `popout` player type, player reload, banner, buffering fix |
+
+**Changing it**: every setting is in `config.json` under `twitch.adblock`
+(field docs in [options.rs](src/twitch_adblock/options.rs)). The logic
+lives in [engine.rs](src/twitch_adblock/engine.rs), and each Rust function
+names the original function it replaces, so upstream updates can be compared
+side by side.
+
+**Testing without waiting for an ad**: start the app with the environment
+variable `AI_YOUTUBE_TWITCH_SIMULATE_ADS=1` (the original's `simulateAds(1)`).
+Every playlist is then treated as an ad, so the backup-stream path, the
+banner and the player reloads all run on any live stream.
+
+```powershell
+$env:AI_YOUTUBE_TWITCH_SIMULATE_ADS = "1"; cargo run
+```
+
+Not ported: the script's debug helper `allSegmentsAreAdSegments`. One
+small fix: the original meant to blank out the ad click-tracking URLs in
+the playlists, but never stored the change; the port does.
 
 ## ImprovedTube
 
@@ -112,7 +170,7 @@ the menu bar. Changes made there apply to the YouTube page immediately.
   then rebuild. The app reinstalls it on the next start and keeps its
   settings.
 - **Not available in WebView2**: the toolbar button and its right-click
-  menu (there is no toolbar; the menu bar entry replaces it), the side
+  menu (there is no toolbar; Settings → ImprovedTube… replaces it), the side
   panel, and **exporting settings to a file** (WebView2 has no `downloads`
   API). Everything that runs on the YouTube page works.
 - **License**: ImprovedTube's own license applies to the files in
@@ -155,8 +213,9 @@ config code never need to know which site is open.
 | [src/player.rs](src/player.rs) | Rust → page commands (`play`, `togglePlay`, `next`, `seekBy`, ...) |
 | [src/config.rs](src/config.rs) | settings file |
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
-| [src/menu_bar.rs](src/menu_bar.rs) | the YouTube / Twitch / ImprovedTube menu bar |
+| [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: YouTube, Twitch, and Settings on the right |
 | [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled ImprovedTube extension |
+| [src/twitch_adblock/](src/twitch_adblock) | Twitch ad blocking (see [above](#twitch-ad-blocking)) |
 | [extensions/improvedtube/](extensions/improvedtube) | ImprovedTube's files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
 
@@ -166,9 +225,11 @@ up automatically.
 
 ## Known limitations
 
-- **Twitch ads are not blocked.** Twitch inserts ads into the video stream on
-  its servers, so the YouTube approach (removing them from the page's data) does
-  not apply.
+- **Twitch ad blocking is a cat-and-mouse game.** It works by asking Twitch
+  for ad-free copies of the stream; when Twitch changes that, ads can get
+  through (shown as the stream briefly pausing or a short blank) until the
+  port is updated from a newer `vaft` version. Subscribers and Turbo users
+  do not get ads anyway.
 - The Twitch bridge depends on Twitch's internal page structure. If a Twitch
   update breaks it, the tray tooltip and media keys stop following Twitch
   until the bridge is updated. The site itself keeps working.

@@ -1,0 +1,219 @@
+//! WebView2 glue: route Twitch's video requests through the [`Engine`].
+//!
+//! WebView2's `WebResourceRequested` event reports every request matching a
+//! URL filter, including those made by Twitch's video Web Worker, and lets
+//! the app answer them itself. For each one:
+//!
+//! * not a request the engine cares about → left alone (the network handles it);
+//! * an ad segment → answered at once with a blank video;
+//! * a playlist → the request is *deferred*, a background thread fetches
+//!   and rewrites it, and [`Interceptor::complete`] answers it later on the
+//!   UI thread (WebView2 objects may only be used there).
+
+use super::engine::{Engine, PageAction, Reply, RequestKind};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2Deferral,
+    ICoreWebView2Environment, ICoreWebView2WebResourceRequestedEventArgs,
+};
+use webview2_com::WebResourceRequestedEventHandler;
+use windows::core::{HSTRING, Interface, PWSTR};
+
+/// URL filters for the hosts that serve Twitch video: usher (master
+/// playlists), *.playlist.ttvnw.net (variants) and the segment CDNs. Hosts
+/// that later serve ad segments are added as they appear.
+const FILTERS: &[&str] = &["*.ttvnw.net/*", "*.live-video.net/*"];
+
+/// A finished background request, to be answered on the UI thread.
+#[derive(Debug)]
+pub struct Completion {
+    id: u64,
+    reply: Reply,
+    actions: Vec<PageAction>,
+}
+
+/// A request waiting for its background thread.
+struct Pending {
+    args: ICoreWebView2WebResourceRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+    origin: Option<String>,
+}
+
+pub struct Interceptor {
+    engine: Arc<Engine>,
+    webview: ICoreWebView2,
+    environment: ICoreWebView2Environment,
+    pending: Rc<RefCell<HashMap<u64, Pending>>>,
+}
+
+impl Interceptor {
+    /// Start intercepting. `notify` is called from background threads with
+    /// each finished request; pass it to [`Interceptor::complete`] on the UI
+    /// thread.
+    pub fn install(
+        webview: &wry::WebView,
+        engine: Arc<Engine>,
+        notify: impl Fn(Completion) + Send + Sync + 'static,
+    ) -> windows::core::Result<Self> {
+        use wry::WebViewExtWindows;
+
+        let webview = webview.webview();
+        // SAFETY: called on the UI thread that owns the web view.
+        let environment = unsafe { webview.cast::<ICoreWebView2_2>()?.Environment()? };
+        for filter in FILTERS {
+            add_filter(&webview, filter)?;
+        }
+
+        let pending: Rc<RefCell<HashMap<u64, Pending>>> = Rc::default();
+        let next_id = Rc::new(Cell::new(0u64));
+        let notify = Arc::new(notify);
+        let handler = {
+            let (engine, pending, environment) = (engine.clone(), pending.clone(), environment.clone());
+            WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                // SAFETY: WebView2 calls this on the UI thread with live args.
+                let (uri, method, origin, user_agent) = unsafe { request_info(&args)? };
+                if method != "GET" {
+                    return Ok(());
+                }
+                match engine.classify(&uri) {
+                    RequestKind::Other => {}
+                    RequestKind::AdSegment => {
+                        // SAFETY: as above.
+                        unsafe { respond(&environment, &args, &Reply::blank_video(), origin.as_deref())? };
+                    }
+                    kind @ (RequestKind::Master | RequestKind::Variant) => {
+                        // SAFETY: as above.
+                        let deferral = unsafe { args.GetDeferral()? };
+                        let id = next_id.get();
+                        next_id.set(id + 1);
+                        pending.borrow_mut().insert(id, Pending { args: args.clone(), deferral, origin });
+                        let (engine, notify) = (engine.clone(), notify.clone());
+                        std::thread::spawn(move || {
+                            let (reply, actions) = match kind {
+                                RequestKind::Master => (engine.handle_master(&uri, user_agent.as_deref()), Vec::new()),
+                                _ => engine.handle_variant(&uri, user_agent.as_deref()),
+                            };
+                            notify(Completion { id, reply, actions });
+                        });
+                    }
+                }
+                Ok(())
+            }))
+        };
+        let mut token = 0i64;
+        // SAFETY: UI thread, live web view.
+        unsafe { webview.add_WebResourceRequested(&handler, &mut token)? };
+        Ok(Self { engine, webview, environment, pending })
+    }
+
+    /// Answer a deferred request (UI thread). Returns what the page should
+    /// do as a result.
+    pub fn complete(&self, completion: Completion) -> Vec<PageAction> {
+        if let Some(p) = self.pending.borrow_mut().remove(&completion.id) {
+            // SAFETY: UI thread; the args and deferral stay valid until
+            // Complete() is called.
+            unsafe {
+                if let Err(e) = respond(&self.environment, &p.args, &completion.reply, p.origin.as_deref()) {
+                    eprintln!("[twitch-adblock] could not answer a request: {e}");
+                }
+                let _ = p.deferral.Complete();
+            }
+        }
+        // Ad segments may come from hosts the filters do not cover yet.
+        for host in self.engine.take_new_ad_hosts() {
+            let filter = format!("*://{host}/*");
+            if !FILTERS.iter().any(|f| host_matches(f, &host)) {
+                eprintln!("[twitch-adblock] watching ad host {host}");
+                if let Err(e) = add_filter(&self.webview, &filter) {
+                    eprintln!("[twitch-adblock] could not watch {host}: {e}");
+                }
+            }
+        }
+        completion.actions
+    }
+}
+
+fn add_filter(webview: &ICoreWebView2, filter: &str) -> windows::core::Result<()> {
+    // SAFETY: UI thread, live web view.
+    unsafe { webview.AddWebResourceRequestedFilter(&HSTRING::from(filter), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL) }
+}
+
+/// `*.ttvnw.net/*` covers `x.ttvnw.net`.
+fn host_matches(filter: &str, host: &str) -> bool {
+    filter
+        .strip_prefix("*.")
+        .and_then(|f| f.strip_suffix("/*"))
+        .is_some_and(|domain| host.ends_with(&format!(".{domain}")))
+}
+
+/// (URI, method, Origin header, User-Agent header) of a request.
+unsafe fn request_info(
+    args: &ICoreWebView2WebResourceRequestedEventArgs,
+) -> windows::core::Result<(String, String, Option<String>, Option<String>)> {
+    // SAFETY: the caller guarantees live args on the UI thread.
+    unsafe {
+        let request = args.Request()?;
+        let mut uri = PWSTR::null();
+        request.Uri(&mut uri)?;
+        let mut method = PWSTR::null();
+        request.Method(&mut method)?;
+        let headers = request.Headers()?;
+        let header = |name: &str| {
+            let mut value = PWSTR::null();
+            headers.GetHeader(&HSTRING::from(name), &mut value).ok().map(|()| webview2_com::take_pwstr(value))
+        };
+        Ok((webview2_com::take_pwstr(uri), webview2_com::take_pwstr(method), header("Origin"), header("User-Agent")))
+    }
+}
+
+/// Answer a request with `reply`. Twitch's worker fetches playlists across
+/// origins, so the response carries CORS headers for the requesting origin.
+unsafe fn respond(
+    environment: &ICoreWebView2Environment,
+    args: &ICoreWebView2WebResourceRequestedEventArgs,
+    reply: &Reply,
+    origin: Option<&str>,
+) -> windows::core::Result<()> {
+    let mut headers = format!("Content-Type: {}\r\nCache-Control: no-cache, no-store", reply.content_type);
+    match origin {
+        Some(origin) => headers.push_str(&format!("\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true")),
+        None => headers.push_str("\r\nAccess-Control-Allow-Origin: *"),
+    }
+    // SAFETY: the caller guarantees the UI thread and live objects.
+    unsafe {
+        let stream = windows::Win32::UI::Shell::SHCreateMemStream(Some(&reply.body));
+        let response = environment.CreateWebResourceResponse(
+            stream.as_ref(),
+            i32::from(reply.status),
+            &HSTRING::from(reason_phrase(reply.status)),
+            &HSTRING::from(headers),
+        )?;
+        args.SetResponse(&response)
+    }
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        403 => "Forbidden",
+        404 => "Not Found",
+        502 => "Bad Gateway",
+        _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_host_matching() {
+        assert!(host_matches("*.ttvnw.net/*", "video-edge-1.abs.hls.ttvnw.net"));
+        assert!(!host_matches("*.ttvnw.net/*", "ads.example.com"));
+        assert!(!host_matches("*.ttvnw.net/*", "evilttvnw.net"));
+    }
+}

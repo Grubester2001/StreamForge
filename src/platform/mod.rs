@@ -115,7 +115,12 @@ impl Platform {
                 scripts.push(include_str!("youtube/bridge.js").to_owned());
                 scripts
             }
-            Platform::Twitch => vec![include_str!("twitch/bridge.js").to_owned()],
+            Platform::Twitch => vec![
+                // Always registered, even when ad blocking is off at start,
+                // so it can be switched on from the menu without a restart.
+                crate::twitch_adblock::page_script(&cfg.twitch.adblock),
+                include_str!("twitch/bridge.js").to_owned(),
+            ],
         }
     }
 }

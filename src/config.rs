@@ -16,7 +16,7 @@
 //!   "options": { "tray": true, ... },
 //!   "shortcuts": { "mediaKeys": true },
 //!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true },
-//!   "twitch": { "lastUrl": "..." }
+//!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } }
 //! }
 //! ```
 //!
@@ -213,7 +213,7 @@ pub struct YouTubeConfig {
 
     /// Run the bundled ImprovedTube browser extension on YouTube (see
     /// src/extensions.rs). Its own settings are changed in its settings
-    /// window (menu bar → ImprovedTube), not here.
+    /// window (menu bar → Settings → ImprovedTube…), not here.
     pub improved_tube: bool,
 
     #[serde(flatten)]
@@ -233,6 +233,9 @@ pub struct TwitchConfig {
     /// URL of the last stream / video watched, used by
     /// `options.resumeOnStart`. Updated automatically.
     pub last_url: String,
+
+    /// The ad blocker (src/twitch_adblock), with all of its tunables.
+    pub adblock: crate::twitch_adblock::Options,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -342,6 +345,8 @@ mod tests {
         assert_eq!(json["shortcuts"]["mediaKeys"], true);
         assert_eq!(json["youtube"]["adblock"], true);
         assert_eq!(json["youtube"]["improvedTube"], true);
+        assert_eq!(json["twitch"]["adblock"]["enabled"], true);
+        assert_eq!(json["twitch"]["adblock"]["backupPlayerTypes"][0], "embed");
     }
 
     #[test]

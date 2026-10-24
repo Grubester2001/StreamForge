@@ -12,6 +12,7 @@
 //! | Settings file                             | [`config`]                     |
 //! | Menu bar (switch site, extension settings)| [`menu_bar`]                   |
 //! | Bundled browser extensions (ImprovedTube) | [`extensions`]                 |
+//! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
 //! | Tray icon / media keys / single instance  | [`tray`], [`media_keys`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
@@ -37,6 +38,7 @@ mod menu_bar;
 mod platform;
 mod player;
 mod tray;
+mod twitch_adblock;
 mod window;
 
 use bridge::{BridgeMessage, MediaInfo};
@@ -46,6 +48,7 @@ use media_keys::MediaKeys;
 use menu_bar::{MenuBar, MenuBarAction};
 use platform::Platform;
 use player::PlayerCommand;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
@@ -87,6 +90,9 @@ enum UserEvent {
     TitleChanged(String),
     /// WebView2 finished installing (or removing) the bundled extensions.
     ExtensionsReady(extensions::SyncResult),
+    /// The Twitch ad blocker finished a request on a background thread.
+    #[cfg(windows)]
+    TwitchAdblock(twitch_adblock::webview::Completion),
 }
 
 /// What is playing, as last reported by the page.
@@ -141,7 +147,7 @@ fn main() {
     // ---- 3. Window + web view -------------------------------------------------
     let window = window::create(&event_loop, &cfg);
     // Before the web view, so the view is laid out below the bar.
-    let menu_bar = MenuBar::new(&window, cfg.youtube.improved_tube);
+    let menu_bar = MenuBar::new(&window, cfg.youtube.improved_tube, cfg.twitch.adblock.enabled);
 
     // A URL on the command line (e.g. from a shortcut) wins over the config.
     let start_url = url_from_args(&args).unwrap_or_else(|| cfg.start_url());
@@ -166,6 +172,19 @@ fn main() {
     let first_url = (!defer_start).then_some(start_url.as_str());
     let webview = create_webview_with_retry(&window, &cfg, first_url, &proxy, &mut web_context);
     restore_zoom(&webview, &cfg);
+
+    // Twitch ad blocking: the engine decides, the interceptor feeds it
+    // Twitch's video requests and answers them.
+    let twitch_adblock = Arc::new(twitch_adblock::Engine::new(cfg.twitch.adblock.clone()));
+    #[cfg(windows)]
+    let twitch_interceptor = {
+        let p = proxy.clone();
+        twitch_adblock::webview::Interceptor::install(&webview, twitch_adblock.clone(), move |done| {
+            let _ = p.send_event(UserEvent::TwitchAdblock(done));
+        })
+        .map_err(|e| eprintln!("[twitch-adblock] could not intercept requests: {e}"))
+        .ok()
+    };
     {
         let p = proxy.clone();
         extensions::sync(&webview, improvedtube.as_ref(), move |result| {
@@ -237,7 +256,8 @@ fn main() {
             // ---------------- our own events ----------------
             Event::UserEvent(user_event) => match user_event {
                 UserEvent::Bridge { platform, raw } => {
-                    let fullscreen = on_bridge_message(platform, &raw, &mut now, &mut cfg, tray.as_ref(), &mut saver);
+                    let fullscreen =
+                        on_bridge_message(platform, &raw, &mut now, &mut cfg, tray.as_ref(), &mut saver, &twitch_adblock);
                     if let Some(on) = fullscreen {
                         // Borderless on the window's current monitor, without
                         // the menu bar.
@@ -276,6 +296,13 @@ fn main() {
                                 } else {
                                     eprintln!("[extensions] ImprovedTube is not installed (see the log above)");
                                 }
+                            }
+                            MenuBarAction::TwitchAdblock(on) => {
+                                eprintln!("[twitch-adblock] {}", if on { "on" } else { "off" });
+                                twitch_adblock.set_enabled(on);
+                                cfg.twitch.adblock.enabled = on;
+                                saver.request_save();
+                                run_script(&webview, &twitch_adblock::set_enabled_js(on));
                             }
                         }
                     } else {
@@ -325,6 +352,15 @@ fn main() {
                     window.set_title(&title);
                 }
                 UserEvent::TitleChanged(_) => {}
+
+                #[cfg(windows)]
+                UserEvent::TwitchAdblock(done) => {
+                    if let Some(interceptor) = &twitch_interceptor {
+                        for action in interceptor.complete(done) {
+                            run_script(&webview, &action.to_js());
+                        }
+                    }
+                }
 
                 UserEvent::ExtensionsReady(result) => {
                     if let extensions::SyncResult::Installed(id) = result {
@@ -616,6 +652,13 @@ fn load_url(webview: &WebView, url: &str) {
     }
 }
 
+/// Run a snippet of our own JavaScript in the page.
+fn run_script(webview: &WebView, js: &str) {
+    if let Err(e) = webview.evaluate_script(js) {
+        eprintln!("[webview] evaluate_script failed: {e}");
+    }
+}
+
 /// Perform a player command in the page.
 fn run_command(cmd: &PlayerCommand, webview: &WebView) {
     if let Err(e) = webview.evaluate_script(&cmd.to_js()) {
@@ -639,6 +682,7 @@ fn on_bridge_message(
     cfg: &mut Config,
     tray: Option<&Tray>,
     saver: &mut window::GeometrySaver,
+    twitch_adblock: &twitch_adblock::Engine,
 ) -> Option<bool> {
     let msg = match BridgeMessage::parse(raw) {
         Ok(m) => m,
@@ -679,6 +723,17 @@ fn on_bridge_message(
         BridgeMessage::PlayState { paused } => now.paused = paused,
 
         BridgeMessage::Fullscreen { on } => fullscreen = Some(on),
+
+        BridgeMessage::TwitchSession(s) => twitch_adblock.update_session(twitch_adblock::engine::Session {
+            client_id: s.client_id,
+            device_id: s.device_id,
+            client_version: s.client_version,
+            client_session: s.client_session,
+            client_integrity: s.client_integrity,
+            authorization: s.authorization,
+        }),
+
+        BridgeMessage::TwitchPlayerReloaded => twitch_adblock.player_reloaded(),
     }
     if let Some(t) = tray {
         t.update(now.platform, now.media.as_ref(), now.paused);
