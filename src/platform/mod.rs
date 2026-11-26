@@ -61,7 +61,10 @@ impl Platform {
 
     /// Inverse of [`Platform::id`].
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|p| p.id().eq_ignore_ascii_case(id))
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|p| p.id().eq_ignore_ascii_case(id))
     }
 
     /// The page shown when nothing else is requested.
@@ -132,14 +135,20 @@ pub fn owner_of(host: &str) -> Option<Platform> {
 
 /// The platform that may show a page on `host` in the app, if any.
 pub fn allowing(host: &str) -> Option<Platform> {
-    Platform::ALL.iter().copied().find(|p| p.allows_navigation(host))
+    Platform::ALL
+        .iter()
+        .copied()
+        .find(|p| p.allows_navigation(host))
 }
 
 /// `host` is `domain` itself or ends in `.domain` (so `evil-youtube.com`
 /// does not match `youtube.com`).
 fn is_domain_or_subdomain(host: &str, domain: &str) -> bool {
     let host = host.to_ascii_lowercase();
-    host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
+    host == domain
+        || host
+            .strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('.'))
 }
 
 /// `google.com`, `*.google.com`, and country domains like `google.de`,
@@ -147,7 +156,9 @@ fn is_domain_or_subdomain(host: &str, domain: &str) -> bool {
 fn is_google_domain(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     let labels: Vec<&str> = host.split('.').collect();
-    let Some(pos) = labels.iter().position(|l| *l == "google") else { return false };
+    let Some(pos) = labels.iter().position(|l| *l == "google") else {
+        return false;
+    };
     match &labels[pos + 1..] {
         [tld] => tld.chars().all(|c| c.is_ascii_alphabetic()),
         [second, tld] => matches!(*second, "co" | "com") && tld.len() == 2,

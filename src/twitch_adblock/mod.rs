@@ -41,7 +41,10 @@ pub fn page_script(opts: &Options) -> String {
         "playerBufferingPrerollCheckEnabled": opts.player_buffering_preroll_check_enabled,
         "playerBufferingPrerollCheckOffset": opts.player_buffering_preroll_check_offset,
     });
-    format!("window.__appTwitchAdblockConfig = {settings};\n{}", include_str!("../platform/twitch/adblock.js"))
+    format!(
+        "window.__appTwitchAdblockConfig = {settings};\n{}",
+        include_str!("../platform/twitch/adblock.js")
+    )
 }
 
 /// JavaScript that switches the page half on or off.

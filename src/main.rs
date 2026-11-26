@@ -64,8 +64,7 @@ const RESTARTED_FLAG: &str = "--restarted";
 /// User-Agent used when `options.overrideUserAgent` is on. Makes Google
 /// treat the window as normal desktop Chrome, which avoids "this browser may
 /// not be secure" on sign-in.
-const OVERRIDE_USER_AGENT: &str =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.152 Safari/537.36";
+const OVERRIDE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.152 Safari/537.36";
 
 /// The first page waits this long at most for the bundled extensions to be
 /// installed (so their scripts run on it) before loading anyway.
@@ -147,12 +146,18 @@ fn main() {
     // ---- 3. Window + web view -------------------------------------------------
     let window = window::create(&event_loop, &cfg);
     // Before the web view, so the view is laid out below the bar.
-    let menu_bar = MenuBar::new(&window, cfg.youtube.improved_tube, cfg.twitch.adblock.enabled);
+    let menu_bar = MenuBar::new(
+        &window,
+        cfg.youtube.improved_tube,
+        cfg.twitch.adblock.enabled,
+    );
 
     // A URL on the command line (e.g. from a shortcut) wins over the config.
     let start_url = url_from_args(&args).unwrap_or_else(|| cfg.start_url());
 
-    let app_data = dirs::data_local_dir().unwrap_or_else(|| ".".into()).join(config::APP_DIR_NAME);
+    let app_data = dirs::data_local_dir()
+        .unwrap_or_else(|| ".".into())
+        .join(config::APP_DIR_NAME);
 
     // ImprovedTube: unpack the embedded copy (only rewritten when it changed).
     let improvedtube = if cfg.youtube.improved_tube {
@@ -179,9 +184,13 @@ fn main() {
     #[cfg(windows)]
     let twitch_interceptor = {
         let p = proxy.clone();
-        twitch_adblock::webview::Interceptor::install(&webview, twitch_adblock.clone(), move |done| {
-            let _ = p.send_event(UserEvent::TwitchAdblock(done));
-        })
+        twitch_adblock::webview::Interceptor::install(
+            &webview,
+            twitch_adblock.clone(),
+            move |done| {
+                let _ = p.send_event(UserEvent::TwitchAdblock(done));
+            },
+        )
         .map_err(|e| eprintln!("[twitch-adblock] could not intercept requests: {e}"))
         .ok()
     };
@@ -204,7 +213,9 @@ fn main() {
     };
 
     let media_keys = if cfg.shortcuts.media_keys {
-        MediaKeys::register().map_err(|e| eprintln!("[media-keys] {e}")).ok()
+        MediaKeys::register()
+            .map_err(|e| eprintln!("[media-keys] {e}"))
+            .ok()
     } else {
         None
     };
@@ -214,9 +225,14 @@ fn main() {
     // Set when the user really wants to quit (tray "Quit"), so the close
     // handler does not just hide the window.
     let mut quitting = false;
-    let mut now = NowPlaying { platform: cfg.platform(), media: None, paused: true };
+    let mut now = NowPlaying {
+        platform: cfg.platform(),
+        media: None,
+        paused: true,
+    };
     // The start page, while it waits for extensions (until the deadline).
-    let mut pending_start = defer_start.then(|| (start_url.clone(), Instant::now() + EXTENSION_WAIT));
+    let mut pending_start =
+        defer_start.then(|| (start_url.clone(), Instant::now() + EXTENSION_WAIT));
     // ImprovedTube's id once installed, and its settings window when open.
     let mut improvedtube_id: Option<String> = None;
     let mut settings: Option<(Window, WebView)> = None;
@@ -421,7 +437,9 @@ fn create_webview_with_retry(
         match build_webview(window, cfg, start_url, proxy, web_context) {
             Ok(webview) => return webview,
             Err(e) if attempt < ATTEMPTS => {
-                eprintln!("[webview] creation failed (attempt {attempt}/{ATTEMPTS}): {e}; retrying");
+                eprintln!(
+                    "[webview] creation failed (attempt {attempt}/{ATTEMPTS}): {e}; retrying"
+                );
                 attempt += 1;
                 std::thread::sleep(DELAY);
             }
@@ -447,7 +465,11 @@ fn build_webview(
     let ipc_proxy = proxy.clone();
     let title_proxy = proxy.clone();
 
-    let mut builder = with_shared_settings(WebViewBuilder::new_with_web_context(web_context), cfg, proxy);
+    let mut builder = with_shared_settings(
+        WebViewBuilder::new_with_web_context(web_context),
+        cfg,
+        proxy,
+    );
     if let Some(url) = start_url {
         builder = builder.with_url(url);
     }
@@ -467,7 +489,10 @@ fn build_webview(
         // not from sign-in pages, ads or other frames.
         .with_ipc_handler(move |req| {
             if let Some(platform) = req.uri().host().and_then(platform::owner_of) {
-                let _ = ipc_proxy.send_event(UserEvent::Bridge { platform, raw: req.into_body() });
+                let _ = ipc_proxy.send_event(UserEvent::Bridge {
+                    platform,
+                    raw: req.into_body(),
+                });
             }
         })
         // Keep the app on its sites; send every other link to the browser.
@@ -550,24 +575,28 @@ fn open_settings(
     let page = extensions::page_url(extension_id, extensions::IMPROVEDTUBE_SETTINGS_PAGE);
     let own_origin = extensions::page_url(extension_id, "");
     let nav_proxy = proxy.clone();
-    let built = with_shared_settings(WebViewBuilder::new_with_web_context(web_context), cfg, proxy)
-        .with_url(&page)
-        // Its own pages stay here; a YouTube link opens in the main window,
-        // anything else in the browser.
-        .with_navigation_handler(move |url| {
-            if url.starts_with(&own_origin) {
-                return true;
+    let built = with_shared_settings(
+        WebViewBuilder::new_with_web_context(web_context),
+        cfg,
+        proxy,
+    )
+    .with_url(&page)
+    // Its own pages stay here; a YouTube link opens in the main window,
+    // anything else in the browser.
+    .with_navigation_handler(move |url| {
+        if url.starts_with(&own_origin) {
+            return true;
+        }
+        match route(&url) {
+            Route::InApp => {
+                let _ = nav_proxy.send_event(UserEvent::LoadUrl(url));
             }
-            match route(&url) {
-                Route::InApp => {
-                    let _ = nav_proxy.send_event(UserEvent::LoadUrl(url));
-                }
-                Route::External => open_external(&url),
-                Route::Block => {}
-            }
-            false
-        })
-        .build(&settings_window);
+            Route::External => open_external(&url),
+            Route::Block => {}
+        }
+        false
+    })
+    .build(&settings_window);
     match built {
         Ok(view) => {
             settings_window.set_visible(true);
@@ -602,7 +631,8 @@ fn browser_args(cfg: &Config) -> Option<String> {
         return None;
     }
     // wry's own default switches (see wry's WebViewBuilderExtWindows docs).
-    let mut args = vec!["--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".to_owned()];
+    let mut args =
+        vec!["--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection".to_owned()];
     args.extend(extra);
     Some(args.join(" "))
 }
@@ -619,7 +649,9 @@ enum Route {
 }
 
 fn route(raw: &str) -> Route {
-    let Ok(url) = url::Url::parse(raw) else { return Route::Block };
+    let Ok(url) = url::Url::parse(raw) else {
+        return Route::Block;
+    };
     match url.scheme() {
         "http" | "https" => match url.host_str() {
             Some(host) if platform::allowing(host).is_some() => Route::InApp,
@@ -643,7 +675,10 @@ fn open_external(url: &str) {
 /// The first command-line argument that is a link the app can show, e.g.
 /// `ai_youtube_twitch.exe https://youtu.be/dQw4w9WgXcQ`.
 fn url_from_args(args: &[String]) -> Option<String> {
-    args.iter().skip(1).find(|a| route(a) == Route::InApp && !a.starts_with("about:")).cloned()
+    args.iter()
+        .skip(1)
+        .find(|a| route(a) == Route::InApp && !a.starts_with("about:"))
+        .cloned()
 }
 
 fn load_url(webview: &WebView, url: &str) {
@@ -724,14 +759,16 @@ fn on_bridge_message(
 
         BridgeMessage::Fullscreen { on } => fullscreen = Some(on),
 
-        BridgeMessage::TwitchSession(s) => twitch_adblock.update_session(twitch_adblock::engine::Session {
-            client_id: s.client_id,
-            device_id: s.device_id,
-            client_version: s.client_version,
-            client_session: s.client_session,
-            client_integrity: s.client_integrity,
-            authorization: s.authorization,
-        }),
+        BridgeMessage::TwitchSession(s) => {
+            twitch_adblock.update_session(twitch_adblock::engine::Session {
+                client_id: s.client_id,
+                device_id: s.device_id,
+                client_version: s.client_version,
+                client_session: s.client_session,
+                client_integrity: s.client_integrity,
+                authorization: s.authorization,
+            })
+        }
 
         BridgeMessage::TwitchPlayerReloaded => twitch_adblock.player_reloaded(),
     }
@@ -743,7 +780,12 @@ fn on_bridge_message(
 
 /// Save from inside the event loop: first fold the debounced window
 /// position into the config (see `GeometrySaver::commit`), then write it.
-fn save_now(saver: &mut window::GeometrySaver, window: &Window, webview: &WebView, cfg: &mut Config) {
+fn save_now(
+    saver: &mut window::GeometrySaver,
+    window: &Window,
+    webview: &WebView,
+    cfg: &mut Config,
+) {
     saver.commit(window, cfg);
     capture_zoom(webview, cfg);
     if let Err(e) = cfg.save() {
@@ -787,8 +829,13 @@ fn restore_zoom(webview: &WebView, cfg: &Config) {
 /// so it waits for this one to release the single-instance lock, then the
 /// caller exits the loop.
 fn restart() {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let mut args: Vec<String> = std::env::args().skip(1).filter(|a| a != RESTARTED_FLAG).collect();
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut args: Vec<String> = std::env::args()
+        .skip(1)
+        .filter(|a| a != RESTARTED_FLAG)
+        .collect();
     args.push(RESTARTED_FLAG.to_owned());
     if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
         eprintln!("[restart] failed to relaunch: {e}");
@@ -802,7 +849,10 @@ mod tests {
     #[test]
     fn routes_links() {
         assert_eq!(route("https://www.youtube.com/watch?v=abc"), Route::InApp);
-        assert_eq!(route("https://accounts.google.com/ServiceLogin"), Route::InApp);
+        assert_eq!(
+            route("https://accounts.google.com/ServiceLogin"),
+            Route::InApp
+        );
         assert_eq!(route("https://github.com/"), Route::External);
         assert_eq!(route("mailto:someone@example.com"), Route::External);
         assert_eq!(route("javascript:alert(1)"), Route::Block);
@@ -817,7 +867,10 @@ mod tests {
             url_from_args(&args(&["app.exe", "--restarted", "https://youtu.be/abc"])),
             Some("https://youtu.be/abc".into())
         );
-        assert_eq!(url_from_args(&args(&["app.exe", "https://evil.example/"])), None);
+        assert_eq!(
+            url_from_args(&args(&["app.exe", "https://evil.example/"])),
+            None
+        );
         assert_eq!(url_from_args(&args(&["app.exe", "about:blank"])), None);
         assert_eq!(url_from_args(&args(&["https://www.youtube.com/"])), None); // argv[0] is skipped
     }

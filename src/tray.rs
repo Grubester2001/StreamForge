@@ -45,7 +45,9 @@ pub struct Tray {
 
 /// Decode a PNG embedded in the binary into a tray icon.
 fn icon_from_png(bytes: &[u8]) -> Icon {
-    let img = image::load_from_memory(bytes).expect("embedded tray icon is valid PNG").into_rgba8();
+    let img = image::load_from_memory(bytes)
+        .expect("embedded tray icon is valid PNG")
+        .into_rgba8();
     let (w, h) = img.dimensions();
     Icon::from_rgba(img.into_raw(), w, h).expect("embedded tray icon has valid size")
 }
@@ -65,7 +67,10 @@ impl Tray {
             ("Previous".to_owned(), TrayAction::Previous),
         ];
         for &platform in Platform::ALL {
-            entries.push((format!("Open {}", platform.display_name()), TrayAction::Open(platform)));
+            entries.push((
+                format!("Open {}", platform.display_name()),
+                TrayAction::Open(platform),
+            ));
         }
         entries.extend([
             ("Show".to_owned(), TrayAction::Show),
@@ -94,12 +99,20 @@ impl Tray {
             .with_menu_on_left_click(false)
             .build()?;
 
-        Ok(Self { icon, playing_icon, paused_icon, items })
+        Ok(Self {
+            icon,
+            playing_icon,
+            paused_icon,
+            items,
+        })
     }
 
     /// Which action a menu event refers to (None if it is not one of ours).
     pub fn action_for_menu(&self, event: &MenuEvent) -> Option<TrayAction> {
-        self.items.iter().find(|(id, _)| *id == event.id).map(|(_, a)| *a)
+        self.items
+            .iter()
+            .find(|(id, _)| *id == event.id)
+            .map(|(_, a)| *a)
     }
 
     /// Update icon + tooltip from what is playing on `platform`.
@@ -112,7 +125,11 @@ impl Tray {
         // Windows limits tray tooltips to 127 characters.
         let tip: String = tip.chars().take(127).collect();
         let _ = self.icon.set_tooltip(Some(tip));
-        let icon = if paused && media.is_some() { &self.paused_icon } else { &self.playing_icon };
+        let icon = if paused && media.is_some() {
+            &self.paused_icon
+        } else {
+            &self.playing_icon
+        };
         let _ = self.icon.set_icon(Some(icon.clone()));
     }
 }

@@ -56,8 +56,14 @@ mod tests {
 
     #[test]
     fn js_is_well_formed() {
-        assert_eq!(PlayerCommand::SeekBy(-10.0).to_js(), r#"window.__appBridge?.run("seekBy", ...[-10.0]);"#);
-        assert_eq!(PlayerCommand::PlayPause.to_js(), r#"window.__appBridge?.run("togglePlay", ...[]);"#);
+        assert_eq!(
+            PlayerCommand::SeekBy(-10.0).to_js(),
+            r#"window.__appBridge?.run("seekBy", ...[-10.0]);"#
+        );
+        assert_eq!(
+            PlayerCommand::PlayPause.to_js(),
+            r#"window.__appBridge?.run("togglePlay", ...[]);"#
+        );
     }
 
     #[test]

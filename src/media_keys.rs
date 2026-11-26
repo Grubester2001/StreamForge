@@ -36,7 +36,10 @@ impl MediaKeys {
                 Err(err) => eprintln!("[media-keys] could not register {code:?}: {err}"),
             }
         }
-        Ok(Self { _manager: manager, bindings })
+        Ok(Self {
+            _manager: manager,
+            bindings,
+        })
     }
 
     /// Map a hotkey event to a player command. Only key *presses* count, so
@@ -45,6 +48,9 @@ impl MediaKeys {
         if event.state != HotKeyState::Pressed {
             return None;
         }
-        self.bindings.iter().find(|(id, _)| *id == event.id).map(|(_, cmd)| cmd.clone())
+        self.bindings
+            .iter()
+            .find(|(id, _)| *id == event.id)
+            .map(|(_, cmd)| cmd.clone())
     }
 }

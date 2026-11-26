@@ -38,7 +38,8 @@ fn main() {
         .set("OriginalFilename", "ai_youtube_twitch.exe");
     // A broken resource should fail the build loudly rather than silently
     // produce an exe without an icon.
-    res.compile().expect("failed to embed Windows resources (icon / version info)");
+    res.compile()
+        .expect("failed to embed Windows resources (icon / version info)");
 }
 
 /// Write `$OUT_DIR/extensions.rs` with every file under `extensions/<name>/`.
@@ -65,15 +66,30 @@ fn embed_extensions() {
     let mut out = String::from("/// (path relative to `extensions/`, file contents)\n");
     out.push_str("pub static FILES: &[(&str, &[u8])] = &[\n");
     for path in &files {
-        let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         let bytes = std::fs::read(path).expect("read extension file");
         hash.write(rel.as_bytes());
         hash.write(&bytes);
         // `{:?}` produces an escaped string literal, safe for any file name.
-        writeln!(out, "    ({:?}, include_bytes!({:?})),", rel, path.to_string_lossy()).unwrap();
+        writeln!(
+            out,
+            "    ({:?}, include_bytes!({:?})),",
+            rel,
+            path.to_string_lossy()
+        )
+        .unwrap();
     }
     out.push_str("];\n");
-    writeln!(out, "/// Changes whenever any embedded file changes.\npub const STAMP: &str = \"{:016x}\";", hash.0).unwrap();
+    writeln!(
+        out,
+        "/// Changes whenever any embedded file changes.\npub const STAMP: &str = \"{:016x}\";",
+        hash.0
+    )
+    .unwrap();
 
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("extensions.rs");
     std::fs::write(dest, out).expect("write extensions.rs");

@@ -64,7 +64,9 @@ pub fn acquire(args: &[String], wait_for_previous: bool) -> Lock {
             Lock::Secondary
         }
         Err(err) => {
-            eprintln!("[instance] port {INSTANCE_PORT} busy and unreachable ({err}); continuing without lock");
+            eprintln!(
+                "[instance] port {INSTANCE_PORT} busy and unreachable ({err}); continuing without lock"
+            );
             Lock::Unlocked
         }
     }
@@ -80,7 +82,9 @@ pub fn listen(listener: TcpListener, on_args: impl Fn(Vec<String>) + Send + 'sta
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut line = String::new();
                 // `take` bounds how much a misbehaving client can make us read.
-                if BufReader::new(stream.take(MAX_MESSAGE)).read_line(&mut line).is_ok()
+                if BufReader::new(stream.take(MAX_MESSAGE))
+                    .read_line(&mut line)
+                    .is_ok()
                     && let Ok(args) = serde_json::from_str::<Vec<String>>(line.trim())
                 {
                     on_args(args);

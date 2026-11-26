@@ -94,7 +94,10 @@ pub struct WindowSize {
 impl Default for WindowSize {
     /// Room for a 16:9 video plus YouTube's side column.
     fn default() -> Self {
-        Self { width: 1280.0, height: 760.0 }
+        Self {
+            width: 1280.0,
+            height: 760.0,
+        }
     }
 }
 
@@ -194,7 +197,10 @@ pub struct ShortcutsConfig {
 
 impl Default for ShortcutsConfig {
     fn default() -> Self {
-        Self { media_keys: true, extra: Map::new() }
+        Self {
+            media_keys: true,
+            extra: Map::new(),
+        }
     }
 }
 
@@ -222,7 +228,12 @@ pub struct YouTubeConfig {
 
 impl Default for YouTubeConfig {
     fn default() -> Self {
-        Self { last_url: String::new(), adblock: true, improved_tube: true, extra: Map::new() }
+        Self {
+            last_url: String::new(),
+            adblock: true,
+            improved_tube: true,
+            extra: Map::new(),
+        }
     }
 }
 
@@ -261,14 +272,20 @@ impl Config {
             Ok(text) => match serde_json::from_str(&text) {
                 Ok(cfg) => cfg,
                 Err(err) => {
-                    eprintln!("[config] {} is invalid ({err}); using defaults", path.display());
+                    eprintln!(
+                        "[config] {} is invalid ({err}); using defaults",
+                        path.display()
+                    );
                     let _ = fs::rename(&path, path.with_extension("json.bak"));
                     Self::default()
                 }
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => Self::default(),
             Err(err) => {
-                eprintln!("[config] cannot read {}: {err}; using defaults", path.display());
+                eprintln!(
+                    "[config] cannot read {}: {err}; using defaults",
+                    path.display()
+                );
                 Self::default()
             }
         }
@@ -290,7 +307,10 @@ impl Config {
     /// The platform to start on. Unknown ids fall back to YouTube.
     pub fn platform(&self) -> Platform {
         Platform::from_id(&self.platform).unwrap_or_else(|| {
-            eprintln!("[config] unknown platform {:?}; using YouTube", self.platform);
+            eprintln!(
+                "[config] unknown platform {:?}; using YouTube",
+                self.platform
+            );
             Platform::YouTube
         })
     }
@@ -299,7 +319,11 @@ impl Config {
     /// 50, ...) is clamped into [`ZOOM_RANGE`] or reset to 100%.
     pub fn zoom(&self) -> f64 {
         let z = self.options.zoom_factor;
-        if z.is_finite() { z.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end()) } else { 1.0 }
+        if z.is_finite() {
+            z.clamp(*ZOOM_RANGE.start(), *ZOOM_RANGE.end())
+        } else {
+            1.0
+        }
     }
 
     /// Where `platform`'s resume URL is stored.
@@ -392,7 +416,10 @@ mod tests {
 
     #[test]
     fn start_url_follows_platform() {
-        let mut cfg = Config { platform: "twitch".into(), ..Config::default() };
+        let mut cfg = Config {
+            platform: "twitch".into(),
+            ..Config::default()
+        };
         assert_eq!(cfg.start_url(), "https://www.twitch.tv/");
         cfg.options.resume_on_start = true;
         *cfg.last_url_mut(Platform::Twitch) = "https://www.twitch.tv/somechannel".into();

@@ -84,7 +84,12 @@ impl MenuBar {
         }
         // SAFETY: as above; muda has just attached its menu to this window.
         unsafe { right_justify_last(hwnd) };
-        Some(Self { menu, hwnd, items, twitch_adblock })
+        Some(Self {
+            menu,
+            hwnd,
+            items,
+            twitch_adblock,
+        })
     }
 
     #[cfg(not(windows))]
@@ -95,9 +100,14 @@ impl MenuBar {
     /// What a menu event asks for (None if it is not one of ours).
     pub fn action_for(&self, event: &MenuEvent) -> Option<MenuBarAction> {
         if event.id == *self.twitch_adblock.id() {
-            return Some(MenuBarAction::TwitchAdblock(self.twitch_adblock.is_checked()));
+            return Some(MenuBarAction::TwitchAdblock(
+                self.twitch_adblock.is_checked(),
+            ));
         }
-        self.items.iter().find(|(id, _)| *id == event.id).map(|(_, a)| *a)
+        self.items
+            .iter()
+            .find(|(id, _)| *id == event.id)
+            .map(|(_, a)| *a)
     }
 
     /// Hide the bar for fullscreen video, show it again afterwards.
@@ -106,7 +116,11 @@ impl MenuBar {
         {
             // SAFETY: same window and thread as in `new`.
             let result = unsafe {
-                if visible { self.menu.show_for_hwnd(self.hwnd) } else { self.menu.hide_for_hwnd(self.hwnd) }
+                if visible {
+                    self.menu.show_for_hwnd(self.hwnd)
+                } else {
+                    self.menu.hide_for_hwnd(self.hwnd)
+                }
             };
             if let Err(e) = result {
                 eprintln!("[menu] could not change menu bar visibility: {e}");
@@ -127,8 +141,8 @@ impl MenuBar {
 unsafe fn right_justify_last(hwnd: isize) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DrawMenuBar, GetMenu, GetMenuItemCount, GetMenuItemInfoW, MENUITEMINFOW, MFT_RIGHTJUSTIFY, MIIM_FTYPE,
-        SetMenuItemInfoW,
+        DrawMenuBar, GetMenu, GetMenuItemCount, GetMenuItemInfoW, MENUITEMINFOW, MFT_RIGHTJUSTIFY,
+        MIIM_FTYPE, SetMenuItemInfoW,
     };
 
     let hwnd = HWND(hwnd as *mut _);

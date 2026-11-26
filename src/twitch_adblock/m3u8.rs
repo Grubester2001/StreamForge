@@ -153,11 +153,19 @@ pub fn replace_server_time(master: &str, time: Option<&str>, v2: bool) -> String
 
 /// Byte range of the server time value.
 fn server_time_span(master: &str, v2: bool) -> Option<(usize, usize)> {
-    let prefix = if v2 { r#"#EXT-X-SESSION-DATA:DATA-ID="SERVER-TIME",VALUE=""# } else { r#"SERVER-TIME=""# };
+    let prefix = if v2 {
+        r#"#EXT-X-SESSION-DATA:DATA-ID="SERVER-TIME",VALUE=""#
+    } else {
+        r#"SERVER-TIME=""#
+    };
     let start = master.find(prefix)? + prefix.len();
     let len = master[start..].find('"')?;
     // V1 values are plain numbers; anything else is not a server time.
-    if !v2 && !master[start..start + len].chars().all(|c| c.is_ascii_digit() || c == '.') {
+    if !v2
+        && !master[start..start + len]
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.')
+    {
         return None;
     }
     Some((start, start + len))
@@ -174,18 +182,29 @@ pub fn hevc_free_master(master: &str) -> Option<String> {
     if avc.is_empty() || !all.iter().any(Variant::is_hevc) {
         return None;
     }
-    let mut lines: Vec<String> = master.lines().map(|l| l.trim_end_matches('\r').to_owned()).collect();
+    let mut lines: Vec<String> = master
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_owned())
+        .collect();
     for i in 0..lines.len().saturating_sub(1) {
         if !lines[i].starts_with("#EXT-X-STREAM-INF") {
             continue;
         }
         let attrs = parse_attributes(&lines[i]);
-        let Some(codecs) = attrs.get("CODECS").filter(|c| is_hevc(c)) else { continue };
-        let target = attrs.get("RESOLUTION").and_then(|r| pixels(r)).unwrap_or(0);
-        let Some(replacement) = avc.iter().min_by_key(|v| v.pixels().unwrap_or(0).abs_diff(target)) else {
+        let Some(codecs) = attrs.get("CODECS").filter(|c| is_hevc(c)) else {
             continue;
         };
-        lines[i] = lines[i].replace(&format!("CODECS=\"{codecs}\""), &format!("CODECS=\"{}\"", replacement.codecs));
+        let target = attrs.get("RESOLUTION").and_then(|r| pixels(r)).unwrap_or(0);
+        let Some(replacement) = avc
+            .iter()
+            .min_by_key(|v| v.pixels().unwrap_or(0).abs_diff(target))
+        else {
+            continue;
+        };
+        lines[i] = lines[i].replace(
+            &format!("CODECS=\"{codecs}\""),
+            &format!("CODECS=\"{}\"", replacement.codecs),
+        );
         // The player only loads the playlist if every URL line is unique.
         lines[i + 1] = format!("{}{}", replacement.url, " ".repeat(i + 1));
     }
@@ -212,11 +231,20 @@ pub struct Stripped {
 /// (The original also rewrote the tracking URLs, but on a copy of each line
 /// that was never stored, so that step had no effect. Here it is applied.)
 pub fn strip_ad_segments(playlist: &str, strip_all: bool) -> Stripped {
-    let mut lines: Vec<String> = playlist.lines().map(|l| l.trim_end_matches('\r').to_owned()).collect();
+    let mut lines: Vec<String> = playlist
+        .lines()
+        .map(|l| l.trim_end_matches('\r').to_owned())
+        .collect();
     let mut out = Stripped::default();
     for i in 0..lines.len() {
-        lines[i] = neutralise_attr(&neutralise_attr(&lines[i], "X-TV-TWITCH-AD-URL"), "X-TV-TWITCH-AD-CLICK-TRACKING-URL");
-        if i + 1 < lines.len() && lines[i].starts_with("#EXTINF") && (!lines[i].contains(",live") || strip_all) {
+        lines[i] = neutralise_attr(
+            &neutralise_attr(&lines[i], "X-TV-TWITCH-AD-URL"),
+            "X-TV-TWITCH-AD-CLICK-TRACKING-URL",
+        );
+        if i + 1 < lines.len()
+            && lines[i].starts_with("#EXTINF")
+            && (!lines[i].contains(",live") || strip_all)
+        {
             out.ad_segments.push(lines[i + 1].trim().to_owned());
             out.had_ads = true;
         }
@@ -238,9 +266,17 @@ pub fn strip_ad_segments(playlist: &str, strip_all: bool) -> Stripped {
 /// `NAME="anything"` → `NAME="https://twitch.tv"`.
 fn neutralise_attr(line: &str, name: &str) -> String {
     let marker = format!("{name}=\"");
-    let Some(start) = line.find(&marker).map(|i| i + marker.len()) else { return line.to_owned() };
-    let Some(len) = line[start..].find('"') else { return line.to_owned() };
-    format!("{}https://twitch.tv{}", &line[..start], &line[start + len..])
+    let Some(start) = line.find(&marker).map(|i| i + marker.len()) else {
+        return line.to_owned();
+    };
+    let Some(len) = line[start..].find('"') else {
+        return line.to_owned();
+    };
+    format!(
+        "{}https://twitch.tv{}",
+        &line[..start],
+        &line[start + len..]
+    )
 }
 
 #[cfg(test)]
@@ -262,7 +298,9 @@ https://use23.playlist.ttvnw.net/v1/playlist/AUDIO.m3u8\n";
 
     #[test]
     fn attributes_keep_quoted_commas() {
-        let a = parse_attributes(r#"#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,CODECS="avc1.4D401F,mp4a.40.2",FRAME-RATE=60.000"#);
+        let a = parse_attributes(
+            r#"#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,CODECS="avc1.4D401F,mp4a.40.2",FRAME-RATE=60.000"#,
+        );
         assert_eq!(a["BANDWIDTH"], "1");
         assert_eq!(a["RESOLUTION"], "1280x720");
         assert_eq!(a["CODECS"], "avc1.4D401F,mp4a.40.2");
@@ -281,25 +319,51 @@ https://use23.playlist.ttvnw.net/v1/playlist/AUDIO.m3u8\n";
 
     #[test]
     fn picks_matching_or_closest_quality() {
-        let backup = MASTER.replace("AAA", "B1").replace("BBB", "B2").replace("CCC", "B3");
-        let want = |res: &str, fps: f64| Variant { resolution: res.into(), frame_rate: Some(fps), codecs: String::new(), url: String::new() };
-        assert!(stream_url_for_resolution(&backup, &want("1280x720", 60.0)).unwrap().ends_with("B2.m3u8"));
+        let backup = MASTER
+            .replace("AAA", "B1")
+            .replace("BBB", "B2")
+            .replace("CCC", "B3");
+        let want = |res: &str, fps: f64| Variant {
+            resolution: res.into(),
+            frame_rate: Some(fps),
+            codecs: String::new(),
+            url: String::new(),
+        };
+        assert!(
+            stream_url_for_resolution(&backup, &want("1280x720", 60.0))
+                .unwrap()
+                .ends_with("B2.m3u8")
+        );
         // Same resolution, other frame rate: still that resolution.
-        assert!(stream_url_for_resolution(&backup, &want("852x480", 60.0)).unwrap().ends_with("B3.m3u8"));
+        assert!(
+            stream_url_for_resolution(&backup, &want("852x480", 60.0))
+                .unwrap()
+                .ends_with("B3.m3u8")
+        );
         // Unknown resolution: closest pixel count (900p → 720p).
-        assert!(stream_url_for_resolution(&backup, &want("1600x900", 30.0)).unwrap().ends_with("B2.m3u8"));
+        assert!(
+            stream_url_for_resolution(&backup, &want("1600x900", 30.0))
+                .unwrap()
+                .ends_with("B2.m3u8")
+        );
     }
 
     #[test]
     fn server_time_round_trip() {
         assert_eq!(server_time(MASTER, true).as_deref(), Some("1792807122.44"));
         let replaced = replace_server_time(MASTER, Some("1800000000.00"), true);
-        assert_eq!(server_time(&replaced, true).as_deref(), Some("1800000000.00"));
+        assert_eq!(
+            server_time(&replaced, true).as_deref(),
+            Some("1800000000.00")
+        );
         assert_eq!(replace_server_time(MASTER, None, true), MASTER);
 
-        let v1 = "#EXT-X-TWITCH-INFO:NODE=\"x\",SERVER-TIME=\"1700000000.50\",USER-IP=\"1.2.3.4\"\n";
+        let v1 =
+            "#EXT-X-TWITCH-INFO:NODE=\"x\",SERVER-TIME=\"1700000000.50\",USER-IP=\"1.2.3.4\"\n";
         assert_eq!(server_time(v1, false).as_deref(), Some("1700000000.50"));
-        assert!(replace_server_time(v1, Some("1.25"), false).contains("SERVER-TIME=\"1.25\",USER-IP"));
+        assert!(
+            replace_server_time(v1, Some("1.25"), false).contains("SERVER-TIME=\"1.25\",USER-IP")
+        );
     }
 
     #[test]
@@ -315,7 +379,10 @@ https://edge.example/live1.ts\n\
         assert!(s.had_ads);
         assert_eq!(s.ad_segments, vec!["https://edge.example/ad1.ts"]);
         assert!(!s.playlist.contains("ads.example") && !s.playlist.contains("track.example"));
-        assert!(s.playlist.contains("X-TV-TWITCH-AD-URL=\"https://twitch.tv\""));
+        assert!(
+            s.playlist
+                .contains("X-TV-TWITCH-AD-URL=\"https://twitch.tv\"")
+        );
         assert!(!s.playlist.contains("PREFETCH"));
         assert!(s.playlist.contains("live1.ts")); // segments stay listed
 
@@ -339,7 +406,10 @@ https://edge.example/live1.ts\n\
         assert!(!swapped.contains("hev1"));
         // 1440p's closest AVC quality is 720p (BBB); its URL is made unique.
         let lines: Vec<&str> = swapped.lines().collect();
-        let i = lines.iter().position(|l| l.contains("RESOLUTION=2560x1440")).unwrap();
+        let i = lines
+            .iter()
+            .position(|l| l.contains("RESOLUTION=2560x1440"))
+            .unwrap();
         assert!(lines[i].contains("CODECS=\"avc1.4D401F,mp4a.40.2\""));
         assert!(lines[i + 1].starts_with("https://use23.playlist.ttvnw.net/v1/playlist/BBB.m3u8 "));
     }

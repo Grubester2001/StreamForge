@@ -25,8 +25,16 @@ const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
 /// Build the main window from the saved config.
 pub fn create<T: 'static>(target: &EventLoopWindowTarget<T>, cfg: &Config) -> Window {
     let window = WindowBuilder::new()
-        .with_title(cfg.options.custom_window_title.as_deref().unwrap_or(APP_NAME))
-        .with_inner_size(LogicalSize::new(cfg.window_size.width, cfg.window_size.height))
+        .with_title(
+            cfg.options
+                .custom_window_title
+                .as_deref()
+                .unwrap_or(APP_NAME),
+        )
+        .with_inner_size(LogicalSize::new(
+            cfg.window_size.width,
+            cfg.window_size.height,
+        ))
         .with_min_inner_size(MIN_SIZE)
         .with_window_icon(load_icon())
         // Shown later, once the web view exists, if `options.appVisible` is
@@ -66,7 +74,9 @@ pub fn create_secondary<T: 'static>(
 
 /// The app icon, embedded into the binary at compile time.
 fn load_icon() -> Option<Icon> {
-    let img = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .ok()?
+        .into_rgba8();
     let (w, h) = img.dimensions();
     Icon::from_rgba(img.into_raw(), w, h).ok()
 }
@@ -100,15 +110,22 @@ fn restore_geometry<T: 'static>(target: &EventLoopWindowTarget<T>, window: &Wind
     let WindowPosition { x, y } = cfg.window_position;
     let center_x = x + cfg.window_size.width / 2.0;
     let center_y = y + cfg.window_size.height / 2.0;
-    let Some(display) = nearest_monitor(target, center_x, center_y) else { return };
+    let Some(display) = nearest_monitor(target, center_x, center_y) else {
+        return;
+    };
     let primary_scale = target.primary_monitor().map_or(1.0, |m| m.scale_factor());
 
-    let c = if cfg!(windows) { primary_scale / display.scale_factor() } else { 1.0 };
+    let c = if cfg!(windows) {
+        primary_scale / display.scale_factor()
+    } else {
+        1.0
+    };
     let w = (cfg.window_size.width * c).floor();
     let h = (cfg.window_size.height * c).floor();
 
     let (dx, dy, dw, dh) = logical_bounds(&display);
-    let offscreen = x + w / 2.0 < dx - 8.0 || x + w / 2.0 > dx + dw || y < dy - 8.0 || y + h / 2.0 > dy + dh;
+    let offscreen =
+        x + w / 2.0 < dx - 8.0 || x + w / 2.0 > dx + dw || y < dy - 8.0 || y + h / 2.0 > dy + dh;
 
     if offscreen {
         eprintln!(
@@ -137,7 +154,11 @@ fn logical_bounds(m: &MonitorHandle) -> (f64, f64, f64, f64) {
 /// TIE-BREAK: a point exactly as far from two monitors (e.g. in the gap of
 /// a non-rectangular layout) prefers the **primary** monitor, so the result
 /// does not depend on the order the OS happens to list monitors in.
-fn nearest_monitor<T: 'static>(target: &EventLoopWindowTarget<T>, x: f64, y: f64) -> Option<MonitorHandle> {
+fn nearest_monitor<T: 'static>(
+    target: &EventLoopWindowTarget<T>,
+    x: f64,
+    y: f64,
+) -> Option<MonitorHandle> {
     let primary = target.primary_monitor();
     let is_primary = |m: &MonitorHandle| primary.as_ref() == Some(m);
     let distance = |m: &MonitorHandle| {
@@ -237,7 +258,10 @@ impl GeometrySaver {
         }
         if !maximized {
             let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-            cfg.window_size = WindowSize { width: size.width, height: size.height };
+            cfg.window_size = WindowSize {
+                width: size.width,
+                height: size.height,
+            };
             self.schedule();
         }
         save_now

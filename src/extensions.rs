@@ -52,13 +52,22 @@ pub fn unpack(root: &Path, name: &str) -> io::Result<Unpacked> {
     let dir = root.join(name);
     let stamp_path = dir.join(STAMP_FILE);
     if fs::read_to_string(&stamp_path).is_ok_and(|s| s == embedded::STAMP) {
-        return Ok(Unpacked { dir, changed: false });
+        return Ok(Unpacked {
+            dir,
+            changed: false,
+        });
     }
 
     let prefix = format!("{name}/");
-    let files: Vec<_> = embedded::FILES.iter().filter(|(rel, _)| rel.starts_with(&prefix)).collect();
+    let files: Vec<_> = embedded::FILES
+        .iter()
+        .filter(|(rel, _)| rel.starts_with(&prefix))
+        .collect();
     if files.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("extension {name:?} is not embedded")));
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("extension {name:?} is not embedded"),
+        ));
     }
 
     // Start clean, so files removed in a newer version do not linger. This
@@ -100,7 +109,11 @@ pub enum SyncResult {
 /// WebView2 does this asynchronously; `done` is called once, on the UI
 /// thread, after the extension's state has actually changed (or on failure).
 #[cfg(windows)]
-pub fn sync(webview: &wry::WebView, wanted: Option<&Unpacked>, done: impl FnOnce(SyncResult) + 'static) {
+pub fn sync(
+    webview: &wry::WebView,
+    wanted: Option<&Unpacked>,
+    done: impl FnOnce(SyncResult) + 'static,
+) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_13, ICoreWebView2Profile7};
     use webview2_com::ProfileGetBrowserExtensionsCompletedHandler;
     use windows::core::Interface;
@@ -125,20 +138,21 @@ pub fn sync(webview: &wry::WebView, wanted: Option<&Unpacked>, done: impl FnOnce
 
     let wanted = wanted.map(|u| (u.dir.clone(), u.changed));
     let profile_for_add = profile.clone();
-    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
-        // SAFETY: called by WebView2 on the UI thread with a live list.
-        let existing = match (result, list) {
-            (Ok(()), Some(list)) => unsafe { find_improvedtube(&list) },
-            _ => None,
-        };
-        match (wanted, existing) {
-            (Some((_, false)), Some(ext)) => set_enabled(ext, true, done),
-            (Some((dir, _)), _) => add(&profile_for_add, &dir, done),
-            (None, Some(ext)) => set_enabled(ext, false, done),
-            (None, None) => done(SyncResult::None),
-        }
-        Ok(())
-    }));
+    let handler =
+        ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
+            // SAFETY: called by WebView2 on the UI thread with a live list.
+            let existing = match (result, list) {
+                (Ok(()), Some(list)) => unsafe { find_improvedtube(&list) },
+                _ => None,
+            };
+            match (wanted, existing) {
+                (Some((_, false)), Some(ext)) => set_enabled(ext, true, done),
+                (Some((dir, _)), _) => add(&profile_for_add, &dir, done),
+                (None, Some(ext)) => set_enabled(ext, false, done),
+                (None, None) => done(SyncResult::None),
+            }
+            Ok(())
+        }));
     // SAFETY: see above.
     if let Err(e) = unsafe { profile.GetBrowserExtensions(&handler) } {
         eprintln!("[extensions] could not list extensions: {e}");
@@ -146,7 +160,11 @@ pub fn sync(webview: &wry::WebView, wanted: Option<&Unpacked>, done: impl FnOnce
 }
 
 #[cfg(not(windows))]
-pub fn sync(_webview: &wry::WebView, _wanted: Option<&Unpacked>, done: impl FnOnce(SyncResult) + 'static) {
+pub fn sync(
+    _webview: &wry::WebView,
+    _wanted: Option<&Unpacked>,
+    done: impl FnOnce(SyncResult) + 'static,
+) {
     done(SyncResult::None);
 }
 
@@ -178,17 +196,18 @@ fn add(
     use webview2_com::ProfileAddBrowserExtensionCompletedHandler;
     use windows::core::HSTRING;
 
-    let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, extension| {
-        match (result, extension) {
-            (Ok(()), Some(ext)) => set_enabled(ext, true, done),
-            (Err(e), _) => {
-                eprintln!("[extensions] install failed: {e}");
-                done(SyncResult::None);
+    let handler =
+        ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, extension| {
+            match (result, extension) {
+                (Ok(()), Some(ext)) => set_enabled(ext, true, done),
+                (Err(e), _) => {
+                    eprintln!("[extensions] install failed: {e}");
+                    done(SyncResult::None);
+                }
+                (Ok(()), None) => done(SyncResult::None),
             }
-            (Ok(()), None) => done(SyncResult::None),
-        }
-        Ok(())
-    }));
+            Ok(())
+        }));
     // SAFETY: called on the UI thread that owns the profile.
     if let Err(e) = unsafe { profile.AddBrowserExtension(&HSTRING::from(dir), &handler) } {
         eprintln!("[extensions] install failed: {e}");
@@ -205,9 +224,19 @@ fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(SyncResult) + 'st
     let (id, name, is_enabled) = unsafe {
         let mut enabled = BOOL(0);
         let _ = ext.IsEnabled(&mut enabled);
-        (read_string(|p| ext.Id(p)), read_string(|p| ext.Name(p)), enabled.as_bool())
+        (
+            read_string(|p| ext.Id(p)),
+            read_string(|p| ext.Name(p)),
+            enabled.as_bool(),
+        )
     };
-    let outcome = move || if enable { SyncResult::Installed(id) } else { SyncResult::None };
+    let outcome = move || {
+        if enable {
+            SyncResult::Installed(id)
+        } else {
+            SyncResult::None
+        }
+    };
 
     if is_enabled == enable {
         if enable {
@@ -236,7 +265,9 @@ fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(SyncResult) + 'st
 
 /// Read a COM string out-parameter.
 #[cfg(windows)]
-unsafe fn read_string(get: impl FnOnce(*mut windows::core::PWSTR) -> windows::core::Result<()>) -> String {
+unsafe fn read_string(
+    get: impl FnOnce(*mut windows::core::PWSTR) -> windows::core::Result<()>,
+) -> String {
     let mut value = windows::core::PWSTR::null();
     match get(&mut value) {
         Ok(()) => webview2_com::take_pwstr(value),
@@ -267,12 +298,17 @@ mod tests {
         let json: serde_json::Value = serde_json::from_slice(manifest.1).unwrap();
         assert_eq!(json["manifest_version"], 3);
         assert!(is_improvedtube_name(json["name"].as_str().unwrap()));
-        assert!(embedded::FILES.iter().any(|(rel, _)| *rel == format!("improvedtube/{IMPROVEDTUBE_SETTINGS_PAGE}")));
+        assert!(
+            embedded::FILES
+                .iter()
+                .any(|(rel, _)| *rel == format!("improvedtube/{IMPROVEDTUBE_SETTINGS_PAGE}"))
+        );
     }
 
     #[test]
     fn unpack_writes_once_per_version() {
-        let root = std::env::temp_dir().join(format!("ai_youtube_twitch_test_{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("ai_youtube_twitch_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let first = unpack(&root, IMPROVEDTUBE_DIR).unwrap();
         assert!(first.changed);
@@ -295,6 +331,9 @@ mod tests {
 
     #[test]
     fn page_urls() {
-        assert_eq!(page_url("abc", "menu/index.html"), "chrome-extension://abc/menu/index.html");
+        assert_eq!(
+            page_url("abc", "menu/index.html"),
+            "chrome-extension://abc/menu/index.html"
+        );
     }
 }

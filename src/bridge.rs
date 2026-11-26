@@ -76,7 +76,10 @@ mod tests {
 
     #[test]
     fn parses_each_kind() {
-        assert!(matches!(BridgeMessage::parse(r#"{"type":"ready"}"#).unwrap(), BridgeMessage::Ready));
+        assert!(matches!(
+            BridgeMessage::parse(r#"{"type":"ready"}"#).unwrap(),
+            BridgeMessage::Ready
+        ));
         assert!(matches!(
             BridgeMessage::parse(r#"{"type":"play-state","paused":true}"#).unwrap(),
             BridgeMessage::PlayState { paused: true }
@@ -100,7 +103,10 @@ mod tests {
 
     #[test]
     fn parses_twitch_messages() {
-        let msg = BridgeMessage::parse(r#"{"type":"twitch-session","deviceId":"abc","clientVersion":"v1"}"#).unwrap();
+        let msg = BridgeMessage::parse(
+            r#"{"type":"twitch-session","deviceId":"abc","clientVersion":"v1"}"#,
+        )
+        .unwrap();
         assert!(matches!(msg, BridgeMessage::TwitchSession(s)
             if s.device_id.as_deref() == Some("abc") && s.authorization.is_none()));
         assert!(matches!(

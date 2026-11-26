@@ -71,7 +71,8 @@ impl Interceptor {
         let next_id = Rc::new(Cell::new(0u64));
         let notify = Arc::new(notify);
         let handler = {
-            let (engine, pending, environment) = (engine.clone(), pending.clone(), environment.clone());
+            let (engine, pending, environment) =
+                (engine.clone(), pending.clone(), environment.clone());
             WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 // SAFETY: WebView2 calls this on the UI thread with live args.
@@ -83,18 +84,35 @@ impl Interceptor {
                     RequestKind::Other => {}
                     RequestKind::AdSegment => {
                         // SAFETY: as above.
-                        unsafe { respond(&environment, &args, &Reply::blank_video(), origin.as_deref())? };
+                        unsafe {
+                            respond(
+                                &environment,
+                                &args,
+                                &Reply::blank_video(),
+                                origin.as_deref(),
+                            )?
+                        };
                     }
                     kind @ (RequestKind::Master | RequestKind::Variant) => {
                         // SAFETY: as above.
                         let deferral = unsafe { args.GetDeferral()? };
                         let id = next_id.get();
                         next_id.set(id + 1);
-                        pending.borrow_mut().insert(id, Pending { args: args.clone(), deferral, origin });
+                        pending.borrow_mut().insert(
+                            id,
+                            Pending {
+                                args: args.clone(),
+                                deferral,
+                                origin,
+                            },
+                        );
                         let (engine, notify) = (engine.clone(), notify.clone());
                         std::thread::spawn(move || {
                             let (reply, actions) = match kind {
-                                RequestKind::Master => (engine.handle_master(&uri, user_agent.as_deref()), Vec::new()),
+                                RequestKind::Master => (
+                                    engine.handle_master(&uri, user_agent.as_deref()),
+                                    Vec::new(),
+                                ),
                                 _ => engine.handle_variant(&uri, user_agent.as_deref()),
                             };
                             notify(Completion { id, reply, actions });
@@ -107,7 +125,12 @@ impl Interceptor {
         let mut token = 0i64;
         // SAFETY: UI thread, live web view.
         unsafe { webview.add_WebResourceRequested(&handler, &mut token)? };
-        Ok(Self { engine, webview, environment, pending })
+        Ok(Self {
+            engine,
+            webview,
+            environment,
+            pending,
+        })
     }
 
     /// Answer a deferred request (UI thread). Returns what the page should
@@ -117,7 +140,12 @@ impl Interceptor {
             // SAFETY: UI thread; the args and deferral stay valid until
             // Complete() is called.
             unsafe {
-                if let Err(e) = respond(&self.environment, &p.args, &completion.reply, p.origin.as_deref()) {
+                if let Err(e) = respond(
+                    &self.environment,
+                    &p.args,
+                    &completion.reply,
+                    p.origin.as_deref(),
+                ) {
                     eprintln!("[twitch-adblock] could not answer a request: {e}");
                 }
                 let _ = p.deferral.Complete();
@@ -139,7 +167,12 @@ impl Interceptor {
 
 fn add_filter(webview: &ICoreWebView2, filter: &str) -> windows::core::Result<()> {
     // SAFETY: UI thread, live web view.
-    unsafe { webview.AddWebResourceRequestedFilter(&HSTRING::from(filter), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL) }
+    unsafe {
+        webview.AddWebResourceRequestedFilter(
+            &HSTRING::from(filter),
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+        )
+    }
 }
 
 /// `*.ttvnw.net/*` covers `x.ttvnw.net`.
@@ -164,9 +197,17 @@ unsafe fn request_info(
         let headers = request.Headers()?;
         let header = |name: &str| {
             let mut value = PWSTR::null();
-            headers.GetHeader(&HSTRING::from(name), &mut value).ok().map(|()| webview2_com::take_pwstr(value))
+            headers
+                .GetHeader(&HSTRING::from(name), &mut value)
+                .ok()
+                .map(|()| webview2_com::take_pwstr(value))
         };
-        Ok((webview2_com::take_pwstr(uri), webview2_com::take_pwstr(method), header("Origin"), header("User-Agent")))
+        Ok((
+            webview2_com::take_pwstr(uri),
+            webview2_com::take_pwstr(method),
+            header("Origin"),
+            header("User-Agent"),
+        ))
     }
 }
 
@@ -178,9 +219,14 @@ unsafe fn respond(
     reply: &Reply,
     origin: Option<&str>,
 ) -> windows::core::Result<()> {
-    let mut headers = format!("Content-Type: {}\r\nCache-Control: no-cache, no-store", reply.content_type);
+    let mut headers = format!(
+        "Content-Type: {}\r\nCache-Control: no-cache, no-store",
+        reply.content_type
+    );
     match origin {
-        Some(origin) => headers.push_str(&format!("\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true")),
+        Some(origin) => headers.push_str(&format!(
+            "\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true"
+        )),
         None => headers.push_str("\r\nAccess-Control-Allow-Origin: *"),
     }
     // SAFETY: the caller guarantees the UI thread and live objects.
@@ -212,7 +258,10 @@ mod tests {
 
     #[test]
     fn filter_host_matching() {
-        assert!(host_matches("*.ttvnw.net/*", "video-edge-1.abs.hls.ttvnw.net"));
+        assert!(host_matches(
+            "*.ttvnw.net/*",
+            "video-edge-1.abs.hls.ttvnw.net"
+        ));
         assert!(!host_matches("*.ttvnw.net/*", "ads.example.com"));
         assert!(!host_matches("*.ttvnw.net/*", "evilttvnw.net"));
     }
