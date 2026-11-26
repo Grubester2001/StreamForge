@@ -33,6 +33,7 @@ mod bridge;
 mod config;
 mod extensions;
 mod instance;
+mod logging;
 mod media_keys;
 mod menu_bar;
 mod platform;
@@ -108,11 +109,29 @@ fn main() {
     // If another copy is running, it receives our args (e.g. a video URL)
     // and we exit right away.
     let restarted = args.iter().any(|a| a == RESTARTED_FLAG);
-    let instance_listener = match instance::acquire(&args, restarted) {
-        instance::Lock::Primary(listener) => Some(listener),
+    let lock = match instance::acquire(&args, restarted) {
+        instance::Lock::Primary(listener) => Ok(listener),
         instance::Lock::Secondary => return,
-        instance::Lock::Unlocked => None,
+        instance::Lock::Unlocked(err) => Err(err),
     };
+
+    // Only the copy that keeps running logs, so a second launch never
+    // rotates the log file the first one is writing to.
+    let app_data = config::data_dir();
+    logging::init(&app_data.join("logs"));
+    log::info!(target: "app", "starting version {}", env!("CARGO_PKG_VERSION"));
+
+    // `.map_err(...).ok()` turns the `Result` into an `Option`, logging the
+    // error on the way (like `try/except` that logs and returns `None`).
+    let instance_listener = lock
+        .map_err(|err| {
+            log::warn!(
+                target: "instance",
+                "port {} busy and unreachable ({err}); continuing without lock",
+                instance::INSTANCE_PORT
+            );
+        })
+        .ok();
 
     let mut cfg = Config::load();
 
@@ -155,14 +174,10 @@ fn main() {
     // A URL on the command line (e.g. from a shortcut) wins over the config.
     let start_url = url_from_args(&args).unwrap_or_else(|| cfg.start_url());
 
-    let app_data = dirs::data_local_dir()
-        .unwrap_or_else(|| ".".into())
-        .join(config::APP_DIR_NAME);
-
     // ImprovedTube: unpack the embedded copy (only rewritten when it changed).
     let improvedtube = if cfg.youtube.improved_tube {
         extensions::unpack(&app_data.join("extensions"), extensions::IMPROVEDTUBE_DIR)
-            .map_err(|e| eprintln!("[extensions] could not unpack ImprovedTube: {e}"))
+            .map_err(|e| log::warn!(target: "extensions", "could not unpack ImprovedTube: {e}"))
             .ok()
     } else {
         None
@@ -191,7 +206,7 @@ fn main() {
                 let _ = p.send_event(UserEvent::TwitchAdblock(done));
             },
         )
-        .map_err(|e| eprintln!("[twitch-adblock] could not intercept requests: {e}"))
+        .map_err(|e| log::error!(target: "twitch-adblock", "could not intercept requests: {e}"))
         .ok()
     };
     {
@@ -207,14 +222,16 @@ fn main() {
 
     // ---- 4. Optional features ---------------------------------------------------
     let tray = if cfg.options.tray {
-        Tray::new().map_err(|e| eprintln!("[tray] {e}")).ok()
+        Tray::new()
+            .map_err(|e| log::warn!(target: "tray", "{e}"))
+            .ok()
     } else {
         None
     };
 
     let media_keys = if cfg.shortcuts.media_keys {
         MediaKeys::register()
-            .map_err(|e| eprintln!("[media-keys] {e}"))
+            .map_err(|e| log::warn!(target: "media-keys", "{e}"))
             .ok()
     } else {
         None
@@ -310,11 +327,11 @@ fn main() {
                                 } else if let Some(id) = &improvedtube_id {
                                     settings = open_settings(target, id, &cfg, &proxy, &mut web_context);
                                 } else {
-                                    eprintln!("[extensions] ImprovedTube is not installed (see the log above)");
+                                    log::warn!(target: "extensions", "ImprovedTube is not installed (see the log above)");
                                 }
                             }
                             MenuBarAction::TwitchAdblock(on) => {
-                                eprintln!("[twitch-adblock] {}", if on { "on" } else { "off" });
+                                log::info!(target: "twitch-adblock", "ad blocking turned {}", if on { "on" } else { "off" });
                                 twitch_adblock.set_enabled(on);
                                 cfg.twitch.adblock.enabled = on;
                                 saver.request_save();
@@ -402,7 +419,7 @@ fn main() {
         if pending_start.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline)
             && let Some((url, _)) = pending_start.take()
         {
-            eprintln!("[extensions] not ready after {EXTENSION_WAIT:?}; loading the page anyway");
+            log::warn!(target: "extensions", "not ready after {EXTENSION_WAIT:?}; loading the page anyway");
             load_url(&webview, &url);
         }
         if *control_flow != ControlFlow::Exit {
@@ -437,16 +454,16 @@ fn create_webview_with_retry(
         match build_webview(window, cfg, start_url, proxy, web_context) {
             Ok(webview) => return webview,
             Err(e) if attempt < ATTEMPTS => {
-                eprintln!(
-                    "[webview] creation failed (attempt {attempt}/{ATTEMPTS}): {e}; retrying"
+                log::warn!(
+                    target: "webview", "creation failed (attempt {attempt}/{ATTEMPTS}): {e}; retrying"
                 );
                 attempt += 1;
                 std::thread::sleep(DELAY);
             }
             Err(e) => {
-                // Without a web view there is nothing to show. Release builds
-                // have no console, so this message only appears in debug runs.
-                eprintln!("[webview] giving up: {e}. Is WebView2 Runtime installed?");
+                // Without a web view there is nothing to show. The reason is
+                // in the log file (see src/logging.rs).
+                log::error!(target: "webview", "giving up: {e}. Is WebView2 Runtime installed?");
                 std::process::exit(1);
             }
         }
@@ -603,7 +620,7 @@ fn open_settings(
             Some((settings_window, view))
         }
         Err(e) => {
-            eprintln!("[extensions] could not open the ImprovedTube settings: {e}");
+            log::warn!(target: "extensions", "could not open the ImprovedTube settings: {e}");
             None
         }
     }
@@ -622,7 +639,7 @@ fn browser_args(cfg: &Config) -> Option<String> {
         // Refuse values with whitespace or quotes: they could sneak extra
         // switches into the browser command line.
         if proxy.chars().any(|c| c.is_whitespace() || c == '"') {
-            eprintln!("[config] ignoring invalid options.proxy value");
+            log::warn!(target: "config", "ignoring invalid options.proxy value");
         } else {
             extra.push(format!("--proxy-server={proxy}"));
         }
@@ -668,7 +685,7 @@ fn route(raw: &str) -> Route {
 /// Open a link in the default browser / mail app.
 fn open_external(url: &str) {
     if let Err(e) = open::that_detached(url) {
-        eprintln!("[links] could not open {url}: {e}");
+        log::warn!(target: "links", "could not open {url}: {e}");
     }
 }
 
@@ -683,21 +700,21 @@ fn url_from_args(args: &[String]) -> Option<String> {
 
 fn load_url(webview: &WebView, url: &str) {
     if let Err(e) = webview.load_url(url) {
-        eprintln!("[webview] load_url failed: {e}");
+        log::warn!(target: "webview", "load_url failed: {e}");
     }
 }
 
 /// Run a snippet of our own JavaScript in the page.
 fn run_script(webview: &WebView, js: &str) {
     if let Err(e) = webview.evaluate_script(js) {
-        eprintln!("[webview] evaluate_script failed: {e}");
+        log::warn!(target: "webview", "evaluate_script failed: {e}");
     }
 }
 
 /// Perform a player command in the page.
 fn run_command(cmd: &PlayerCommand, webview: &WebView) {
     if let Err(e) = webview.evaluate_script(&cmd.to_js()) {
-        eprintln!("[webview] evaluate_script failed: {e}");
+        log::warn!(target: "webview", "evaluate_script failed: {e}");
     }
 }
 
@@ -722,14 +739,14 @@ fn on_bridge_message(
     let msg = match BridgeMessage::parse(raw) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("[bridge] bad message ({e}): {:.200}", raw);
+            log::warn!(target: "bridge", "bad message ({e}): {:.200}", raw);
             return None;
         }
     };
     let mut fullscreen = None;
     match msg {
         BridgeMessage::Ready => {
-            eprintln!("[bridge] {} bridge ready", platform.display_name());
+            log::info!(target: "bridge", "{} bridge ready", platform.display_name());
             if now.platform != platform {
                 // The user moved to another platform's site.
                 now.platform = platform;
@@ -743,7 +760,7 @@ fn on_bridge_message(
 
         BridgeMessage::MediaChanged { media } => {
             if let Some(m) = &media {
-                eprintln!("[media] {} - {}", m.channel, m.title);
+                log::debug!(target: "media", "{} - {}", m.channel, m.title);
                 // Remember it for `resumeOnStart`.
                 let last_url = cfg.last_url_mut(platform);
                 if !m.url.is_empty() && *last_url != m.url {
@@ -789,7 +806,7 @@ fn save_now(
     saver.commit(window, cfg);
     capture_zoom(webview, cfg);
     if let Err(e) = cfg.save() {
-        eprintln!("[config] failed to save {}: {e}", Config::path().display());
+        log::error!(target: "config", "failed to save {}: {e}", Config::path().display());
     }
 }
 
@@ -821,7 +838,7 @@ fn restore_zoom(webview: &WebView, cfg: &Config) {
     if zoom != 1.0
         && let Err(e) = webview.zoom(zoom)
     {
-        eprintln!("[webview] could not restore zoom {zoom}: {e}");
+        log::warn!(target: "webview", "could not restore zoom {zoom}: {e}");
     }
 }
 
@@ -838,7 +855,7 @@ fn restart() {
         .collect();
     args.push(RESTARTED_FLAG.to_owned());
     if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
-        eprintln!("[restart] failed to relaunch: {e}");
+        log::warn!(target: "restart", "failed to relaunch: {e}");
     }
 }
 

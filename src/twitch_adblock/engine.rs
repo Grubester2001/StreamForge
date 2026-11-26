@@ -77,7 +77,7 @@ impl Reply {
         }
     }
     fn failed(err: &str) -> Self {
-        eprintln!("[twitch-adblock] request failed: {err}");
+        log::warn!(target: "twitch-adblock", "request failed: {err}");
         Self {
             status: 502,
             content_type: "text/plain",
@@ -207,7 +207,7 @@ impl Engine {
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         if simulate_ads_depth > 0 {
-            eprintln!("[twitch-adblock] simulating ads (depth {simulate_ads_depth})");
+            log::info!(target: "twitch-adblock", "simulating ads (depth {simulate_ads_depth})");
         }
         Self {
             opts,
@@ -361,8 +361,8 @@ impl Engine {
             .and_then(|u| u.query().map(|q| format!("?{q}")))
             .unwrap_or_default();
         let urls = m3u8::variant_urls(&encodings);
-        eprintln!(
-            "[twitch-adblock] watching {channel}: {} qualities",
+        log::info!(
+            target: "twitch-adblock", "watching {channel}: {} qualities",
             urls.len()
         );
 
@@ -432,7 +432,7 @@ impl Engine {
             }
 
             let Some(current) = info.qualities.get(url).cloned() else {
-                eprintln!("[twitch-adblock] ads will leak: no quality info for {url}");
+                log::warn!(target: "twitch-adblock", "ads will leak: no quality info for {url}");
                 return (Reply::playlist(text), actions);
             };
             let hevc = current.is_hevc();
@@ -451,8 +451,8 @@ impl Engine {
             {
                 text = backup;
                 if info.active_backup_player_type.as_deref() != Some(player_type.as_str()) {
-                    eprintln!(
-                        "[twitch-adblock] blocking{}ads ({player_type})",
+                    log::info!(
+                        target: "twitch-adblock", "blocking{}ads ({player_type})",
                         if info.is_midroll { " midroll " } else { " " }
                     );
                     info.active_backup_player_type = Some(player_type);
@@ -464,7 +464,7 @@ impl Engine {
                 text = self.strip(&mut info, &text, strip_hevc);
             }
         } else if info.is_showing_ad {
-            eprintln!("[twitch-adblock] finished blocking ads");
+            log::info!(target: "twitch-adblock", "finished blocking ads");
             info.is_showing_ad = false;
             info.is_stripping = false;
             info.num_stripped = 0;

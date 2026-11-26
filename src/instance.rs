@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 /// Arbitrary, but must differ from ai_youtube_music's 26539 so both apps
 /// can run side by side.
-const INSTANCE_PORT: u16 = 26641;
+pub const INSTANCE_PORT: u16 = 26641;
 
 /// Longest command line we accept from another instance (bytes).
 const MAX_MESSAGE: u64 = 64 * 1024;
@@ -31,8 +31,10 @@ pub enum Lock {
     /// Another copy is already running and has been sent our arguments.
     Secondary,
     /// The port is taken by something that is not us. Run anyway, just
-    /// without the single-instance guarantee.
-    Unlocked,
+    /// without the single-instance guarantee. Holds why the port could not
+    /// be reached, for the caller to log (logging is not set up yet when
+    /// [`acquire`] runs).
+    Unlocked(std::io::Error),
 }
 
 fn addr() -> SocketAddr {
@@ -63,12 +65,7 @@ pub fn acquire(args: &[String], wait_for_previous: bool) -> Lock {
             let _ = writeln!(stream, "{line}");
             Lock::Secondary
         }
-        Err(err) => {
-            eprintln!(
-                "[instance] port {INSTANCE_PORT} busy and unreachable ({err}); continuing without lock"
-            );
-            Lock::Unlocked
-        }
+        Err(err) => Lock::Unlocked(err),
     }
 }
 

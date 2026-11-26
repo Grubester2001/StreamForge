@@ -68,7 +68,7 @@ pub fn create_secondary<T: 'static>(
         .with_window_icon(load_icon())
         .with_visible(false)
         .build(target)
-        .map_err(|e| eprintln!("[window] could not create {title:?}: {e}"))
+        .map_err(|e| log::warn!(target: "window", "could not create {title:?}: {e}"))
         .ok()
 }
 
@@ -128,8 +128,8 @@ fn restore_geometry<T: 'static>(target: &EventLoopWindowTarget<T>, window: &Wind
         x + w / 2.0 < dx - 8.0 || x + w / 2.0 > dx + dw || y < dy - 8.0 || y + h / 2.0 > dy + dh;
 
     if offscreen {
-        eprintln!(
-            "[window] saved position ({x}, {y}) size ({w}x{h}) is off-screen for monitor \
+        log::warn!(
+            target: "window", "saved position ({x}, {y}) size ({w}x{h}) is off-screen for monitor \
              ({dx}, {dy}, {dw}x{dh}); using the default position"
         );
     } else {

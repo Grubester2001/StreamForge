@@ -55,7 +55,7 @@ impl MenuBar {
             let item = MenuItem::new(platform.display_name(), true, None);
             items.push((item.id().clone(), MenuBarAction::Open(platform)));
             if let Err(e) = menu.append(&item) {
-                eprintln!("[menu] {e}");
+                log::warn!(target: "menu", "{e}");
             }
         }
 
@@ -72,14 +72,14 @@ impl MenuBar {
         let _ = settings.append(&twitch_adblock);
         // Last: `right_justify_last` moves it to the right edge.
         if let Err(e) = menu.append(&settings) {
-            eprintln!("[menu] {e}");
+            log::warn!(target: "menu", "{e}");
         }
 
         let hwnd = window.hwnd();
         // Dark, to match both sites' dark themes.
         // SAFETY: `hwnd` is the live main window, and we are on its UI thread.
         if let Err(e) = unsafe { menu.init_for_hwnd_with_theme(hwnd, MenuTheme::Dark) } {
-            eprintln!("[menu] could not attach the menu bar: {e}");
+            log::warn!(target: "menu", "could not attach the menu bar: {e}");
             return None;
         }
         // SAFETY: as above; muda has just attached its menu to this window.
@@ -123,7 +123,7 @@ impl MenuBar {
                 }
             };
             if let Err(e) = result {
-                eprintln!("[menu] could not change menu bar visibility: {e}");
+                log::warn!(target: "menu", "could not change menu bar visibility: {e}");
             }
         }
         #[cfg(not(windows))]
@@ -164,7 +164,7 @@ unsafe fn right_justify_last(hwnd: isize) {
         }
         info.fType |= MFT_RIGHTJUSTIFY;
         if let Err(e) = SetMenuItemInfoW(hmenu, index, true, &info) {
-            eprintln!("[menu] could not move Settings to the right: {e}");
+            log::warn!(target: "menu", "could not move Settings to the right: {e}");
             return;
         }
         let _ = DrawMenuBar(hwnd);

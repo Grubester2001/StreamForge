@@ -4,7 +4,7 @@ A Rust desktop app for watching **YouTube** videos and **Twitch** live
 streams. Built on the architecture of [`ai_youtube_music`](../ai_youtube_music).
 
 ```
-cargo run            # debug build, logs to the console, devtools enabled
+cargo run            # debug build, logs to the console and the log file, devtools enabled
 cargo run --release  # release build, no console window
 cargo test           # unit tests (config, platforms, bridge, link routing, ...)
 ```
@@ -108,6 +108,18 @@ changes are overwritten when the app saves on exit.
 
 Login cookies, the WebView2 cache and ImprovedTube's own settings live in
 `%LOCALAPPDATA%\ai_youtube_twitch\webview`.
+
+### Logs
+
+The app writes warnings, errors and notable events (extensions installed,
+Twitch ads blocked, ...) to `%LOCALAPPDATA%\ai_youtube_twitch\logs\app.log`.
+Attach it to bug reports. At startup a log of 1 MiB or more is moved to
+`app.log.1`, so at most two files are kept.
+
+The level is `info` by default. To change it, set the `AI_YOUTUBE_TWITCH_LOG`
+environment variable to `error`, `warn`, `info`, `debug`, `trace` or `off`
+before starting the app. At `debug`, the titles of what you watch are logged
+too.
 
 ## Twitch ad blocking
 
@@ -239,3 +251,20 @@ up automatically.
   working when YouTube changes it. If videos stop loading, set it to `false`.
 - Hard-killing the app can leave the WebView2 profile locked
   (`0x800700AA`). Startup retries for 10 s.
+
+## License
+
+The app's own code is licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+The bundled extension in `extensions/improvedtube` keeps its own license
+(see [ImprovedTube](#improvedtube) above), and that license applies to those
+files inside the built `.exe` too. The Twitch ad blocker is a port of
+[TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions)' `vaft`
+script.
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes.

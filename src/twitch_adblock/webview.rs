@@ -146,7 +146,7 @@ impl Interceptor {
                     &completion.reply,
                     p.origin.as_deref(),
                 ) {
-                    eprintln!("[twitch-adblock] could not answer a request: {e}");
+                    log::warn!(target: "twitch-adblock", "could not answer a request: {e}");
                 }
                 let _ = p.deferral.Complete();
             }
@@ -155,9 +155,9 @@ impl Interceptor {
         for host in self.engine.take_new_ad_hosts() {
             let filter = format!("*://{host}/*");
             if !FILTERS.iter().any(|f| host_matches(f, &host)) {
-                eprintln!("[twitch-adblock] watching ad host {host}");
+                log::info!(target: "twitch-adblock", "watching ad host {host}");
                 if let Err(e) = add_filter(&self.webview, &filter) {
-                    eprintln!("[twitch-adblock] could not watch {host}: {e}");
+                    log::warn!(target: "twitch-adblock", "could not watch {host}: {e}");
                 }
             }
         }

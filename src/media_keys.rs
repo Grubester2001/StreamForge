@@ -33,7 +33,7 @@ impl MediaKeys {
             let hotkey = HotKey::new(None, code);
             match manager.register(hotkey) {
                 Ok(()) => bindings.push((hotkey.id(), cmd)),
-                Err(err) => eprintln!("[media-keys] could not register {code:?}: {err}"),
+                Err(err) => log::warn!(target: "media-keys", "could not register {code:?}: {err}"),
             }
         }
         Ok(Self {

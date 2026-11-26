@@ -131,7 +131,7 @@ pub fn sync(
     let profile = match result {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("[extensions] this WebView2 Runtime does not support extensions: {e}");
+            log::warn!(target: "extensions", "this WebView2 Runtime does not support extensions: {e}");
             return done(SyncResult::None);
         }
     };
@@ -155,7 +155,7 @@ pub fn sync(
         }));
     // SAFETY: see above.
     if let Err(e) = unsafe { profile.GetBrowserExtensions(&handler) } {
-        eprintln!("[extensions] could not list extensions: {e}");
+        log::warn!(target: "extensions", "could not list extensions: {e}");
     }
 }
 
@@ -201,7 +201,7 @@ fn add(
             match (result, extension) {
                 (Ok(()), Some(ext)) => set_enabled(ext, true, done),
                 (Err(e), _) => {
-                    eprintln!("[extensions] install failed: {e}");
+                    log::warn!(target: "extensions", "install failed: {e}");
                     done(SyncResult::None);
                 }
                 (Ok(()), None) => done(SyncResult::None),
@@ -210,7 +210,7 @@ fn add(
         }));
     // SAFETY: called on the UI thread that owns the profile.
     if let Err(e) = unsafe { profile.AddBrowserExtension(&HSTRING::from(dir), &handler) } {
-        eprintln!("[extensions] install failed: {e}");
+        log::warn!(target: "extensions", "install failed: {e}");
     }
 }
 
@@ -240,26 +240,26 @@ fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(SyncResult) + 'st
 
     if is_enabled == enable {
         if enable {
-            eprintln!("[extensions] {name} is installed");
+            log::info!(target: "extensions", "{name} is installed");
         }
         return done(outcome());
     }
 
     if enable {
-        eprintln!("[extensions] enabling {name}");
+        log::info!(target: "extensions", "enabling {name}");
     } else {
-        eprintln!("[extensions] disabling {name} (turned off in config)");
+        log::info!(target: "extensions", "disabling {name} (turned off in config)");
     }
     let handler = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
         if let Err(e) = result {
-            eprintln!("[extensions] could not change the extension's state: {e}");
+            log::warn!(target: "extensions", "could not change the extension's state: {e}");
         }
         done(outcome());
         Ok(())
     }));
     // SAFETY: as above.
     if let Err(e) = unsafe { ext.Enable(enable, &handler) } {
-        eprintln!("[extensions] could not change the extension's state: {e}");
+        log::warn!(target: "extensions", "could not change the extension's state: {e}");
     }
 }
 

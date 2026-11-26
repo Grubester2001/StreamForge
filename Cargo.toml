@@ -1,8 +1,16 @@
 [package]
 name = "ai_youtube_twitch"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
-description = "Desktop YouTube video player (Twitch live streams planned), built on the ai_youtube_music architecture"
+# Oldest Rust that builds this crate (tray-icon and muda need 1.90). CI checks it.
+rust-version = "1.90"
+description = "Desktop player for YouTube videos and Twitch live streams, built on the ai_youtube_music architecture"
+authors = ["Brandon Graeber"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/BrandonG2001/ai_youtube_twitch"
+readme = "README.md"
+# A desktop app, not a library: never upload it to crates.io by accident.
+publish = false
 
 [dependencies]
 # Window + event loop.
@@ -25,6 +33,10 @@ open = "5.4.4"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 # HTTP for the Twitch ad blocker's backup-stream requests (src/twitch_adblock).
 ureq = "3.4.2"
+# Logging facade; src/logging.rs writes it to a file (release builds have no console).
+log = "0.4.35"
+# RFC 3339 timestamps for log lines, without a full date-time library.
+humantime = "2.4.0"
 
 # WebView2 COM interfaces for the bundled browser extensions
 # (src/extensions.rs) and Twitch request interception

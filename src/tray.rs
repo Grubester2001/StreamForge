@@ -5,7 +5,7 @@
 //! * only created when `options.tray` is true;
 //! * left-click shows/hides the window, or toggles play/pause when
 //!   `options.trayClickPlayPause` is set;
-//! * right-click menu: Play/Pause, Next, Previous, ─, one "Open <site>"
+//! * right-click menu: Play/Pause, Next, Previous, ─, one `Open <site>`
 //!   entry per platform, Show, ─, Restart, ─, Quit;
 //! * the icon switches to a "paused" variant and the tooltip shows
 //!   "YouTube: Channel - Title" for whatever is playing.

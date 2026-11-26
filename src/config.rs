@@ -252,6 +252,16 @@ pub struct TwitchConfig {
     pub extra: Map<String, Value>,
 }
 
+/// Folder for the app's machine-local data: the web view profile, unpacked
+/// extensions and logs. `%LOCALAPPDATA%\ai_youtube_twitch` on Windows
+/// (`~/.local/share/ai_youtube_twitch` on Linux); the current folder if the
+/// OS reports none.
+pub fn data_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DIR_NAME)
+}
+
 impl Config {
     /// `%APPDATA%\ai_youtube_twitch\config.json` on Windows
     /// (`~/.config/ai_youtube_twitch/config.json` on Linux).
@@ -272,8 +282,8 @@ impl Config {
             Ok(text) => match serde_json::from_str(&text) {
                 Ok(cfg) => cfg,
                 Err(err) => {
-                    eprintln!(
-                        "[config] {} is invalid ({err}); using defaults",
+                    log::warn!(
+                        target: "config", "{} is invalid ({err}); using defaults",
                         path.display()
                     );
                     let _ = fs::rename(&path, path.with_extension("json.bak"));
@@ -282,8 +292,8 @@ impl Config {
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => Self::default(),
             Err(err) => {
-                eprintln!(
-                    "[config] cannot read {}: {err}; using defaults",
+                log::warn!(
+                    target: "config", "cannot read {}: {err}; using defaults",
                     path.display()
                 );
                 Self::default()
@@ -307,8 +317,8 @@ impl Config {
     /// The platform to start on. Unknown ids fall back to YouTube.
     pub fn platform(&self) -> Platform {
         Platform::from_id(&self.platform).unwrap_or_else(|| {
-            eprintln!(
-                "[config] unknown platform {:?}; using YouTube",
+            log::warn!(
+                target: "config", "unknown platform {:?}; using YouTube",
                 self.platform
             );
             Platform::YouTube
