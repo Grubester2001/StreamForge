@@ -312,7 +312,7 @@ impl App {
                 twitch_adblock: self.twitch_adblock.as_deref(),
             },
         );
-        if let Some(tray) = &self.tray {
+        if let Some(tray) = &mut self.tray {
             tray.update(self.now.platform, self.now.media.as_ref(), self.now.paused);
         }
         if let Some(on) = fullscreen {

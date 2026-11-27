@@ -54,7 +54,18 @@ windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Co
 # Smaller, optimised release binary.
 [profile.release]
 strip = true
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 
 [build-dependencies]
 winresource = "0.1.34"
+
+[dev-dependencies]
+# Benchmarks (benches/, run with `cargo bench`). No plotting or rayon: only
+# the timing and the comparison with the previous run are used.
+criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "playlists"
+# Criterion provides its own `main`, instead of the built-in bench runner.
+harness = false

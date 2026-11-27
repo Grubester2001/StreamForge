@@ -32,18 +32,19 @@
 
 mod app;
 mod bridge;
-mod config;
 mod extensions;
 mod instance;
 mod logging;
 mod media_keys;
 mod menu_bar;
-mod platform;
 mod player;
-mod random;
 mod tray;
-mod twitch_adblock;
 mod window;
+
+// The platform-independent core is the `duostream` library (src/lib.rs).
+// Importing its modules here makes them reachable as `crate::config` etc.
+// from every module of the app, as if they were declared here.
+use duostream::{config, platform, random, twitch_adblock};
 
 use app::App;
 use config::Config;
@@ -323,7 +324,7 @@ fn build_webview(
         // JS -> Rust messages. Only trusted from a platform's own pages,
         // not from sign-in pages, ads or other frames.
         .with_ipc_handler(move |req| {
-            if let Some(platform) = req.uri().host().and_then(platform::owner_of) {
+            if let Some(platform) = bridge_sender(req.uri()) {
                 let _ = ipc_proxy.send_event(UserEvent::Bridge {
                     platform,
                     raw: req.into_body(),
@@ -472,6 +473,21 @@ fn browser_args(cfg: &Config) -> Option<String> {
     Some(args.join(" "))
 }
 
+/// The platform whose page sent a bridge message, judged by the host of
+/// the page that sent it. Messages from any other page (sign-in pages, ads,
+/// a frame embedded from another site) give `None` and are dropped.
+///
+/// # Arguments
+///
+/// * `sender` - The URL of the page that posted the message.
+///
+/// # Returns
+///
+/// The trusted platform, or `None`.
+fn bridge_sender(sender: &wry::http::Uri) -> Option<Platform> {
+    sender.host().and_then(platform::owner_of)
+}
+
 /// Where a link should open.
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
@@ -532,6 +548,29 @@ mod tests {
         assert_eq!(route("javascript:alert(1)"), Route::Block);
         assert_eq!(route("file:///C:/Windows/win.ini"), Route::Block);
         assert_eq!(route("not a url"), Route::Block);
+    }
+
+    #[test]
+    fn bridge_messages_are_trusted_only_from_platform_pages() {
+        let sender = |url: &'static str| bridge_sender(&wry::http::Uri::from_static(url));
+
+        assert_eq!(
+            sender("https://www.youtube.com/watch?v=abc"),
+            Some(Platform::YouTube)
+        );
+        assert_eq!(
+            sender("https://www.twitch.tv/somechannel"),
+            Some(Platform::Twitch)
+        );
+        // Frames and pages from other hosts, including look-alikes.
+        assert_eq!(
+            sender("https://googleads.g.doubleclick.net/pagead/ads"),
+            None
+        );
+        assert_eq!(sender("https://accounts.google.com/ServiceLogin"), None);
+        assert_eq!(sender("https://www.youtube.com.evil.example/"), None);
+        assert_eq!(sender("https://evil-youtube.com/"), None);
+        assert_eq!(sender("https://twitch.tv.evil.example/"), None);
     }
 
     #[test]

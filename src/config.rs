@@ -312,13 +312,26 @@ impl Config {
             .join("config.json")
     }
 
-    /// Load the config, falling back to defaults when the file is missing.
+    /// Load the config from [`Config::path`]; see [`Config::load_from`].
+    pub fn load() -> Self {
+        Self::load_from(&Self::path())
+    }
+
+    /// Load the config from `path`, falling back to defaults when the file
+    /// is missing.
     ///
     /// A corrupt file is **not** silently overwritten: it is renamed to
     /// `config.json.bak` so hand edits are not lost, and defaults are used.
-    pub fn load() -> Self {
-        let path = Self::path();
-        match fs::read_to_string(&path) {
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The config file.
+    ///
+    /// # Returns
+    ///
+    /// The config; never fails (problems are logged).
+    pub fn load_from(path: &Path) -> Self {
+        match fs::read_to_string(path) {
             Ok(text) => match serde_json::from_str(&text) {
                 Ok(cfg) => cfg,
                 Err(err) => {
@@ -326,7 +339,7 @@ impl Config {
                         target: "config", "{} is invalid ({err}); using defaults",
                         path.display()
                     );
-                    let _ = fs::rename(&path, path.with_extension("json.bak"));
+                    let _ = fs::rename(path, path.with_extension("json.bak"));
                     Self::default()
                 }
             },
@@ -341,17 +354,33 @@ impl Config {
         }
     }
 
-    /// Write the config to disk via a temp file + rename, so a crash
-    /// mid-write never leaves a half-written config.json.
+    /// Write the config to [`Config::path`]; see [`Config::save_to`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error if the file cannot be written.
     pub fn save(&self) -> io::Result<()> {
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+
+    /// Write the config to `path` via a temp file + rename, so a crash
+    /// mid-write never leaves a half-written config.json.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The config file; its folder is created if needed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error if the folder or file cannot be written.
+    pub fn save_to(&self, path: &Path) -> io::Result<()> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
         let json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         fs::write(&tmp, json)?;
-        fs::rename(&tmp, &path)
+        fs::rename(&tmp, path)
     }
 
     /// The platform to start on. Unknown ids fall back to YouTube.
@@ -645,6 +674,52 @@ mod tests {
         // A YouTube URL is not resumed as the Twitch page.
         cfg.set_last_url(Platform::Twitch, "https://www.youtube.com/watch?v=abc");
         assert_eq!(cfg.start_url(), "https://www.twitch.tv/");
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let base = temp_base("round_trip");
+        let path = base.join("nested").join("config.json");
+        let mut cfg = Config::default();
+        cfg.set_platform(Platform::Twitch);
+        cfg.set_last_url(Platform::Twitch, "https://www.twitch.tv/somechannel");
+
+        cfg.save_to(&path).expect("save");
+        let loaded = Config::load_from(&path);
+
+        assert_eq!(
+            serde_json::to_value(&loaded).expect("json"),
+            serde_json::to_value(&cfg).expect("json")
+        );
+        assert!(!path.with_extension("json.tmp").exists());
+        fs::remove_dir_all(&base).expect("clean up");
+    }
+
+    #[test]
+    fn a_corrupt_file_is_kept_as_bak_and_defaults_are_used() {
+        let base = temp_base("corrupt");
+        let path = base.join("config.json");
+        fs::write(&path, "{ not json").expect("write");
+
+        let loaded = Config::load_from(&path);
+
+        assert_eq!(loaded.platform(), Platform::YouTube);
+        assert!(!path.exists());
+        assert_eq!(
+            fs::read_to_string(path.with_extension("json.bak")).expect("bak"),
+            "{ not json"
+        );
+        fs::remove_dir_all(&base).expect("clean up");
+    }
+
+    #[test]
+    fn a_missing_file_gives_defaults() {
+        let base = temp_base("missing");
+
+        let loaded = Config::load_from(&base.join("config.json"));
+
+        assert_eq!(loaded.platform(), Platform::YouTube);
+        fs::remove_dir_all(&base).expect("clean up");
     }
 
     #[test]

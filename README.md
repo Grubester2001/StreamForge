@@ -7,11 +7,17 @@ streams. Built on the architecture of [`ai_youtube_music`](../ai_youtube_music).
 cargo run            # debug build, logs to the console and the log file, devtools enabled
 cargo run --release  # release build, no console window
 cargo test           # unit tests (config, platforms, bridge, link routing, ...)
+cargo bench          # benchmarks of the Twitch ad blocker's hot paths
 ```
 
 Requires Windows 10/11 with the WebView2 Runtime (preinstalled on Windows 11).
-The finished program is `target\release\duostream.exe` (about 5 MB,
+The finished program is `target\release\duostream.exe` (about 7.5 MB,
 with the bundled ImprovedTube extension inside).
+
+To publish a release, set the version in `Cargo.toml`, give it a dated
+section in `CHANGELOG.md`, and push a tag such as `v1.2.0`. The Release
+workflow checks that the three agree, runs the tests, builds the app and
+attaches it to a GitHub release with that changelog section as its notes.
 
 ## Features
 

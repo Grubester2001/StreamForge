@@ -14,7 +14,6 @@
 //!   carries a `twitch-stitched-ad` marker.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::fmt;
 
 /// Text that marks an ad break in a variant playlist (`AdSignifier`).
@@ -94,63 +93,118 @@ fn pixels(resolution: &str) -> Option<u64> {
     Some(w.trim().parse::<u64>().ok()? * h.trim().parse::<u64>().ok()?)
 }
 
-/// `KEY=value,KEY="quoted, value"` → map (quotes removed). A leading
-/// `#TAG:` is skipped. (`parseAttributes`)
-pub fn parse_attributes(line: &str) -> HashMap<String, String> {
-    let body = match line.strip_prefix('#') {
-        Some(rest) => rest.split_once(':').map_or("", |(_, attrs)| attrs),
+/// The `KEY=value` pairs of a tag line, quotes removed, in line order:
+/// `KEY=value,KEY="quoted, value"`. A leading `#TAG:` is skipped.
+/// (`parseAttributes`)
+///
+/// The pairs borrow from `line`, so nothing is allocated.
+///
+/// # Arguments
+///
+/// * `line` - A playlist tag line such as `#EXT-X-STREAM-INF:...`.
+///
+/// # Returns
+///
+/// A lazy iterator of `(key, value)` pairs.
+pub fn attributes(line: &str) -> impl Iterator<Item = (&str, &str)> {
+    let mut rest = match line.strip_prefix('#') {
+        Some(tag) => tag.split_once(':').map_or("", |(_, attrs)| attrs),
         None => line,
     };
-    let mut out = HashMap::new();
-    let mut rest = body;
-    while !rest.is_empty() {
-        let Some(eq) = rest.find('=') else { break };
-        let key = rest[..eq].trim().to_owned();
-        rest = &rest[eq + 1..];
-        let value;
-        if let Some(quoted) = rest.strip_prefix('"') {
-            let end = quoted.find('"').unwrap_or(quoted.len());
-            value = quoted[..end].to_owned();
-            rest = quoted.get(end + 1..).unwrap_or("");
-        } else {
-            let end = rest.find(',').unwrap_or(rest.len());
-            value = rest[..end].to_owned();
-            rest = &rest[end..];
-        }
-        rest = rest.strip_prefix(',').unwrap_or(rest);
-        out.insert(key, value);
-    }
-    out
+    // `from_fn` builds an iterator from a closure called for each item
+    // (like a Python generator); `None` ends it.
+    std::iter::from_fn(move || {
+        let eq = rest.find('=')?;
+        let key = rest[..eq].trim();
+        let after = &rest[eq + 1..];
+        let (value, remaining) = match after.strip_prefix('"') {
+            Some(quoted) => {
+                let end = quoted.find('"').unwrap_or(quoted.len());
+                (&quoted[..end], quoted.get(end + 1..).unwrap_or(""))
+            }
+            None => {
+                let end = after.find(',').unwrap_or(after.len());
+                (&after[..end], &after[end..])
+            }
+        };
+        rest = remaining.strip_prefix(',').unwrap_or(remaining);
+        Some((key, value))
+    })
+}
+
+/// The value of `key` on a tag line (its first occurrence); see
+/// [`attributes`].
+///
+/// # Arguments
+///
+/// * `line` - A playlist tag line.
+/// * `key` - The attribute name, e.g. `"RESOLUTION"`.
+///
+/// # Returns
+///
+/// The value, borrowed from `line`, or `None` if the attribute is absent.
+pub fn attribute<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    attributes(line).find_map(|(k, v)| (k == key).then_some(v))
+}
+
+/// Each line of `text` paired with the line after it, without collecting
+/// the lines first: `(a, b), (b, c), ...`. A playlist tag is followed by
+/// the URI it describes, so this walks (tag, URI) pairs.
+///
+/// # Arguments
+///
+/// * `text` - A playlist.
+///
+/// # Returns
+///
+/// A lazy iterator; nothing is allocated.
+pub fn line_pairs(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    let lines = text.lines().map(|l| l.trim_end_matches('\r'));
+    // `clone` copies the iterator's position, not the text: two cursors
+    // over the same lines, the second one a line ahead.
+    lines.clone().zip(lines.skip(1))
+}
+
+/// A master playlist's `#EXT-X-STREAM-INF` tag and the variant URL after it.
+fn stream_inf_pairs(master: &str) -> impl Iterator<Item = (&str, &str)> {
+    line_pairs(master)
+        .filter(|(tag, uri)| tag.starts_with("#EXT-X-STREAM-INF") && uri.contains(".m3u8"))
 }
 
 /// Every quality in a master playlist, in playlist order.
 pub fn variants(master: &str) -> Vec<Variant> {
-    let lines: Vec<&str> = master.lines().map(|l| l.trim_end_matches('\r')).collect();
-    let mut out = Vec::new();
-    for pair in lines.windows(2) {
-        if pair[0].starts_with("#EXT-X-STREAM-INF") && pair[1].contains(".m3u8") {
-            let attrs = parse_attributes(pair[0]);
-            if let Some(resolution) = attrs.get("RESOLUTION") {
-                out.push(Variant {
-                    resolution: resolution.clone(),
-                    frame_rate: attrs.get("FRAME-RATE").and_then(|f| f.parse().ok()),
-                    codecs: attrs.get("CODECS").cloned().unwrap_or_default(),
-                    url: PlaylistUrl::new(pair[1]),
-                });
-            }
-        }
-    }
-    out
+    stream_inf_pairs(master)
+        .filter_map(|(tag, uri)| {
+            Some(Variant {
+                resolution: attribute(tag, "RESOLUTION")?.to_owned(),
+                frame_rate: attribute(tag, "FRAME-RATE").and_then(|f| f.parse().ok()),
+                codecs: attribute(tag, "CODECS").unwrap_or_default().to_owned(),
+                url: PlaylistUrl::new(uri),
+            })
+        })
+        .collect()
+}
+
+/// Whether two master playlists list the same variant playlist URLs, in
+/// the same order. Compares as it reads, without collecting either list.
+///
+/// # Arguments
+///
+/// * `a`, `b` - Master playlists.
+///
+/// # Returns
+///
+/// `true` when both list exactly the same variant URLs.
+pub fn same_variant_urls(a: &str, b: &str) -> bool {
+    let urls = |master| stream_inf_pairs(master).map(|(_, uri)| uri.trim());
+    urls(a).eq(urls(b))
 }
 
 /// Every variant playlist URL in a master playlist, including qualities
 /// without a resolution (audio only). (`StreamInfosByUrl` keys)
 pub fn variant_urls(master: &str) -> Vec<PlaylistUrl> {
-    let lines: Vec<&str> = master.lines().map(|l| l.trim_end_matches('\r')).collect();
-    lines
-        .windows(2)
-        .filter(|p| p[0].starts_with("#EXT-X-STREAM-INF") && p[1].contains(".m3u8"))
-        .map(|p| PlaylistUrl::new(p[1]))
+    stream_inf_pairs(master)
+        .map(|(_, uri)| PlaylistUrl::new(uri))
         .collect()
 }
 
@@ -230,11 +284,13 @@ pub fn hevc_free_master(master: &str) -> Option<String> {
         if !lines[i].starts_with("#EXT-X-STREAM-INF") {
             continue;
         }
-        let attrs = parse_attributes(&lines[i]);
-        let Some(codecs) = attrs.get("CODECS").filter(|c| is_hevc(c)) else {
+        let Some(codecs) = attribute(&lines[i], "CODECS").filter(|c| is_hevc(c)) else {
             continue;
         };
-        let target = attrs.get("RESOLUTION").and_then(|r| pixels(r)).unwrap_or(0);
+        let codecs = codecs.to_owned();
+        let target = attribute(&lines[i], "RESOLUTION")
+            .and_then(pixels)
+            .unwrap_or(0);
         let Some(replacement) = avc
             .iter()
             .min_by_key(|v| v.pixels().unwrap_or(0).abs_diff(target))
@@ -270,58 +326,102 @@ pub struct Stripped {
 ///
 /// (The original also rewrote the tracking URLs, but on a copy of each line
 /// that was never stored, so that step had no effect. Here it is applied.)
+///
+/// One pass over the lines, written straight into a single pre-sized
+/// buffer: no allocation per line.
+///
+/// # Arguments
+///
+/// * `playlist` - A variant playlist.
+/// * `strip_all` - Treat every segment as an ad (HEVC streams during ads).
+///
+/// # Returns
+///
+/// The rewritten playlist, its ad segment URLs, and whether it had ads.
 pub fn strip_ad_segments(playlist: &str, strip_all: bool) -> Stripped {
-    let mut lines: Vec<String> = playlist
+    let mut out = Stripped {
+        playlist: String::with_capacity(playlist.len()),
+        ..Stripped::default()
+    };
+    // Where the prefetch lines are in the output. Whether they must go is
+    // only known at the end (an ad marker may come after them).
+    let mut prefetch_lines = Vec::new();
+    let mut lines = playlist
         .lines()
-        .map(|l| l.trim_end_matches('\r').to_owned())
-        .collect();
-    let mut out = Stripped::default();
-    for i in 0..lines.len() {
-        lines[i] = neutralise_attr(
-            &neutralise_attr(&lines[i], "X-TV-TWITCH-AD-URL"),
-            "X-TV-TWITCH-AD-CLICK-TRACKING-URL",
-        );
-        if i + 1 < lines.len()
-            && lines[i].starts_with("#EXTINF")
-            && (!lines[i].contains(",live") || strip_all)
+        .map(|l| l.trim_end_matches('\r'))
+        .enumerate()
+        .peekable();
+    while let Some((index, line)) = lines.next() {
+        if index > 0 {
+            out.playlist.push('\n');
+        }
+        let start = out.playlist.len();
+        push_neutralised(&mut out.playlist, line);
+        let written = &out.playlist[start..];
+        if written.starts_with("#EXTINF")
+            && (strip_all || !written.contains(",live"))
+            && let Some((_, uri)) = lines.peek()
         {
-            out.ad_segments.push(lines[i + 1].trim().to_owned());
+            out.ad_segments.push(uri.trim().to_owned());
             out.had_ads = true;
         }
-        if lines[i].contains(AD_SIGNIFIER) {
+        if written.contains(AD_SIGNIFIER) {
             out.had_ads = true;
+        }
+        if written.starts_with(PREFETCH_TAG) {
+            prefetch_lines.push(start..out.playlist.len());
         }
     }
     if out.had_ads {
-        for line in &mut lines {
-            if line.starts_with("#EXT-X-TWITCH-PREFETCH:") {
-                line.clear();
-            }
+        // Back to front, so the ranges still to remove keep their positions.
+        for range in prefetch_lines.into_iter().rev() {
+            out.playlist.replace_range(range, "");
         }
     }
-    out.playlist = lines.join("\n");
     out
 }
 
-/// `NAME="anything"` → `NAME="https://twitch.tv"`.
-fn neutralise_attr(line: &str, name: &str) -> String {
-    let marker = format!("{name}=\"");
-    let Some(start) = line.find(&marker).map(|i| i + marker.len()) else {
-        return line.to_owned();
-    };
-    let Some(len) = line[start..].find('"') else {
-        return line.to_owned();
-    };
-    format!(
-        "{}https://twitch.tv{}",
-        &line[..start],
-        &line[start + len..]
-    )
+/// Ad-tracking attributes whose URLs [`push_neutralised`] replaces.
+const TRACKING_ATTRS: [&str; 2] = ["X-TV-TWITCH-AD-URL", "X-TV-TWITCH-AD-CLICK-TRACKING-URL"];
+
+/// What a tracking URL is replaced with.
+const NEUTRAL_URL: &str = "https://twitch.tv";
+
+/// Prefix of the low-latency prefetch lines dropped during ads.
+const PREFETCH_TAG: &str = "#EXT-X-TWITCH-PREFETCH:";
+
+/// Append `line` to `out` with the value of each [`TRACKING_ATTRS`]
+/// attribute (`NAME="anything"`) replaced by [`NEUTRAL_URL`].
+fn push_neutralised(out: &mut String, line: &str) {
+    let mut spans = TRACKING_ATTRS.map(|name| attr_value_span(line, name));
+    // `None` sorts first; the spans that exist end up in line order.
+    spans.sort_unstable();
+    let mut copied = 0;
+    for (start, end) in spans.into_iter().flatten() {
+        if start < copied {
+            continue; // overlaps the previous one: cannot happen in practice
+        }
+        out.push_str(&line[copied..start]);
+        out.push_str(NEUTRAL_URL);
+        copied = end;
+    }
+    out.push_str(&line[copied..]);
+}
+
+/// Byte range of the first `NAME="value"`'s value in `line`.
+fn attr_value_span(line: &str, name: &str) -> Option<(usize, usize)> {
+    let start = line.match_indices(name).find_map(|(at, _)| {
+        let after = at + name.len();
+        line[after..].starts_with("=\"").then_some(after + 2)
+    })?;
+    let len = line[start..].find('"')?;
+    Some((start, start + len))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     /// Shape of a real master playlist (V2 API, October 2026), shortened.
     const MASTER: &str = "#EXTM3U\n\
@@ -338,13 +438,21 @@ https://use23.playlist.ttvnw.net/v1/playlist/AUDIO.m3u8\n";
 
     #[test]
     fn attributes_keep_quoted_commas() {
-        let a = parse_attributes(
-            r#"#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,CODECS="avc1.4D401F,mp4a.40.2",FRAME-RATE=60.000"#,
+        let line = r#"#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1280x720,CODECS="avc1.4D401F,mp4a.40.2",FRAME-RATE=60.000"#;
+
+        let all: Vec<(&str, &str)> = attributes(line).collect();
+
+        assert_eq!(
+            all,
+            [
+                ("BANDWIDTH", "1"),
+                ("RESOLUTION", "1280x720"),
+                ("CODECS", "avc1.4D401F,mp4a.40.2"),
+                ("FRAME-RATE", "60.000"),
+            ]
         );
-        assert_eq!(a["BANDWIDTH"], "1");
-        assert_eq!(a["RESOLUTION"], "1280x720");
-        assert_eq!(a["CODECS"], "avc1.4D401F,mp4a.40.2");
-        assert_eq!(a["FRAME-RATE"], "60.000");
+        assert_eq!(attribute(line, "CODECS"), Some("avc1.4D401F,mp4a.40.2"));
+        assert_eq!(attribute(line, "AUDIO"), None);
     }
 
     #[test]
@@ -355,6 +463,18 @@ https://use23.playlist.ttvnw.net/v1/playlist/AUDIO.m3u8\n";
         assert_eq!(v[0].frame_rate, Some(60.0));
         assert!(v[2].url.as_str().ends_with("CCC.m3u8"));
         assert_eq!(variant_urls(MASTER).len(), 4);
+    }
+
+    #[test]
+    fn same_variant_urls_compares_only_the_urls() {
+        let restamped = MASTER.replace(
+            "#EXTM3U",
+            "#EXTM3U
+#EXT-X-TWITCH-INFO:SERVER-TIME=\"2\"",
+        );
+
+        assert!(same_variant_urls(MASTER, &restamped));
+        assert!(!same_variant_urls(MASTER, &MASTER.replace("AAA", "ZZZ")));
     }
 
     #[test]

@@ -4,14 +4,14 @@
 //! The rest of the app never talks to a site directly; it goes through two
 //! platform-neutral contracts:
 //!
-//! * **Rust → page:** [`crate::player::PlayerCommand`] becomes
+//! * **Rust → page:** `PlayerCommand` (src/player.rs) becomes
 //!   `window.__appBridge.run("<command>", ...args)`. Each platform's
 //!   `bridge.js` implements the same command names (`play`, `pause`,
 //!   `togglePlay`, `next`, `previous`, `seekBy`, `setVolume`, `toggleMute`).
 //!   A command that makes no sense on a site (e.g. `seekBy` on a live
 //!   stream) is simply a no-op there.
 //! * **Page → Rust:** every `bridge.js` posts the same JSON messages,
-//!   [`crate::bridge::BridgeMessage`] (`ready`, `media-changed`,
+//!   `BridgeMessage` (src/bridge.rs) (`ready`, `media-changed`,
 //!   `play-state`, `fullscreen`).
 //!
 //! ## Adding another site

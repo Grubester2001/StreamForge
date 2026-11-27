@@ -20,6 +20,22 @@ All notable changes to this project are documented here. The format follows
 - The "Sign in with Google" User-Agent override (`options.overrideUserAgent`)
   now names the Chrome version of the installed WebView2 runtime instead of
   a fixed Chrome 130, so it does not look outdated as time passes.
+- Twitch: the ad blocker's check on every video request is about six times
+  faster (30 to 50 ns instead of 220 to 310 ns), playlists in an ad break
+  are rewritten three times faster, and quality lists are read twice as
+  fast.
+- Twitch: reopening a stream whose playlists have not changed no longer
+  makes an extra request to check that the stream is still live.
+- The tray icon and tooltip are only updated when what they show changes,
+  instead of on every message from the page.
+- The release build is about 450 KB smaller (full link-time optimisation).
+
+### Added
+
+- Benchmarks (`cargo bench`) of the Twitch ad blocker's hot paths, also run
+  in CI.
+- A Release workflow: pushing a version tag builds the app and publishes it
+  as a GitHub release, with that version's changelog section as its notes.
 
 ### Fixed
 

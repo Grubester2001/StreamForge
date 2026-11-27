@@ -41,6 +41,33 @@ pub struct Tray {
     paused_icon: Icon,
     /// Menu item ids, so events can be mapped back to actions.
     items: Vec<(MenuId, TrayAction)>,
+    /// What the tray shows now; `None` before the first update.
+    shown: Option<Shown>,
+}
+
+/// What the tray shows: its tooltip, and whether the paused icon is on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Shown {
+    tooltip: String,
+    paused_icon: bool,
+}
+
+/// Windows limits tray tooltips to this many characters.
+const MAX_TOOLTIP_CHARS: usize = 127;
+
+impl Shown {
+    /// What the tray should show for `media` playing on `platform`.
+    fn of(platform: Platform, media: Option<&MediaInfo>, paused: bool) -> Self {
+        let tooltip = match media {
+            Some(m) if m.channel.is_empty() => format!("{}: {}", platform.display_name(), m.title),
+            Some(m) => format!("{}: {} - {}", platform.display_name(), m.channel, m.title),
+            None => APP_NAME.to_owned(),
+        };
+        Self {
+            tooltip: tooltip.chars().take(MAX_TOOLTIP_CHARS).collect(),
+            paused_icon: paused && media.is_some(),
+        }
+    }
 }
 
 /// Decode a PNG embedded in the binary into a tray icon.
@@ -104,6 +131,7 @@ impl Tray {
             playing_icon,
             paused_icon,
             items,
+            shown: None,
         })
     }
 
@@ -115,21 +143,74 @@ impl Tray {
             .map(|(_, a)| *a)
     }
 
-    /// Update icon + tooltip from what is playing on `platform`.
-    pub fn update(&self, platform: Platform, media: Option<&MediaInfo>, paused: bool) {
-        let tip = match media {
-            Some(m) if m.channel.is_empty() => format!("{}: {}", platform.display_name(), m.title),
-            Some(m) => format!("{}: {} - {}", platform.display_name(), m.channel, m.title),
-            None => APP_NAME.to_owned(),
-        };
-        // Windows limits tray tooltips to 127 characters.
-        let tip: String = tip.chars().take(127).collect();
-        let _ = self.icon.set_tooltip(Some(tip));
-        let icon = if paused && media.is_some() {
-            &self.paused_icon
-        } else {
-            &self.playing_icon
-        };
-        let _ = self.icon.set_icon(Some(icon.clone()));
+    /// Update icon + tooltip from what is playing on `platform`. The page
+    /// reports often (every play/pause, every Twitch session update), so the
+    /// icon and tooltip are only changed when what they show changes.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site in use.
+    /// * `media` - What is loaded there, if anything.
+    /// * `paused` - Whether playback is paused.
+    pub fn update(&mut self, platform: Platform, media: Option<&MediaInfo>, paused: bool) {
+        let next = Shown::of(platform, media, paused);
+        let previous = self.shown.as_ref();
+        if previous == Some(&next) {
+            return;
+        }
+        if previous.is_none_or(|p| p.tooltip != next.tooltip) {
+            let _ = self.icon.set_tooltip(Some(&next.tooltip));
+        }
+        if previous.is_none_or(|p| p.paused_icon != next.paused_icon) {
+            let icon = if next.paused_icon {
+                &self.paused_icon
+            } else {
+                &self.playing_icon
+            };
+            let _ = self.icon.set_icon(Some(icon.clone()));
+        }
+        self.shown = Some(next);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn media(channel: &str, title: &str) -> MediaInfo {
+        MediaInfo {
+            channel: channel.into(),
+            title: title.into(),
+            ..MediaInfo::default()
+        }
+    }
+
+    #[test]
+    fn tooltip_names_the_site_channel_and_title() {
+        let shown = Shown::of(Platform::YouTube, Some(&media("Chan", "Song")), true);
+
+        assert_eq!(shown.tooltip, "YouTube: Chan - Song");
+        assert!(shown.paused_icon);
+        assert_eq!(
+            Shown::of(Platform::Twitch, Some(&media("", "Live")), false).tooltip,
+            "Twitch: Live"
+        );
+    }
+
+    #[test]
+    fn nothing_loaded_shows_the_app_name_and_playing_icon() {
+        let shown = Shown::of(Platform::YouTube, None, true);
+
+        assert_eq!(shown.tooltip, APP_NAME);
+        assert!(!shown.paused_icon);
+    }
+
+    #[test]
+    fn long_tooltips_are_cut_to_the_windows_limit() {
+        let title = "x".repeat(300);
+
+        let shown = Shown::of(Platform::YouTube, Some(&media("C", &title)), false);
+
+        assert_eq!(shown.tooltip.chars().count(), MAX_TOOLTIP_CHARS);
     }
 }

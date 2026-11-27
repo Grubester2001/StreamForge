@@ -421,8 +421,22 @@ impl Engine {
         Self::with_http(opts, Arc::new(UreqClient::default()))
     }
 
-    /// Like [`Engine::new`], with any [`HttpClient`] (tests pass a fake).
-    fn with_http(opts: Options, http: Arc<dyn HttpClient>) -> io::Result<Self> {
+    /// Like [`Engine::new`], with any [`HttpClient`] (tests and benchmarks
+    /// pass a fake network).
+    ///
+    /// # Arguments
+    ///
+    /// * `opts` - The `twitch.adblock` settings.
+    /// * `http` - What performs the requests.
+    ///
+    /// # Returns
+    ///
+    /// The engine, with its worker threads running.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if the worker threads cannot be started.
+    pub fn with_http(opts: Options, http: Arc<dyn HttpClient>) -> io::Result<Self> {
         let simulate_ads_depth = std::env::var("DUOSTREAM_SIMULATE_ADS")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -623,7 +637,7 @@ impl Engine {
         // gone (the stream restarted).
         let known = self.read_shared().streams.get(&channel).cloned();
         let stream = match known {
-            Some(stream) if self.is_alive(&stream, user_agent) => stream,
+            Some(stream) if self.is_current(&stream, &text, user_agent) => stream,
             _ => self.register_stream(&channel, &url, text, v2),
         };
         stream.touch(self.now_ms());
@@ -642,15 +656,21 @@ impl Engine {
         ))
     }
 
-    /// Whether a known stream's first variant playlist still loads. (The
-    /// request is made without holding the stream's lock.)
-    fn is_alive(&self, stream: &Stream, user_agent: Option<&str>) -> bool {
-        let first_variant = stream
-            .lock()
-            .encodings
-            .lines()
-            .find(|l| l.starts_with("https:") && l.trim_end().ends_with(".m3u8"))
-            .map(str::to_owned);
+    /// Whether a known stream is still the one `master` describes: its
+    /// variant URLs are unchanged (no request needed, the common case when
+    /// the player restarts), or its old first variant playlist still loads.
+    /// The request is made without holding the stream's lock.
+    fn is_current(&self, stream: &Stream, master: &str, user_agent: Option<&str>) -> bool {
+        let first_variant = {
+            let info = stream.lock();
+            if m3u8::same_variant_urls(&info.encodings, master) {
+                return true;
+            }
+            info.encodings
+                .lines()
+                .find(|l| l.starts_with("https:") && l.trim_end().ends_with(".m3u8"))
+                .map(str::to_owned)
+        };
         first_variant.is_some_and(|u| matches!(self.get(&u, user_agent), Ok((200, _))))
     }
 
@@ -879,18 +899,14 @@ impl Engine {
         playlist: &str,
         user_agent: Option<&str>,
     ) {
-        // Each `#EXTINF` tag line is followed by its segment URL: walk the
-        // lines in (tag, next line) pairs without collecting them first.
-        let segment = playlist
-            .lines()
-            .zip(playlist.lines().skip(1))
-            .find_map(|(tag, uri)| {
-                let uri = uri.trim();
-                (tag.starts_with("#EXTINF")
-                    && !tag.contains(",live")
-                    && !info.requested_ads.contains(uri))
-                .then_some(uri)
-            });
+        // Each `#EXTINF` tag line is followed by its segment URL.
+        let segment = m3u8::line_pairs(playlist).find_map(|(tag, uri)| {
+            let uri = uri.trim();
+            (tag.starts_with("#EXTINF")
+                && !tag.contains(",live")
+                && !info.requested_ads.contains(uri))
+            .then_some(uri)
+        });
         let Some(segment) = segment else { return };
         info.requested_ads.insert(segment.to_owned());
         let (http, segment, user_agent) = (
@@ -1192,6 +1208,17 @@ fn prune_streams(shared: &mut Shared, now_ms: u64) {
 ///
 /// Whether it is a stream's master playlist.
 pub fn is_master_url(url: &str) -> bool {
+    // Nearly every request is a segment or variant on another host. Parsing
+    // allocates, so first a quick, allocation-free look for usher's name
+    // (any letter case, as the parser would accept).
+    const USHER: &[u8] = b"usher.ttvnw.net";
+    if !url
+        .as_bytes()
+        .windows(USHER.len())
+        .any(|w| w.eq_ignore_ascii_case(USHER))
+    {
+        return false;
+    }
     url::Url::parse(url).is_ok_and(|u| {
         u.host_str() == Some("usher.ttvnw.net")
             && u.path().contains("/channel/hls/")
@@ -1246,6 +1273,10 @@ mod tests {
         ));
         assert!(is_master_url(
             "https://usher.ttvnw.net/api/channel/hls/jynxzi.m3u8?sig=y"
+        ));
+        // The quick pre-check must not reject what the parser accepts.
+        assert!(is_master_url(
+            "https://USHER.TTVNW.NET/api/channel/hls/jynxzi.m3u8?sig=y"
         ));
         assert!(!is_master_url(
             "https://usher.ttvnw.net/api/channel/hls/jynxzi.m3u8?player_type=picture-by-picture"
@@ -1631,6 +1662,19 @@ mod tests {
             engine.classify("https://edge.ttvnw.net/embed-ad1.ts"),
             RequestKind::AdSegment
         );
+    }
+
+    #[test]
+    fn reopening_an_unchanged_stream_makes_no_extra_request() {
+        let (fake, engine) = open_stream();
+        let before = fake.requests().len();
+
+        engine.handle_master(MASTER_URL, None);
+
+        // Only the master playlist itself: no liveness check of a variant.
+        let new_requests = &fake.requests()[before..];
+        assert_eq!(new_requests.len(), 1, "{new_requests:?}");
+        assert!(new_requests[0].contains("usher.ttvnw.net"));
     }
 
     #[test]
