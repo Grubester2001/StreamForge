@@ -24,7 +24,7 @@
 //! always taken in the order *stream, then shared*, so they cannot deadlock.
 
 use super::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, UreqClient};
-use super::m3u8::{self, AD_SIGNIFIER, Variant};
+use super::m3u8::{self, AD_SIGNIFIER, PlaylistUrl, Variant};
 use super::options::Options;
 use super::pool::WorkerPool;
 use secrecy::{ExposeSecret, SecretString};
@@ -320,7 +320,7 @@ struct StreamInfo {
     /// Ad segments already fetched once in this ad break (`RequestedAds`).
     requested_ads: HashSet<String>,
     /// Variant URL → its quality (`Urls`).
-    qualities: HashMap<String, Variant>,
+    qualities: HashMap<PlaylistUrl, Variant>,
     /// Backup master playlists by player type (`BackupEncodingsM3U8Cache`).
     backup_cache: HashMap<PlayerType, String>,
     active_backup_player_type: Option<PlayerType>,
@@ -354,7 +354,7 @@ impl Stream {
 struct Shared {
     streams: HashMap<Channel, Arc<Stream>>,
     /// Variant URL → its stream (`StreamInfosByUrl`).
-    by_url: HashMap<String, Arc<Stream>>,
+    by_url: HashMap<PlaylistUrl, Arc<Stream>>,
     /// Ad segment URL → when it was seen (`AdSegmentCache`).
     ad_segments: HashMap<String, Instant>,
     /// Hosts that served ad segments; the interceptor must watch them.
@@ -944,7 +944,8 @@ impl Engine {
                     .cache
                     .get(player_type)
                     .and_then(|m| m3u8::stream_url_for_resolution(m, &search.current));
-                if let Some(Ok((200, playlist))) = stream_url.map(|u| self.get(&u, user_agent))
+                if let Some(Ok((200, playlist))) =
+                    stream_url.map(|u| self.get(u.as_str(), user_agent))
                     && !playlist.is_empty()
                 {
                     if *player_type == self.fallback_type {

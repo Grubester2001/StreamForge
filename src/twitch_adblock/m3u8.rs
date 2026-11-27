@@ -13,10 +13,50 @@
 //!   tagged `#EXTINF:2.000,live`; ad segments lack `,live`, and an ad break
 //!   carries a `twitch-stitched-ad` marker.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::fmt;
 
 /// Text that marks an ad break in a variant playlist (`AdSignifier`).
 pub const AD_SIGNIFIER: &str = "stitched";
+
+/// The URL of a variant playlist, as listed in a master playlist.
+///
+/// A newtype (a `String` in its own type), so a playlist URL cannot be
+/// mixed up with a segment URL, a channel or a player type. Only this
+/// module creates them, from the master playlists it parses.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlaylistUrl(String);
+
+impl PlaylistUrl {
+    fn new(url: &str) -> Self {
+        Self(url.trim().to_owned())
+    }
+
+    /// The URL as text, for requests and comparisons.
+    ///
+    /// # Returns
+    ///
+    /// The URL, without surrounding whitespace.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Lets a `HashMap<PlaylistUrl, _>` be looked up with a plain `&str` (the
+/// URL of an intercepted request). Valid because `PlaylistUrl` hashes and
+/// compares exactly like the `String` inside it.
+impl Borrow<str> for PlaylistUrl {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PlaylistUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// One quality listed in a master playlist.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +67,7 @@ pub struct Variant {
     /// `"avc1.64002A,mp4a.40.2"`.
     pub codecs: String,
     /// The variant playlist URL.
-    pub url: String,
+    pub url: PlaylistUrl,
 }
 
 impl Variant {
@@ -95,7 +135,7 @@ pub fn variants(master: &str) -> Vec<Variant> {
                     resolution: resolution.clone(),
                     frame_rate: attrs.get("FRAME-RATE").and_then(|f| f.parse().ok()),
                     codecs: attrs.get("CODECS").cloned().unwrap_or_default(),
-                    url: pair[1].trim().to_owned(),
+                    url: PlaylistUrl::new(pair[1]),
                 });
             }
         }
@@ -105,22 +145,22 @@ pub fn variants(master: &str) -> Vec<Variant> {
 
 /// Every variant playlist URL in a master playlist, including qualities
 /// without a resolution (audio only). (`StreamInfosByUrl` keys)
-pub fn variant_urls(master: &str) -> Vec<String> {
+pub fn variant_urls(master: &str) -> Vec<PlaylistUrl> {
     let lines: Vec<&str> = master.lines().map(|l| l.trim_end_matches('\r')).collect();
     lines
         .windows(2)
         .filter(|p| p[0].starts_with("#EXT-X-STREAM-INF") && p[1].contains(".m3u8"))
-        .map(|p| p[1].trim().to_owned())
+        .map(|p| PlaylistUrl::new(p[1]))
         .collect()
 }
 
 /// The variant in `master` that best matches `target`: same resolution and
 /// frame rate, else same resolution, else the closest pixel count.
 /// (`getStreamUrlForResolution`)
-pub fn stream_url_for_resolution(master: &str, target: &Variant) -> Option<String> {
+pub fn stream_url_for_resolution(master: &str, target: &Variant) -> Option<PlaylistUrl> {
     let target_pixels = target.pixels().unwrap_or(0);
-    let mut same_resolution: Option<String> = None;
-    let mut closest: Option<(u64, String)> = None;
+    let mut same_resolution: Option<PlaylistUrl> = None;
+    let mut closest: Option<(u64, PlaylistUrl)> = None;
     for v in variants(master) {
         if v.resolution == target.resolution {
             if v.frame_rate == target.frame_rate {
@@ -313,8 +353,17 @@ https://use23.playlist.ttvnw.net/v1/playlist/AUDIO.m3u8\n";
         assert_eq!(v.len(), 3); // the audio-only entry has no resolution
         assert_eq!(v[0].resolution, "1920x1080");
         assert_eq!(v[0].frame_rate, Some(60.0));
-        assert!(v[2].url.ends_with("CCC.m3u8"));
+        assert!(v[2].url.as_str().ends_with("CCC.m3u8"));
         assert_eq!(variant_urls(MASTER).len(), 4);
+    }
+
+    #[test]
+    fn playlist_urls_are_trimmed_and_found_by_text() {
+        let url = PlaylistUrl::new("  https://x.ttvnw.net/a.m3u8 \r");
+        let by_url = HashMap::from([(url.clone(), 1)]);
+
+        assert_eq!(url.as_str(), "https://x.ttvnw.net/a.m3u8");
+        assert_eq!(by_url.get("https://x.ttvnw.net/a.m3u8"), Some(&1));
     }
 
     #[test]
@@ -327,23 +376,26 @@ https://use23.playlist.ttvnw.net/v1/playlist/AUDIO.m3u8\n";
             resolution: res.into(),
             frame_rate: Some(fps),
             codecs: String::new(),
-            url: String::new(),
+            url: PlaylistUrl::new(""),
         };
         assert!(
             stream_url_for_resolution(&backup, &want("1280x720", 60.0))
                 .unwrap()
+                .as_str()
                 .ends_with("B2.m3u8")
         );
         // Same resolution, other frame rate: still that resolution.
         assert!(
             stream_url_for_resolution(&backup, &want("852x480", 60.0))
                 .unwrap()
+                .as_str()
                 .ends_with("B3.m3u8")
         );
         // Unknown resolution: closest pixel count (900p → 720p).
         assert!(
             stream_url_for_resolution(&backup, &want("1600x900", 30.0))
                 .unwrap()
+                .as_str()
                 .ends_with("B2.m3u8")
         );
     }
