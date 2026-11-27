@@ -42,26 +42,26 @@ pub fn create<T: 'static>(
 ) -> Result<Window, tao::error::OsError> {
     let window = WindowBuilder::new()
         .with_title(
-            cfg.options
+            cfg.options()
                 .custom_window_title
                 .as_deref()
                 .unwrap_or(APP_NAME),
         )
         .with_inner_size(LogicalSize::new(
-            cfg.window_size.width,
-            cfg.window_size.height,
+            cfg.window_size().width,
+            cfg.window_size().height,
         ))
         .with_min_inner_size(MIN_SIZE)
         .with_window_icon(load_icon())
         // Shown later, once the web view exists, if `options.appVisible` is
         // true, so the user never sees an empty window.
         .with_visible(false)
-        .with_always_on_top(cfg.options.always_on_top)
+        .with_always_on_top(cfg.options().always_on_top)
         .build(target)?;
 
     restore_geometry(target, &window, cfg);
 
-    if cfg.window_maximized {
+    if cfg.window_maximized() {
         window.set_maximized(true);
     }
     Ok(window)
@@ -122,9 +122,9 @@ fn load_icon() -> Option<Icon> {
 /// perfectly visible position. We pick the monitor nearest the window's
 /// **center** instead; the on-screen test itself is unchanged.
 fn restore_geometry<T: 'static>(target: &EventLoopWindowTarget<T>, window: &Window, cfg: &Config) {
-    let WindowPosition { x, y } = cfg.window_position;
-    let center_x = x + cfg.window_size.width / 2.0;
-    let center_y = y + cfg.window_size.height / 2.0;
+    let WindowPosition { x, y } = cfg.window_position();
+    let center_x = x + cfg.window_size().width / 2.0;
+    let center_y = y + cfg.window_size().height / 2.0;
     let Some(display) = nearest_monitor(target, center_x, center_y) else {
         return;
     };
@@ -135,8 +135,8 @@ fn restore_geometry<T: 'static>(target: &EventLoopWindowTarget<T>, window: &Wind
     } else {
         1.0
     };
-    let w = (cfg.window_size.width * c).floor();
-    let h = (cfg.window_size.height * c).floor();
+    let w = (cfg.window_size().width * c).floor();
+    let h = (cfg.window_size().height * c).floor();
 
     let (dx, dy, dw, dh) = logical_bounds(&display);
     let offscreen =
@@ -239,7 +239,7 @@ impl GeometrySaver {
             && !window.is_minimized()
             && !is_fullscreen(window)
         {
-            cfg.window_position = pos;
+            cfg.set_window_position(pos);
         }
     }
 
@@ -266,17 +266,16 @@ impl GeometrySaver {
                 // The move just before this was caused by maximizing; drop it.
                 self.pending_position = None;
             }
-            if cfg.window_maximized != maximized {
-                cfg.window_maximized = maximized;
+            if cfg.set_window_maximized(maximized) {
                 save_now = true;
             }
         }
         if !maximized {
             let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-            cfg.window_size = WindowSize {
+            cfg.set_window_size(WindowSize {
                 width: size.width,
                 height: size.height,
-            };
+            });
             self.schedule();
         }
         save_now

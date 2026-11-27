@@ -38,38 +38,44 @@ const LEGACY_APP_DIR_NAME: &str = "ai_youtube_twitch";
 /// Zoom levels WebView2 accepts: 25% to 500%, the same limits as Edge.
 pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.25..=5.0;
 
+/// The whole config file.
+///
+/// The fields are private: other modules read them through the accessors
+/// below, which hand out shared (`&`, read-only) references, and change
+/// them only through the `set_*` methods. Those report whether the value
+/// changed, so callers save only when something did.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// Last non-maximized window size, in logical pixels.
     #[serde(rename = "window-size")]
-    pub window_size: WindowSize,
+    window_size: WindowSize,
 
     /// Whether the window was maximized when last closed.
     #[serde(rename = "window-maximized")]
-    pub window_maximized: bool,
+    window_maximized: bool,
 
     /// Last window position, in logical pixels. `(-1, -1)` means "let the OS
     /// decide"; it is run through the off-screen check on startup anyway.
     #[serde(rename = "window-position")]
-    pub window_position: WindowPosition,
+    window_position: WindowPosition,
 
     /// Which site to open on start (a [`Platform::id`]); follows the site
     /// last used. Kept as a string so a value this build does not know
     /// falls back to YouTube instead of making the whole file invalid.
-    pub platform: String,
+    platform: String,
 
-    pub options: Options,
+    options: Options,
 
-    pub shortcuts: ShortcutsConfig,
+    shortcuts: ShortcutsConfig,
 
-    pub youtube: YouTubeConfig,
+    youtube: YouTubeConfig,
 
-    pub twitch: TwitchConfig,
+    twitch: TwitchConfig,
 
     /// Any other top-level keys (preserved on save, otherwise ignored).
     #[serde(flatten)]
-    pub extra: Map<String, Value>,
+    extra: Map<String, Value>,
 }
 
 impl Default for Config {
@@ -359,6 +365,110 @@ impl Config {
         })
     }
 
+    /// Last non-maximized window size, in logical pixels.
+    pub fn window_size(&self) -> WindowSize {
+        self.window_size
+    }
+
+    /// Remember the window size (while not maximized).
+    ///
+    /// # Arguments
+    ///
+    /// * `size` - The size, in logical pixels.
+    pub fn set_window_size(&mut self, size: WindowSize) {
+        self.window_size = size;
+    }
+
+    /// Whether the window was maximized when last closed.
+    pub fn window_maximized(&self) -> bool {
+        self.window_maximized
+    }
+
+    /// Remember whether the window is maximized.
+    ///
+    /// # Arguments
+    ///
+    /// * `maximized` - The window's current state.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the stored value.
+    pub fn set_window_maximized(&mut self, maximized: bool) -> bool {
+        let changed = self.window_maximized != maximized;
+        self.window_maximized = maximized;
+        changed
+    }
+
+    /// Last window position, in logical pixels; `(-1, -1)` = "OS decides".
+    pub fn window_position(&self) -> WindowPosition {
+        self.window_position
+    }
+
+    /// Remember the window position.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - The position, in logical pixels.
+    pub fn set_window_position(&mut self, position: WindowPosition) {
+        self.window_position = position;
+    }
+
+    /// Remember the site in use, for the next start.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site now open.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the stored value.
+    pub fn set_platform(&mut self, platform: Platform) -> bool {
+        let changed = self.platform != platform.id();
+        if changed {
+            platform.id().clone_into(&mut self.platform);
+        }
+        changed
+    }
+
+    /// General app settings (read-only).
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// Global media key settings (read-only).
+    pub fn shortcuts(&self) -> &ShortcutsConfig {
+        &self.shortcuts
+    }
+
+    /// The `youtube` section (read-only).
+    pub fn youtube(&self) -> &YouTubeConfig {
+        &self.youtube
+    }
+
+    /// The `twitch` section (read-only).
+    pub fn twitch(&self) -> &TwitchConfig {
+        &self.twitch
+    }
+
+    /// Switch Twitch ad blocking on or off (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
+    pub fn set_twitch_adblock_enabled(&mut self, on: bool) {
+        self.twitch.adblock.enabled = on;
+    }
+
+    /// Remember the web view's current zoom.
+    ///
+    /// # Arguments
+    ///
+    /// * `zoom` - The zoom factor (1.0 = 100%); clamped by [`Config::zoom`]
+    ///   when read back.
+    pub fn set_zoom_factor(&mut self, zoom: f64) {
+        self.options.zoom_factor = zoom;
+    }
+
     /// The saved zoom, made safe to apply: hand-edited nonsense (NaN, 0,
     /// 50, ...) is clamped into [`ZOOM_RANGE`] or reset to 100%.
     pub fn zoom(&self) -> f64 {
@@ -370,21 +480,44 @@ impl Config {
         }
     }
 
-    /// Where `platform`'s resume URL is stored.
-    pub fn last_url_mut(&mut self, platform: Platform) -> &mut String {
+    /// `platform`'s resume URL (`lastUrl`); empty until something played.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - Whose URL.
+    pub fn last_url(&self, platform: Platform) -> &str {
         match platform {
+            Platform::YouTube => &self.youtube.last_url,
+            Platform::Twitch => &self.twitch.last_url,
+        }
+    }
+
+    /// Remember what `platform` is playing, for `options.resumeOnStart`.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - Whose URL.
+    /// * `url` - The media's link; an empty one is ignored.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the stored value.
+    pub fn set_last_url(&mut self, platform: Platform, url: &str) -> bool {
+        let last = match platform {
             Platform::YouTube => &mut self.youtube.last_url,
             Platform::Twitch => &mut self.twitch.last_url,
+        };
+        let changed = !url.is_empty() && last != url;
+        if changed {
+            url.clone_into(last);
         }
+        changed
     }
 
     /// The URL to open at startup.
     pub fn start_url(&self) -> String {
         let platform = self.platform();
-        let last = match platform {
-            Platform::YouTube => &self.youtube.last_url,
-            Platform::Twitch => &self.twitch.last_url,
-        };
+        let last = self.last_url(platform);
         // Only resume URLs that still belong to that platform, so a
         // hand-edited value cannot point the app at another site.
         let resumable = url::Url::parse(last)
@@ -392,7 +525,7 @@ impl Config {
             .and_then(|u| u.host_str().map(|h| platform.owns_host(h)))
             .unwrap_or(false);
         if self.options.resume_on_start && resumable {
-            last.clone()
+            last.to_owned()
         } else {
             platform.home_url().to_owned()
         }
@@ -507,10 +640,37 @@ mod tests {
         };
         assert_eq!(cfg.start_url(), "https://www.twitch.tv/");
         cfg.options.resume_on_start = true;
-        *cfg.last_url_mut(Platform::Twitch) = "https://www.twitch.tv/somechannel".into();
+        cfg.set_last_url(Platform::Twitch, "https://www.twitch.tv/somechannel");
         assert_eq!(cfg.start_url(), "https://www.twitch.tv/somechannel");
         // A YouTube URL is not resumed as the Twitch page.
-        *cfg.last_url_mut(Platform::Twitch) = "https://www.youtube.com/watch?v=abc".into();
+        cfg.set_last_url(Platform::Twitch, "https://www.youtube.com/watch?v=abc");
         assert_eq!(cfg.start_url(), "https://www.twitch.tv/");
+    }
+
+    #[test]
+    fn setters_report_whether_anything_changed() {
+        let mut cfg = Config::default();
+
+        assert!(!cfg.set_platform(Platform::YouTube));
+        assert!(cfg.set_platform(Platform::Twitch));
+        assert!(cfg.set_window_maximized(true));
+        assert!(!cfg.set_window_maximized(true));
+
+        assert_eq!(cfg.platform(), Platform::Twitch);
+        assert!(cfg.window_maximized());
+    }
+
+    #[test]
+    fn last_url_ignores_empty_and_unchanged_values() {
+        let mut cfg = Config::default();
+        let url = "https://www.youtube.com/watch?v=abc";
+
+        let first = cfg.set_last_url(Platform::YouTube, url);
+        let again = cfg.set_last_url(Platform::YouTube, url);
+        let empty = cfg.set_last_url(Platform::YouTube, "");
+
+        assert_eq!((first, again, empty), (true, false, false));
+        assert_eq!(cfg.last_url(Platform::YouTube), url);
+        assert_eq!(cfg.last_url(Platform::Twitch), "");
     }
 }

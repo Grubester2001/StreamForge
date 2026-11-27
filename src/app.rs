@@ -106,15 +106,15 @@ impl App {
         // Before the web view, so the view is laid out below the bar.
         let menu_bar = MenuBar::new(
             &window,
-            cfg.youtube.improved_tube,
-            cfg.twitch.adblock.enabled,
+            cfg.youtube().improved_tube,
+            cfg.twitch().adblock.enabled,
         );
 
         // A URL on the command line (e.g. from a shortcut) wins over the config.
         let start_url = url_from_args(args).unwrap_or_else(|| cfg.start_url());
 
         // ImprovedTube: unpack the embedded copy (only rewritten when it changed).
-        let improvedtube = if cfg.youtube.improved_tube {
+        let improvedtube = if cfg.youtube().improved_tube {
             extensions::unpack(&app_data.join("extensions"), extensions::IMPROVEDTUBE_DIR)
                 .map_err(|e| log::warn!(target: "extensions", "could not unpack ImprovedTube: {e}"))
                 .ok()
@@ -134,7 +134,7 @@ impl App {
         // Twitch ad blocking: the engine decides, the interceptor feeds it
         // Twitch's video requests and answers them. Without the engine (its
         // threads could not start) Twitch simply plays with ads.
-        let twitch_adblock = twitch_adblock::Engine::new(cfg.twitch.adblock.clone())
+        let twitch_adblock = twitch_adblock::Engine::new(cfg.twitch().adblock.clone())
             .map(Arc::new)
             .map_err(|e| log::error!(target: "twitch-adblock", "could not start: {e}"))
             .ok();
@@ -156,18 +156,18 @@ impl App {
             let _ = p.send_event(UserEvent::ExtensionsReady(result));
         });
 
-        if cfg.options.app_visible {
+        if cfg.options().app_visible {
             window.set_visible(true);
         }
 
-        let tray = if cfg.options.tray {
+        let tray = if cfg.options().tray {
             Tray::new()
                 .map_err(|e| log::warn!(target: "tray", "{e}"))
                 .ok()
         } else {
             None
         };
-        let media_keys = if cfg.shortcuts.media_keys {
+        let media_keys = if cfg.shortcuts().media_keys {
             MediaKeys::register()
                 .map_err(|e| log::warn!(target: "media-keys", "{e}"))
                 .ok()
@@ -244,7 +244,7 @@ impl App {
             WindowEvent::CloseRequested => {
                 // Closing quits, unless `closeToTray` asks for the window to
                 // only be hidden (playback then continues in the background).
-                if self.tray.is_some() && self.cfg.options.close_to_tray && !self.quitting {
+                if self.tray.is_some() && self.cfg.options().close_to_tray && !self.quitting {
                     self.window.set_visible(false);
                 } else {
                     self.exit(control_flow);
@@ -278,7 +278,7 @@ impl App {
             UserEvent::TitleChanged(title) => {
                 // The window follows the page title unless
                 // `options.customWindowTitle` is set.
-                if self.cfg.options.custom_window_title.is_none() {
+                if self.cfg.options().custom_window_title.is_none() {
                     self.window.set_title(&title);
                 }
             }
@@ -336,7 +336,7 @@ impl App {
         else {
             return;
         };
-        if self.cfg.options.tray_click_play_pause {
+        if self.cfg.options().tray_click_play_pause {
             run_command(&PlayerCommand::PlayPause, &self.webview);
         } else if self.window.is_visible() {
             self.window.set_visible(false);
@@ -416,7 +416,7 @@ impl App {
         if let Some(engine) = &self.twitch_adblock {
             engine.set_enabled(on);
         }
-        self.cfg.twitch.adblock.enabled = on;
+        self.cfg.set_twitch_adblock_enabled(on);
         self.saver.request_save();
         run_script(&self.webview, &twitch_adblock::set_enabled_js(on));
     }
@@ -513,9 +513,7 @@ fn run_script(webview: &WebView, js: &str) {
 
 /// Perform a player command in the page.
 fn run_command(cmd: &PlayerCommand, webview: &WebView) {
-    if let Err(e) = webview.evaluate_script(&cmd.to_js()) {
-        log::warn!(target: "webview", "evaluate_script failed: {e}");
-    }
+    run_script(webview, &cmd.to_js());
 }
 
 /// Show, un-minimize and focus the window.
@@ -558,8 +556,7 @@ fn apply_bridge_message(
                 // The user moved to another platform's site.
                 state.now.platform = platform;
                 state.now.media = None;
-                if state.cfg.platform != platform.id() {
-                    state.cfg.platform = platform.id().to_owned();
+                if state.cfg.set_platform(platform) {
                     state.saver.request_save();
                 }
             }
@@ -569,9 +566,7 @@ fn apply_bridge_message(
             if let Some(m) = &media {
                 log::debug!(target: "media", "{} - {}", m.channel, m.title);
                 // Remember it for `resumeOnStart`.
-                let last_url = state.cfg.last_url_mut(platform);
-                if !m.url.is_empty() && *last_url != m.url {
-                    last_url.clone_from(&m.url);
+                if state.cfg.set_last_url(platform, &m.url) {
                     state.saver.request_save();
                 }
             }
@@ -612,7 +607,7 @@ fn capture_zoom(webview: &WebView, cfg: &mut Config) {
     // call. The controller is owned by wry, and we are on the UI thread that
     // created it, as WebView2 requires.
     if unsafe { webview.controller().ZoomFactor(&mut zoom) }.is_ok() {
-        cfg.options.zoom_factor = zoom;
+        cfg.set_zoom_factor(zoom);
     }
 }
 
@@ -695,7 +690,7 @@ mod tests {
 
         assert_eq!(fullscreen, None);
         assert_eq!(fixture.now.platform, Platform::Twitch);
-        assert_eq!(fixture.cfg.platform, Platform::Twitch.id());
+        assert_eq!(fixture.cfg.platform(), Platform::Twitch);
         assert!(fixture.saver.deadline().is_some());
     }
 
@@ -719,7 +714,7 @@ mod tests {
         );
 
         assert_eq!(
-            fixture.cfg.youtube.last_url,
+            fixture.cfg.last_url(Platform::YouTube),
             "https://www.youtube.com/watch?v=abc"
         );
         assert_eq!(

@@ -327,7 +327,7 @@ fn with_shared_settings<'a>(
             NewWindowResponse::Deny
         });
 
-    if cfg.options.override_user_agent {
+    if cfg.options().override_user_agent {
         builder = builder.with_user_agent(OVERRIDE_USER_AGENT);
     }
 
@@ -400,10 +400,10 @@ fn open_settings(
 #[cfg(windows)]
 fn browser_args(cfg: &Config) -> Option<String> {
     let mut extra = Vec::new();
-    if cfg.options.disable_hardware_acceleration {
+    if cfg.options().disable_hardware_acceleration {
         extra.push("--disable-gpu".to_owned());
     }
-    let proxy = cfg.options.proxy.trim();
+    let proxy = cfg.options().proxy.trim();
     if !proxy.is_empty() {
         // Refuse values with whitespace or quotes: they could sneak extra
         // switches into the browser command line.

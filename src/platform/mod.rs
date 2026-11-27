@@ -21,7 +21,8 @@
 //!    above and posting the same messages. Return it from
 //!    [`Platform::init_scripts`].
 //! 3. Add a section to [`crate::config::Config`] for its settings and
-//!    resume URL, and handle it in [`crate::config::Config::last_url_mut`].
+//!    resume URL, and handle it in [`crate::config::Config::last_url`] and
+//!    [`crate::config::Config::set_last_url`].
 //!
 //! The menu bar and tray list every entry of [`Platform::ALL`] automatically.
 //!
@@ -112,7 +113,7 @@ impl Platform {
                 let mut scripts = Vec::new();
                 // Ad pruning goes first so it is in place before YouTube's
                 // scripts parse any player data.
-                if cfg.youtube.adblock {
+                if cfg.youtube().adblock {
                     scripts.push(include_str!("youtube/adblock.js").to_owned());
                 }
                 scripts.push(include_str!("youtube/bridge.js").to_owned());
@@ -121,7 +122,7 @@ impl Platform {
             Platform::Twitch => vec![
                 // Always registered, even when ad blocking is off at start,
                 // so it can be switched on from the menu without a restart.
-                crate::twitch_adblock::page_script(&cfg.twitch.adblock),
+                crate::twitch_adblock::page_script(&cfg.twitch().adblock),
                 include_str!("twitch/bridge.js").to_owned(),
             ],
         }
