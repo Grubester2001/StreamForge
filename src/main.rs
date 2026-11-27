@@ -40,6 +40,7 @@ mod media_keys;
 mod menu_bar;
 mod platform;
 mod player;
+mod random;
 mod tray;
 mod twitch_adblock;
 mod window;
@@ -48,7 +49,7 @@ use app::App;
 use config::Config;
 use global_hotkey::GlobalHotKeyEvent;
 use platform::Platform;
-use std::net::TcpListener;
+use std::sync::LazyLock;
 use std::time::Duration;
 use tao::event_loop::{EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::Window;
@@ -63,7 +64,53 @@ const RESTARTED_FLAG: &str = "--restarted";
 /// User-Agent used when `options.overrideUserAgent` is on. Makes Google
 /// treat the window as normal desktop Chrome, which avoids "this browser may
 /// not be secure" on sign-in.
-const OVERRIDE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.152 Safari/537.36";
+///
+/// A `LazyLock` is computed once, on first use (like a cached module-level
+/// value in Python), so the runtime version is only looked up once.
+static OVERRIDE_USER_AGENT: LazyLock<String> = LazyLock::new(|| {
+    // WebView2 is Chromium, and its version starts with the Chromium major
+    // version ("131.0.2903.70"). WebKitGTK's version means nothing to Google.
+    #[cfg(windows)]
+    let version = wry::webview_version()
+        .map_err(|e| log::warn!(target: "webview", "cannot read the WebView2 version: {e}"))
+        .ok();
+    #[cfg(not(windows))]
+    let version = None;
+    chrome_user_agent(UA_PLATFORM, version.as_deref())
+});
+
+/// The operating-system part of a desktop Chrome User-Agent.
+#[cfg(windows)]
+const UA_PLATFORM: &str = "Windows NT 10.0; Win64; x64";
+#[cfg(all(not(windows), target_arch = "aarch64"))]
+const UA_PLATFORM: &str = "X11; Linux aarch64";
+#[cfg(all(not(windows), not(target_arch = "aarch64")))]
+const UA_PLATFORM: &str = "X11; Linux x86_64";
+
+/// Chrome major version claimed when the runtime's version is unknown.
+const FALLBACK_CHROME_MAJOR: &str = "130";
+
+/// A desktop Chrome User-Agent, in Chrome's own reduced format (only the
+/// major version is real: `Chrome/131.0.0.0`).
+///
+/// # Arguments
+///
+/// * `platform` - The OS part, e.g. [`UA_PLATFORM`].
+/// * `webview_version` - The Chromium-based runtime's version, if known.
+///
+/// # Returns
+///
+/// The User-Agent string.
+fn chrome_user_agent(platform: &str, webview_version: Option<&str>) -> String {
+    let major = webview_version
+        .and_then(|v| v.split('.').next())
+        .filter(|major| !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or(FALLBACK_CHROME_MAJOR);
+    format!(
+        "Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) \
+         Chrome/{major}.0.0.0 Safari/537.36"
+    )
+}
 
 /// Everything that can wake up the main event loop besides window events.
 #[derive(Debug)]
@@ -92,22 +139,25 @@ enum UserEvent {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
+    // Before anything creates files in the data folder (the instance lock,
+    // the log): carry the pre-rename folders over. Moving a folder is a
+    // single rename, and does nothing once the new folder exists, so a
+    // second launch running this too is harmless.
+    let migrations = config::migrate_legacy_dirs();
+    let app_data = config::data_dir();
+
     // ---- 1. Single instance -------------------------------------------------
     // If another copy is running, it receives our args (e.g. a video URL)
     // and we exit right away.
     let restarted = args.iter().any(|a| a == RESTARTED_FLAG);
-    let lock = match instance::acquire(&args, restarted) {
-        instance::Lock::Primary(listener) => Ok(listener),
+    let lock = match instance::acquire(&app_data, &args, restarted) {
+        instance::Lock::Primary(primary) => Ok(primary),
         instance::Lock::Secondary => return,
         instance::Lock::Unlocked(err) => Err(err),
     };
 
-    // Before the log file opens: carry the pre-rename folders over.
-    let migrations = config::migrate_legacy_dirs();
-
     // Only the copy that keeps running logs, so a second launch never
     // rotates the log file the first one is writing to.
-    let app_data = config::data_dir();
     logging::init(&app_data.join("logs"));
     log::info!(target: "app", "starting version {}", env!("CARGO_PKG_VERSION"));
     for migration in migrations {
@@ -119,19 +169,15 @@ fn main() {
 
     // `.map_err(...).ok()` turns the `Result` into an `Option`, logging the
     // error on the way (like `try/except` that logs and returns `None`).
-    let instance_listener = lock
+    let instance = lock
         .map_err(|err| {
-            log::warn!(
-                target: "instance",
-                "port {} busy and unreachable ({err}); continuing without lock",
-                instance::INSTANCE_PORT
-            );
+            log::warn!(target: "instance", "{err}; continuing without the single-instance lock");
         })
         .ok();
 
     // ---- 2. Window, web view and features ---------------------------------
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let mut app = match App::new(&event_loop, &args, &app_data, instance_listener) {
+    let mut app = match App::new(&event_loop, &args, &app_data, instance) {
         Ok(app) => app,
         Err(err) => fatal(&err),
     };
@@ -182,7 +228,7 @@ fn show_error_box(_message: &str) {}
 /// Forward the callbacks of tray-icon, muda, global-hotkey and the
 /// single-instance listener to the event loop, so all handling happens in
 /// one place ([`App::handle`]).
-fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance_listener: Option<TcpListener>) {
+fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance: Option<instance::Primary>) {
     let p = proxy.clone();
     TrayIconEvent::set_event_handler(Some(move |e| {
         let _ = p.send_event(UserEvent::TrayIcon(e));
@@ -195,11 +241,14 @@ fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance_listener: Optio
     GlobalHotKeyEvent::set_event_handler(Some(move |e| {
         let _ = p.send_event(UserEvent::HotKey(e));
     }));
-    if let Some(listener) = instance_listener {
+    if let Some(primary) = instance {
         let p = proxy.clone();
-        instance::listen(listener, move |args| {
+        let listening = instance::listen(primary, move |args| {
             let _ = p.send_event(UserEvent::SecondInstance(args));
         });
+        if let Err(err) = listening {
+            log::warn!(target: "instance", "cannot listen for other copies: {err}");
+        }
     }
 }
 
@@ -328,7 +377,7 @@ fn with_shared_settings<'a>(
         });
 
     if cfg.options().override_user_agent {
-        builder = builder.with_user_agent(OVERRIDE_USER_AGENT);
+        builder = builder.with_user_agent(OVERRIDE_USER_AGENT.as_str());
     }
 
     #[cfg(windows)]
@@ -483,6 +532,19 @@ mod tests {
         assert_eq!(route("javascript:alert(1)"), Route::Block);
         assert_eq!(route("file:///C:/Windows/win.ini"), Route::Block);
         assert_eq!(route("not a url"), Route::Block);
+    }
+
+    #[test]
+    fn user_agent_follows_the_runtime_version() {
+        assert_eq!(
+            chrome_user_agent("Windows NT 10.0; Win64; x64", Some("131.0.2903.70")),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+             (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        );
+        let fallback = format!("Chrome/{FALLBACK_CHROME_MAJOR}.0.0.0 ");
+        assert!(chrome_user_agent(UA_PLATFORM, None).contains(&fallback));
+        assert!(chrome_user_agent(UA_PLATFORM, Some("garbage")).contains(&fallback));
+        assert!(chrome_user_agent(UA_PLATFORM, Some("")).contains(&fallback));
     }
 
     #[test]

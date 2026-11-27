@@ -18,7 +18,6 @@ use crate::{
     open_settings, twitch_adblock, url_from_args, window,
 };
 use anyhow::Context;
-use std::net::TcpListener;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -80,7 +79,7 @@ impl App {
     /// * `event_loop` - The loop that will run the app.
     /// * `args` - Command-line arguments (a URL to open, `--restarted`).
     /// * `app_data` - The app's local data folder.
-    /// * `instance_listener` - The single-instance lock, if it was taken.
+    /// * `instance` - The single-instance lock, if it was taken.
     ///
     /// # Returns
     ///
@@ -95,11 +94,11 @@ impl App {
         event_loop: &EventLoop<UserEvent>,
         args: &[String],
         app_data: &Path,
-        instance_listener: Option<TcpListener>,
+        instance: Option<crate::instance::Primary>,
     ) -> anyhow::Result<Self> {
         let cfg = Config::load();
         let proxy = event_loop.create_proxy();
-        forward_os_events(&proxy, instance_listener);
+        forward_os_events(&proxy, instance);
 
         let window =
             window::create(event_loop, &cfg).context("could not create the main window")?;

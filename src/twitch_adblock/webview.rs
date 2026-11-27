@@ -11,6 +11,8 @@
 //!   it later on the UI thread (WebView2 objects may only be used there).
 
 use super::engine::{Engine, PageAction, Reply, RequestKind};
+use crate::platform::Platform;
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -211,8 +213,45 @@ unsafe fn request_info(
     }
 }
 
-/// Answer a request with `reply`. Twitch's worker fetches playlists across
-/// origins, so the response carries CORS headers for the requesting origin.
+/// CORS headers for a reply to a request sent from `origin`.
+///
+/// Twitch's video worker fetches playlists across origins, so its pages
+/// need these headers to read the answers. Only Twitch's own pages
+/// (`https://*.twitch.tv`) get them; for any other origin none are sent, and
+/// the browser withholds the response from that page. A request without an
+/// `Origin` header is not a cross-origin read, so `*` is harmless there.
+///
+/// # Arguments
+///
+/// * `origin` - The request's `Origin` header, if any.
+///
+/// # Returns
+///
+/// Header lines, each starting with CR LF; empty for a foreign origin.
+fn cors_headers(origin: Option<&str>) -> Cow<'static, str> {
+    match origin {
+        None => Cow::Borrowed("\r\nAccess-Control-Allow-Origin: *"),
+        Some(origin) if is_twitch_origin(origin) => Cow::Owned(format!(
+            "\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true"
+        )),
+        Some(origin) => {
+            log::debug!(target: "twitch-adblock", "no CORS headers for origin {origin}");
+            Cow::Borrowed("")
+        }
+    }
+}
+
+/// `https://` plus `twitch.tv` or one of its subdomains.
+fn is_twitch_origin(origin: &str) -> bool {
+    url::Url::parse(origin).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|h| Platform::Twitch.owns_host(h))
+    })
+}
+
+/// Answer a request with `reply`, with CORS headers from [`cors_headers`].
 unsafe fn respond(
     environment: &ICoreWebView2Environment,
     args: &ICoreWebView2WebResourceRequestedEventArgs,
@@ -223,12 +262,7 @@ unsafe fn respond(
         "Content-Type: {}\r\nCache-Control: no-cache, no-store",
         reply.content_type
     );
-    match origin {
-        Some(origin) => headers.push_str(&format!(
-            "\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true"
-        )),
-        None => headers.push_str("\r\nAccess-Control-Allow-Origin: *"),
-    }
+    headers.push_str(&cors_headers(origin));
     // SAFETY: the caller guarantees the UI thread and live objects.
     unsafe {
         let stream = windows::Win32::UI::Shell::SHCreateMemStream(Some(reply.body.as_ref()));
@@ -264,5 +298,18 @@ mod tests {
         ));
         assert!(!host_matches("*.ttvnw.net/*", "ads.example.com"));
         assert!(!host_matches("*.ttvnw.net/*", "evilttvnw.net"));
+    }
+
+    #[test]
+    fn cors_headers_only_for_twitch_pages() {
+        let allowed = cors_headers(Some("https://www.twitch.tv"));
+        assert!(allowed.contains("Access-Control-Allow-Origin: https://www.twitch.tv"));
+        assert!(cors_headers(Some("https://player.twitch.tv")).contains("player.twitch.tv"));
+
+        assert_eq!(cors_headers(Some("https://evil.example")), "");
+        assert_eq!(cors_headers(Some("https://twitch.tv.evil.example")), "");
+        assert_eq!(cors_headers(Some("http://www.twitch.tv")), "");
+        assert_eq!(cors_headers(Some("null")), "");
+        assert!(cors_headers(None).contains("Access-Control-Allow-Origin: *"));
     }
 }

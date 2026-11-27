@@ -1232,17 +1232,7 @@ fn set_query_param(url: &mut url::Url, name: &str, value: &str) {
 
 /// 32 random `[a-z0-9]` characters, like the original's `GQLDeviceID`.
 fn random_device_id() -> String {
-    use std::hash::{BuildHasher, Hasher};
-    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    // std's RandomState is randomly seeded per process; good enough for an
-    // id that only has to look like a browser's.
-    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    (0..32)
-        .map(|i| {
-            hasher.write_u32(i);
-            CHARS[(hasher.finish() % CHARS.len() as u64) as usize] as char
-        })
-        .collect()
+    crate::random::alphanumeric(32)
 }
 
 #[cfg(test)]

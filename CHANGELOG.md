@@ -17,6 +17,24 @@ All notable changes to this project are documented here. The format follows
 - Twitch: the sign-in token and integrity token copied from the page are
   kept in a type that never prints them, so they cannot reach the log file
   by mistake.
+- The "Sign in with Google" User-Agent override (`options.overrideUserAgent`)
+  now names the Chrome version of the installed WebView2 runtime instead of
+  a fixed Chrome 130, so it does not look outdated as time passes.
+
+### Fixed
+
+- Another program using port 26641 no longer stops the app from starting.
+  Only one copy still runs at a time, now through a lock file in the app's
+  data folder, and a second launch hands its link to the running copy over
+  a random local port.
+
+### Security
+
+- Only a program that can read the user's own files can make the running
+  app open a link or come to the front: a later copy must present a random
+  token that the running copy stores in a file private to the user.
+- Twitch: the ad blocker's answers are readable only by Twitch's own pages
+  (`https://*.twitch.tv`), instead of by any page that asked.
 
 ## [1.1.0] - 2026-11-26
 
