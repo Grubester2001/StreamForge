@@ -6,9 +6,9 @@
 //!
 //! * not a request the engine cares about → left alone (the network handles it);
 //! * an ad segment → answered at once with a blank video;
-//! * a playlist → the request is *deferred*, a background thread fetches
-//!   and rewrites it, and [`Interceptor::complete`] answers it later on the
-//!   UI thread (WebView2 objects may only be used there).
+//! * a playlist → the request is *deferred*, one of the engine's worker
+//!   threads fetches and rewrites it, and [`Interceptor::complete`] answers
+//!   it later on the UI thread (WebView2 objects may only be used there).
 
 use super::engine::{Engine, PageAction, Reply, RequestKind};
 use std::cell::{Cell, RefCell};
@@ -42,6 +42,8 @@ struct Pending {
     origin: Option<String>,
 }
 
+/// Answers Twitch's video requests through the [`Engine`]. Lives on the UI
+/// thread (it holds WebView2 objects, which may only be used there).
 pub struct Interceptor {
     engine: Arc<Engine>,
     webview: ICoreWebView2,
@@ -106,15 +108,13 @@ impl Interceptor {
                                 origin,
                             },
                         );
-                        let (engine, notify) = (engine.clone(), notify.clone());
-                        std::thread::spawn(move || {
-                            let (reply, actions) = match kind {
-                                RequestKind::Master => (
-                                    engine.handle_master(&uri, user_agent.as_deref()),
-                                    Vec::new(),
-                                ),
-                                _ => engine.handle_variant(&uri, user_agent.as_deref()),
-                            };
+                        let (job_engine, notify) = (Arc::clone(&engine), Arc::clone(&notify));
+                        engine.run_in_background(move || {
+                            // `handle_request` catches panics, so `notify`
+                            // always runs and the deferral is always
+                            // completed: WebView2 never waits forever.
+                            let (reply, actions) =
+                                job_engine.handle_request(kind, &uri, user_agent.as_deref());
                             notify(Completion { id, reply, actions });
                         });
                     }
@@ -231,7 +231,7 @@ unsafe fn respond(
     }
     // SAFETY: the caller guarantees the UI thread and live objects.
     unsafe {
-        let stream = windows::Win32::UI::Shell::SHCreateMemStream(Some(&reply.body));
+        let stream = windows::Win32::UI::Shell::SHCreateMemStream(Some(reply.body.as_ref()));
         let response = environment.CreateWebResourceResponse(
             stream.as_ref(),
             i32::from(reply.status),

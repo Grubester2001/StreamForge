@@ -1,4 +1,4 @@
-# ai_youtube_twitch
+# Duostream
 
 A Rust desktop app for watching **YouTube** videos and **Twitch** live
 streams. Built on the architecture of [`ai_youtube_music`](../ai_youtube_music).
@@ -10,7 +10,7 @@ cargo test           # unit tests (config, platforms, bridge, link routing, ...)
 ```
 
 Requires Windows 10/11 with the WebView2 Runtime (preinstalled on Windows 11).
-The finished program is `target\release\ai_youtube_twitch.exe` (about 5 MB,
+The finished program is `target\release\duostream.exe` (about 5 MB,
 with the bundled ImprovedTube extension inside).
 
 ## Features
@@ -47,8 +47,8 @@ with the bundled ImprovedTube extension inside).
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
 - **Open a video or stream from the command line**:
-  `ai_youtube_twitch.exe https://youtu.be/jNQXAC9IVRw` or
-  `ai_youtube_twitch.exe https://www.twitch.tv/somechannel`. If the app is
+  `duostream.exe https://youtu.be/jNQXAC9IVRw` or
+  `duostream.exe https://www.twitch.tv/somechannel`. If the app is
   already running, the link opens in that window.
 - Window size, position, maximized state and zoom (Ctrl+scroll, Ctrl+=/-/0)
   are remembered between runs.
@@ -64,7 +64,7 @@ with the bundled ImprovedTube extension inside).
 
 ## Configuration
 
-`%APPDATA%\ai_youtube_twitch\config.json` is created on first exit.
+`%APPDATA%\duostream\config.json` is created on first exit.
 Unknown keys are preserved. **Quit the app before editing it**, or your
 changes are overwritten when the app saves on exit.
 
@@ -107,16 +107,20 @@ changes are overwritten when the app saves on exit.
 ```
 
 Login cookies, the WebView2 cache and ImprovedTube's own settings live in
-`%LOCALAPPDATA%\ai_youtube_twitch\webview`.
+`%LOCALAPPDATA%\duostream\webview`.
+
+Up to version 1.0.1 the app was called `ai_youtube_twitch`. On first start,
+Duostream moves the old `ai_youtube_twitch` folders to the new names, unless
+`duostream` folders already exist.
 
 ### Logs
 
 The app writes warnings, errors and notable events (extensions installed,
-Twitch ads blocked, ...) to `%LOCALAPPDATA%\ai_youtube_twitch\logs\app.log`.
+Twitch ads blocked, ...) to `%LOCALAPPDATA%\duostream\logs\app.log`.
 Attach it to bug reports. At startup a log of 1 MiB or more is moved to
 `app.log.1`, so at most two files are kept.
 
-The level is `info` by default. To change it, set the `AI_YOUTUBE_TWITCH_LOG`
+The level is `info` by default. To change it, set the `DUOSTREAM_LOG`
 environment variable to `error`, `warn`, `info`, `debug`, `trace` or `off`
 before starting the app. At `debug`, the titles of what you watch are logged
 too.
@@ -142,6 +146,8 @@ filtered out of the page like YouTube's. Instead:
 | [src/twitch_adblock/m3u8.rs](src/twitch_adblock/m3u8.rs) | `parseAttributes`, `stripAdSegments`, `getStreamUrlForResolution`, server time, the HEVC swap (unit-tested) |
 | [src/twitch_adblock/options.rs](src/twitch_adblock/options.rs) | `declareOptions`: every setting, with its original name and default |
 | [src/twitch_adblock/webview.rs](src/twitch_adblock/webview.rs) | replaces the script's Web Worker hijack: WebView2 request interception |
+| [src/twitch_adblock/http.rs](src/twitch_adblock/http.rs) | (new) the network, behind a trait so the engine is tested against a scripted fake Twitch |
+| [src/twitch_adblock/pool.rs](src/twitch_adblock/pool.rs) | (new) the four worker threads that make the blocking requests |
 | [src/platform/twitch/adblock.js](src/platform/twitch/adblock.js) | the page-side parts: API header capture, `popout` player type, player reload, banner, buffering fix |
 
 **Changing it**: every setting is in `config.json` under `twitch.adblock`
@@ -151,12 +157,12 @@ names the original function it replaces, so upstream updates can be compared
 side by side.
 
 **Testing without waiting for an ad**: start the app with the environment
-variable `AI_YOUTUBE_TWITCH_SIMULATE_ADS=1` (the original's `simulateAds(1)`).
+variable `DUOSTREAM_SIMULATE_ADS=1` (the original's `simulateAds(1)`).
 Every playlist is then treated as an ad, so the backup-stream path, the
 banner and the player reloads all run on any live stream.
 
 ```powershell
-$env:AI_YOUTUBE_TWITCH_SIMULATE_ADS = "1"; cargo run
+$env:DUOSTREAM_SIMULATE_ADS = "1"; cargo run
 ```
 
 Not ported: the script's debug helper `allSegmentsAreAdSegments`. One
@@ -168,7 +174,7 @@ the playlists, but never stored the change; the port does.
 The extension's files live in [extensions/improvedtube](extensions/improvedtube)
 and are compiled into the `.exe` (see [build.rs](build.rs)). On first run,
 and whenever those files change, the app unpacks them to
-`%LOCALAPPDATA%\ai_youtube_twitch\extensions\improvedtube` and installs them
+`%LOCALAPPDATA%\duostream\extensions\improvedtube` and installs them
 into WebView2 ([src/extensions.rs](src/extensions.rs)). The extension runs
 exactly as in a browser: its content scripts on youtube.com, its background
 service worker, and its settings page, which opens in a small window from

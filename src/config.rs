@@ -1,6 +1,6 @@
 //! Persistent configuration.
 //!
-//! One JSON file at `%APPDATA%\ai_youtube_twitch\config.json`, written on
+//! One JSON file at `%APPDATA%\duostream\config.json`, written on
 //! window moves (debounced) and on exit. Every struct keeps unknown keys in
 //! an `extra` map, so hand-edited values and settings from newer versions
 //! survive a save.
@@ -27,10 +27,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Folder name used under the OS config / data directories.
-pub const APP_DIR_NAME: &str = "ai_youtube_twitch";
+pub const APP_DIR_NAME: &str = "duostream";
+
+/// Folder name used before the app was renamed to Duostream (1.0.x).
+const LEGACY_APP_DIR_NAME: &str = "ai_youtube_twitch";
 
 /// Zoom levels WebView2 accepts: 25% to 500%, the same limits as Edge.
 pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.25..=5.0;
@@ -253,8 +256,8 @@ pub struct TwitchConfig {
 }
 
 /// Folder for the app's machine-local data: the web view profile, unpacked
-/// extensions and logs. `%LOCALAPPDATA%\ai_youtube_twitch` on Windows
-/// (`~/.local/share/ai_youtube_twitch` on Linux); the current folder if the
+/// extensions and logs. `%LOCALAPPDATA%\duostream` on Windows
+/// (`~/.local/share/duostream` on Linux); the current folder if the
 /// OS reports none.
 pub fn data_dir() -> PathBuf {
     dirs::data_local_dir()
@@ -262,9 +265,40 @@ pub fn data_dir() -> PathBuf {
         .join(APP_DIR_NAME)
 }
 
+/// Move the folders from before the rename (`ai_youtube_twitch`) to their
+/// new names, so the config, sign-ins and logs carry over.
+///
+/// Must run before anything opens files in those folders (the log file,
+/// the web view profile).
+///
+/// # Returns
+///
+/// One entry per folder that needed moving: the new path on success, or
+/// the error if the move failed (the old folder is then left in place).
+pub fn migrate_legacy_dirs() -> Vec<io::Result<PathBuf>> {
+    // `.into_iter().flatten()` skips the `None`s, like filtering out
+    // `None` values in a Python list comprehension.
+    [dirs::config_dir(), dirs::data_local_dir()]
+        .into_iter()
+        .flatten()
+        .filter_map(|base| migrate_dir(&base))
+        .collect()
+}
+
+/// Rename `base/ai_youtube_twitch` to `base/duostream` if only the old one
+/// exists. `None` when there is nothing to move.
+fn migrate_dir(base: &Path) -> Option<io::Result<PathBuf>> {
+    let legacy = base.join(LEGACY_APP_DIR_NAME);
+    let current = base.join(APP_DIR_NAME);
+    if current.exists() || !legacy.is_dir() {
+        return None;
+    }
+    Some(fs::rename(&legacy, &current).map(|()| current))
+}
+
 impl Config {
-    /// `%APPDATA%\ai_youtube_twitch\config.json` on Windows
-    /// (`~/.config/ai_youtube_twitch/config.json` on Linux).
+    /// `%APPDATA%\duostream\config.json` on Windows
+    /// (`~/.config/duostream/config.json` on Linux).
     pub fn path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -368,6 +402,47 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fresh, empty temp folder unique to `name`.
+    fn temp_base(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("duostream_test_migrate_{name}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn migrate_moves_legacy_folder() {
+        let base = temp_base("moves");
+        fs::create_dir(base.join(LEGACY_APP_DIR_NAME)).unwrap();
+        fs::write(base.join(LEGACY_APP_DIR_NAME).join("config.json"), "{}").unwrap();
+
+        let moved = migrate_dir(&base).expect("needs moving").unwrap();
+
+        assert_eq!(moved, base.join(APP_DIR_NAME));
+        assert!(moved.join("config.json").is_file());
+        assert!(!base.join(LEGACY_APP_DIR_NAME).exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn migrate_keeps_existing_new_folder() {
+        let base = temp_base("keeps");
+        fs::create_dir(base.join(LEGACY_APP_DIR_NAME)).unwrap();
+        fs::create_dir(base.join(APP_DIR_NAME)).unwrap();
+
+        assert!(migrate_dir(&base).is_none());
+        assert!(base.join(LEGACY_APP_DIR_NAME).exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn migrate_without_legacy_folder_does_nothing() {
+        let base = temp_base("nothing");
+        assert!(migrate_dir(&base).is_none());
+        assert!(!base.join(APP_DIR_NAME).exists());
+        fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn defaults() {

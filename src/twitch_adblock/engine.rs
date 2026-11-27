@@ -17,17 +17,24 @@
 //! 4. Tell the page what happened ([`PageAction`]): show the "Blocking ads"
 //!    banner, and reload or pause/play the player when the ad ends.
 //!
-//! Everything blocking (network) runs on background threads. Locks are never
-//! held across a request, except a stream's own lock while its playlist is
-//! being processed (the original processed each playlist in turn too).
+//! **Threads and locks.** Requests are handled on the engine's
+//! [`WorkerPool`]. No lock is ever held across a network request: a variant
+//! playlist is handled in three steps (decide under the stream's lock, search
+//! for a backup without it, then store the result under it again). Locks are
+//! always taken in the order *stream, then shared*, so they cannot deadlock.
 
+use super::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, UreqClient};
 use super::m3u8::{self, AD_SIGNIFIER, Variant};
 use super::options::Options;
+use super::pool::WorkerPool;
 use serde::Serialize;
 use serde_json::json;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::io;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 /// Served instead of ad segments: a valid, empty MP4 (from the original).
@@ -36,9 +43,21 @@ pub const BLANK_MP4: &[u8] = include_bytes!("blank.mp4");
 /// Ad segments are remembered this long (`AdSegmentCache` pruning).
 const AD_SEGMENT_TTL: Duration = Duration::from_secs(120);
 
+/// A stream whose playlists were not requested for this long is forgotten
+/// when another stream is opened (30 minutes, in milliseconds). A watched
+/// stream is requested every ~2 s; the margin covers a long pause.
+const STREAM_TTL_MS: u64 = 30 * 60 * 1000;
+
+/// Threads for blocking requests. The player keeps one or two playlist
+/// requests in flight per stream; four leaves room for a slow backup search.
+const WORKER_THREADS: usize = 4;
+
 /// `ed230aa…`: hash of Twitch's persisted `PlaybackAccessToken` query.
 const PLAYBACK_ACCESS_TOKEN_HASH: &str =
     "ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9";
+
+/// Content type of HLS playlists.
+const PLAYLIST_CONTENT_TYPE: &str = "application/vnd.apple.mpegurl";
 
 /// What kind of request a URL is, for the interceptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,41 +73,58 @@ pub enum RequestKind {
 }
 
 /// The response the interceptor gives the player.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
+    /// HTTP status code.
     pub status: u16,
+    /// `Content-Type` header value.
     pub content_type: &'static str,
-    pub body: Vec<u8>,
+    /// Response body. `Cow` ("clone on write") holds either borrowed bytes
+    /// (the built-in blank video, no copy) or an owned buffer (a playlist).
+    pub body: Cow<'static, [u8]>,
 }
 
 impl Reply {
     fn playlist(text: String) -> Self {
-        Self {
-            status: 200,
-            content_type: "application/vnd.apple.mpegurl",
-            body: text.into_bytes(),
-        }
+        Self::upstream(200, text)
     }
+
     fn upstream(status: u16, body: String) -> Self {
         Self {
             status,
-            content_type: "application/vnd.apple.mpegurl",
-            body: body.into_bytes(),
+            content_type: PLAYLIST_CONTENT_TYPE,
+            body: Cow::Owned(body.into_bytes()),
         }
     }
-    fn failed(err: &str) -> Self {
+
+    fn failed(err: &HttpError) -> Self {
         log::warn!(target: "twitch-adblock", "request failed: {err}");
+        Self::error(Cow::Owned(err.to_string().into_bytes()))
+    }
+
+    /// The engine itself failed (a bug); the player retries the request.
+    fn internal_error() -> Self {
+        Self::error(Cow::Borrowed(b"ad blocker error"))
+    }
+
+    fn error(body: Cow<'static, [u8]>) -> Self {
         Self {
             status: 502,
             content_type: "text/plain",
-            body: err.as_bytes().to_vec(),
+            body,
         }
     }
+
+    /// The answer to an ad segment: [`BLANK_MP4`], without copying it.
+    ///
+    /// # Returns
+    ///
+    /// A `200 video/mp4` reply.
     pub fn blank_video() -> Self {
         Self {
             status: 200,
             content_type: "video/mp4",
-            body: BLANK_MP4.to_vec(),
+            body: Cow::Borrowed(BLANK_MP4),
         }
     }
 }
@@ -108,6 +144,10 @@ impl PageAction {
     /// JavaScript that performs this action through
     /// src/platform/twitch/adblock.js. Built with serde_json, so the
     /// arguments are always valid literals.
+    ///
+    /// # Returns
+    ///
+    /// A script for `evaluate_script`.
     pub fn to_js(&self) -> String {
         match self {
             PageAction::Banner(b) => format!("window.__appTwitchAdblock?.banner({});", json!(b)),
@@ -119,24 +159,46 @@ impl PageAction {
     }
 }
 
+/// State of the "Blocking ads" banner over the player.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Banner {
+    /// The ad break is a mid-roll (not a pre-roll).
     pub is_midroll: bool,
+    /// An ad break is in progress.
     pub has_ads: bool,
+    /// Ad segments are being answered with a blank video.
     pub is_stripping_ad_segments: bool,
+    /// How many ad segments were blanked in this break.
     pub num_stripped_ad_segments: u32,
+}
+
+impl Banner {
+    fn of(info: &StreamInfo) -> PageAction {
+        PageAction::Banner(Self {
+            is_midroll: info.is_midroll,
+            has_ads: info.is_showing_ad,
+            is_stripping_ad_segments: info.is_stripping,
+            num_stripped_ad_segments: info.num_stripped,
+        })
+    }
 }
 
 /// Headers the page's own Twitch API requests carry, copied by
 /// adblock.js so the backup requests look like the page's. All optional.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Session {
+    /// `Client-ID`.
     pub client_id: Option<String>,
+    /// `X-Device-Id`.
     pub device_id: Option<String>,
+    /// `Client-Version`.
     pub client_version: Option<String>,
+    /// `Client-Session-Id`.
     pub client_session: Option<String>,
+    /// `Client-Integrity`.
     pub client_integrity: Option<String>,
+    /// `Authorization` (the signed-in user's token).
     pub authorization: Option<String>,
 }
 
@@ -144,6 +206,8 @@ pub struct Session {
 #[derive(Debug)]
 struct StreamInfo {
     channel: String,
+    /// Usher's newer API (`V2API`), as used by this stream's master playlist.
+    v2: bool,
     is_showing_ad: bool,
     last_player_reload: Instant,
     /// The master playlist the player was given (`EncodingsM3U8`).
@@ -153,7 +217,7 @@ struct StreamInfo {
     is_using_modified: bool,
     /// `?…` of the usher URL, reused for backup requests (`UsherParams`).
     usher_params: String,
-    /// Ad segments already fetched once (`RequestedAds`).
+    /// Ad segments already fetched once in this ad break (`RequestedAds`).
     requested_ads: HashSet<String>,
     /// Variant URL → its quality (`Urls`).
     qualities: HashMap<String, Variant>,
@@ -165,75 +229,152 @@ struct StreamInfo {
     num_stripped: u32,
 }
 
+/// A stream's state plus when it was last used. `last_used_ms` is an atomic
+/// so it can be updated and read without taking the state's lock.
+#[derive(Debug)]
+struct Stream {
+    state: Mutex<StreamInfo>,
+    /// [`Engine::now_ms`] of the latest request for this stream.
+    last_used_ms: AtomicU64,
+}
+
+impl Stream {
+    fn lock(&self) -> MutexGuard<'_, StreamInfo> {
+        // A panic while this was locked must not take ad blocking down with
+        // it: take the state as it is (`into_inner` ignores the "poison").
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn touch(&self, now_ms: u64) {
+        self.last_used_ms.store(now_ms, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 struct Shared {
-    streams: HashMap<String, Arc<Mutex<StreamInfo>>>,
+    streams: HashMap<String, Arc<Stream>>,
     /// Variant URL → its stream (`StreamInfosByUrl`).
-    by_url: HashMap<String, Arc<Mutex<StreamInfo>>>,
+    by_url: HashMap<String, Arc<Stream>>,
     /// Ad segment URL → when it was seen (`AdSegmentCache`).
     ad_segments: HashMap<String, Instant>,
     /// Hosts that served ad segments; the interceptor must watch them.
     ad_hosts: HashSet<String>,
     new_ad_hosts: Vec<String>,
     session: Session,
-    /// Usher's newer API (`V2API`).
-    v2: bool,
     /// The page reloaded the player (`HasTriggeredPlayerReload`).
     triggered_reload: bool,
 }
 
+/// What a backup search needs from its stream. It is moved out of
+/// [`StreamInfo`] so that the stream's lock is free during the search's
+/// network requests, and the cache is moved back in afterwards.
+struct BackupSearch {
+    channel: String,
+    usher_params: String,
+    v2: bool,
+    /// The quality the player is on.
+    current: Variant,
+    /// Right after a player reload: try only one player type.
+    minimal: bool,
+    /// Taken from, and put back into, [`StreamInfo::backup_cache`].
+    cache: HashMap<String, String>,
+}
+
+/// The ad blocker. Shared between the UI thread (which classifies requests)
+/// and the worker threads (which handle them), so every method takes `&self`
+/// and the state lives behind locks.
 pub struct Engine {
     opts: Options,
     /// Debugging (`SimulatedAdsDepth`): treat every playlist as an ad, and
     /// only accept backup types from this position on (1 = first). Set with
-    /// the `AI_YOUTUBE_TWITCH_SIMULATE_ADS` environment variable; 0 = off.
+    /// the `DUOSTREAM_SIMULATE_ADS` environment variable; 0 = off.
     simulate_ads_depth: usize,
     enabled: AtomicBool,
-    http: ureq::Agent,
-    shared: Mutex<Shared>,
+    http: Arc<dyn HttpClient>,
+    /// `RwLock`: many readers at once (the UI thread's [`Engine::classify`]
+    /// runs for every video request) or one writer.
+    shared: RwLock<Shared>,
+    pool: WorkerPool,
+    /// Zero point of [`Engine::now_ms`].
+    started: Instant,
 }
 
 impl Engine {
-    pub fn new(opts: Options) -> Self {
-        let http = ureq::Agent::new_with_config(
-            ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(10)))
-                .build(),
-        );
-        let enabled = AtomicBool::new(opts.enabled);
-        let simulate_ads_depth = std::env::var("AI_YOUTUBE_TWITCH_SIMULATE_ADS")
+    /// Create the engine with the real network client.
+    ///
+    /// # Arguments
+    ///
+    /// * `opts` - The `twitch.adblock` settings.
+    ///
+    /// # Returns
+    ///
+    /// The engine, with its worker threads running.
+    ///
+    /// # Errors
+    ///
+    /// Returns the OS error if the worker threads cannot be started.
+    pub fn new(opts: Options) -> io::Result<Self> {
+        Self::with_http(opts, Arc::new(UreqClient::default()))
+    }
+
+    /// Like [`Engine::new`], with any [`HttpClient`] (tests pass a fake).
+    fn with_http(opts: Options, http: Arc<dyn HttpClient>) -> io::Result<Self> {
+        let simulate_ads_depth = std::env::var("DUOSTREAM_SIMULATE_ADS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
         if simulate_ads_depth > 0 {
             log::info!(target: "twitch-adblock", "simulating ads (depth {simulate_ads_depth})");
         }
-        Self {
+        Ok(Self {
+            enabled: AtomicBool::new(opts.enabled),
             opts,
             simulate_ads_depth,
-            enabled,
             http,
-            shared: Mutex::new(Shared::default()),
-        }
+            shared: RwLock::new(Shared::default()),
+            pool: WorkerPool::new("twitch-adblock", WORKER_THREADS)?,
+            started: Instant::now(),
+        })
     }
 
+    /// Whether ad blocking is on.
     pub fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed)
     }
 
+    /// Switch ad blocking on or off (menu bar). Takes effect for the next
+    /// request.
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
     pub fn set_enabled(&self, on: bool) {
         self.enabled.store(on, Ordering::Relaxed);
     }
 
-    fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
-        // A panic on another thread must not take ad blocking down with it.
-        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+    // A panic on another thread must not take ad blocking down with it, so
+    // both accessors ignore lock "poisoning" (see `Stream::lock`).
+    fn read_shared(&self) -> RwLockReadGuard<'_, Shared> {
+        self.shared.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write_shared(&self) -> RwLockWriteGuard<'_, Shared> {
+        self.shared.write().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Milliseconds since the engine started (a monotonic clock).
+    fn now_ms(&self) -> u64 {
+        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
     /// Update the copied page headers (`hookFetch`'s `postTwitchWorkerMessage`s).
+    ///
+    /// # Arguments
+    ///
+    /// * `session` - Headers seen on the page; `None` fields keep their old
+    ///   value.
     pub fn update_session(&self, session: Session) {
-        let mut s = self.shared();
+        let mut s = self.write_shared();
         // Keep values the page did not send this time.
         let merge = |new: Option<String>, old: &mut Option<String>| {
             if new.is_some() {
@@ -250,15 +391,38 @@ impl Engine {
 
     /// The page reloaded the player (`TriggeredPlayerReload`).
     pub fn player_reloaded(&self) {
-        self.shared().triggered_reload = true;
+        self.write_shared().triggered_reload = true;
     }
 
     /// Hosts that started serving ad segments since the last call.
+    ///
+    /// # Returns
+    ///
+    /// Host names the interceptor should start watching.
     pub fn take_new_ad_hosts(&self) -> Vec<String> {
-        std::mem::take(&mut self.shared().new_ad_hosts)
+        std::mem::take(&mut self.write_shared().new_ad_hosts)
+    }
+
+    /// Run `job` on the engine's worker threads.
+    ///
+    /// # Arguments
+    ///
+    /// * `job` - Typically a call to [`Engine::handle_request`] plus sending
+    ///   its result back to the UI thread.
+    pub fn run_in_background(&self, job: impl FnOnce() + Send + 'static) {
+        self.pool.execute(job);
     }
 
     /// Fast check on the UI thread: what is this request?
+    ///
+    /// # Arguments
+    ///
+    /// * `url` - The request URL.
+    ///
+    /// # Returns
+    ///
+    /// How the request must be handled; always [`RequestKind::Other`] while
+    /// ad blocking is off.
     pub fn classify(&self, url: &str) -> RequestKind {
         if !self.is_enabled() {
             return RequestKind::Other;
@@ -266,7 +430,7 @@ impl Engine {
         if is_master_url(url) {
             return RequestKind::Master;
         }
-        let s = self.shared();
+        let s = self.read_shared();
         let url = url.trim_end();
         if s.ad_segments.contains_key(url) {
             RequestKind::AdSegment
@@ -277,22 +441,63 @@ impl Engine {
         }
     }
 
+    /// Answer one intercepted request (worker thread). Never panics: a panic
+    /// while handling it is caught and answered with a 502, so WebView2,
+    /// which waits for every deferred request, is always answered.
+    ///
+    /// # Arguments
+    ///
+    /// * `kind` - What [`Engine::classify`] said about `url`.
+    /// * `url` - The request URL.
+    /// * `user_agent` - The page's `User-Agent`, reused for our requests.
+    ///
+    /// # Returns
+    ///
+    /// The response for the player, and what the page should do.
+    pub fn handle_request(
+        &self,
+        kind: RequestKind,
+        url: &str,
+        user_agent: Option<&str>,
+    ) -> (Reply, Vec<PageAction>) {
+        let handled = panic::catch_unwind(AssertUnwindSafe(|| match kind {
+            RequestKind::Master => (self.handle_master(url, user_agent), Vec::new()),
+            RequestKind::Variant => self.handle_variant(url, user_agent),
+            RequestKind::AdSegment => (Reply::blank_video(), Vec::new()),
+            RequestKind::Other => (self.passthrough(url, user_agent), Vec::new()),
+        }));
+        handled.unwrap_or_else(|_| {
+            log::error!(target: "twitch-adblock", "handling {url} panicked");
+            (Reply::internal_error(), Vec::new())
+        })
+    }
+
     // -------------------------------------------------------------------------
     // Master playlist (`hookWorkerFetch`, the `/channel/hls/` branch)
     // -------------------------------------------------------------------------
 
+    /// Fetch a stream's master playlist and remember its qualities.
+    ///
+    /// # Arguments
+    ///
+    /// * `url` - The usher master playlist URL.
+    /// * `user_agent` - The page's `User-Agent`.
+    ///
+    /// # Returns
+    ///
+    /// The master playlist for the player (the HEVC-free copy while one is
+    /// in use), or Twitch's error response.
     pub fn handle_master(&self, url: &str, user_agent: Option<&str>) -> Reply {
-        let v2 = url.contains("/api/v2/");
-        self.shared().v2 = v2;
         let Some(channel) = channel_from_master_url(url) else {
             return self.passthrough(url, user_agent);
         };
+        let v2 = url.contains("/api/v2/");
 
         // `parent_domains` marks embedded players, which get fake ads.
-        let url = if self.opts.force_access_token_player_type.is_empty() {
-            url.to_owned()
+        let url: Cow<'_, str> = if self.opts.force_access_token_player_type.is_empty() {
+            Cow::Borrowed(url)
         } else {
-            without_query_param(url, "parent_domains")
+            Cow::Owned(without_query_param(url, "parent_domains"))
         };
 
         let text = match self.get(&url, user_agent) {
@@ -304,32 +509,20 @@ impl Engine {
 
         // Reuse what we know about this stream, unless its playlists are
         // gone (the stream restarted).
-        let mut info = self.shared().streams.get(&channel).cloned();
-        if let Some(existing) = &info {
-            let first_variant = lock(existing)
-                .encodings
-                .lines()
-                .find(|l| l.starts_with("https:") && l.trim_end().ends_with(".m3u8"))
-                .map(str::to_owned);
-            let alive =
-                first_variant.is_some_and(|u| matches!(self.get(&u, user_agent), Ok((200, _))));
-            if !alive {
-                info = None;
-            }
-        }
-        let info = match info {
-            Some(info) => info,
-            None => self.register_stream(&channel, &url, text),
+        let known = self.read_shared().streams.get(&channel).cloned();
+        let stream = match known {
+            Some(stream) if self.is_alive(&stream, user_agent) => stream,
+            _ => self.register_stream(&channel, &url, text, v2),
         };
+        stream.touch(self.now_ms());
 
-        let mut info = lock(&info);
+        let mut info = stream.lock();
+        info.v2 = v2;
         info.last_player_reload = Instant::now();
-        let master = if info.is_using_modified {
-            info.modified.as_ref()
-        } else {
-            None
-        }
-        .unwrap_or(&info.encodings);
+        let master = match (&info.modified, info.is_using_modified) {
+            (Some(modified), true) => modified,
+            _ => &info.encodings,
+        };
         Reply::playlist(m3u8::replace_server_time(
             master,
             server_time.as_deref(),
@@ -337,13 +530,27 @@ impl Engine {
         ))
     }
 
-    /// Remember a newly opened stream and its qualities.
+    /// Whether a known stream's first variant playlist still loads. (The
+    /// request is made without holding the stream's lock.)
+    fn is_alive(&self, stream: &Stream, user_agent: Option<&str>) -> bool {
+        let first_variant = stream
+            .lock()
+            .encodings
+            .lines()
+            .find(|l| l.starts_with("https:") && l.trim_end().ends_with(".m3u8"))
+            .map(str::to_owned);
+        first_variant.is_some_and(|u| matches!(self.get(&u, user_agent), Ok((200, _))))
+    }
+
+    /// Remember a newly opened (or restarted) stream and its qualities, and
+    /// forget streams that are no longer watched.
     fn register_stream(
         &self,
         channel: &str,
         url: &str,
         encodings: String,
-    ) -> Arc<Mutex<StreamInfo>> {
+        v2: bool,
+    ) -> Arc<Stream> {
         let variants = m3u8::variants(&encodings);
         let has_avc = variants.iter().any(|v| !v.is_hevc());
         let has_hevc = variants.iter().any(Variant::is_hevc);
@@ -361,130 +568,195 @@ impl Engine {
             .and_then(|u| u.query().map(|q| format!("?{q}")))
             .unwrap_or_default();
         let urls = m3u8::variant_urls(&encodings);
-        log::info!(
-            target: "twitch-adblock", "watching {channel}: {} qualities",
-            urls.len()
-        );
+        log::info!(target: "twitch-adblock", "watching {channel}: {} qualities", urls.len());
 
-        let info = Arc::new(Mutex::new(StreamInfo {
-            channel: channel.to_owned(),
-            is_showing_ad: false,
-            last_player_reload: Instant::now(),
-            encodings,
-            modified,
-            is_using_modified: false,
-            usher_params,
-            requested_ads: HashSet::new(),
-            qualities: variants.into_iter().map(|v| (v.url.clone(), v)).collect(),
-            backup_cache: HashMap::new(),
-            active_backup_player_type: None,
-            is_midroll: false,
-            is_stripping: false,
-            num_stripped: 0,
-        }));
-        let mut s = self.shared();
-        for u in urls {
-            s.by_url.insert(u, info.clone());
+        let now_ms = self.now_ms();
+        let stream = Arc::new(Stream {
+            state: Mutex::new(StreamInfo {
+                channel: channel.to_owned(),
+                v2,
+                is_showing_ad: false,
+                last_player_reload: Instant::now(),
+                encodings,
+                modified,
+                is_using_modified: false,
+                usher_params,
+                requested_ads: HashSet::new(),
+                qualities: variants.into_iter().map(|v| (v.url.clone(), v)).collect(),
+                backup_cache: HashMap::new(),
+                active_backup_player_type: None,
+                is_midroll: false,
+                is_stripping: false,
+                num_stripped: 0,
+            }),
+            last_used_ms: AtomicU64::new(now_ms),
+        });
+        let mut s = self.write_shared();
+        // A restarted stream: its old variant URLs are dead, forget them.
+        if let Some(old) = s.streams.insert(channel.to_owned(), Arc::clone(&stream)) {
+            s.by_url.retain(|_, v| !Arc::ptr_eq(v, &old));
         }
-        s.streams.insert(channel.to_owned(), info.clone());
-        info
+        s.by_url
+            .extend(urls.into_iter().map(|u| (u, Arc::clone(&stream))));
+        prune_streams(&mut s, now_ms);
+        stream
     }
 
     // -------------------------------------------------------------------------
     // Variant playlist (`processM3U8`)
     // -------------------------------------------------------------------------
 
+    /// Fetch a variant playlist and, during an ad break, swap it for an
+    /// ad-free backup.
+    ///
+    /// # Arguments
+    ///
+    /// * `url` - The variant playlist URL.
+    /// * `user_agent` - The page's `User-Agent`.
+    ///
+    /// # Returns
+    ///
+    /// The playlist for the player, and what the page should do.
     pub fn handle_variant(&self, url: &str, user_agent: Option<&str>) -> (Reply, Vec<PageAction>) {
         let url = url.trim_end();
-        let (info, v2, triggered_reload) = {
-            let mut s = self.shared();
-            let Some(info) = s.by_url.get(url).cloned() else {
-                return (self.passthrough(url, user_agent), Vec::new());
-            };
-            (info, s.v2, std::mem::take(&mut s.triggered_reload))
+        // The shared lock is released at the end of this statement, before
+        // any request is made.
+        let known = {
+            let mut s = self.write_shared();
+            let stream = s.by_url.get(url).cloned();
+            stream.map(|stream| (stream, std::mem::take(&mut s.triggered_reload)))
         };
+        let Some((stream, triggered_reload)) = known else {
+            return (self.passthrough(url, user_agent), Vec::new());
+        };
+        stream.touch(self.now_ms());
         let text = match self.get(url, user_agent) {
             Ok((200, text)) => text,
             Ok((status, body)) => return (Reply::upstream(status, body), Vec::new()),
             Err(e) => return (Reply::failed(&e), Vec::new()),
         };
 
-        let mut info = lock(&info);
         let mut actions = Vec::new();
+        let mut info = stream.lock();
         if triggered_reload {
             info.last_player_reload = Instant::now();
         }
-
-        let mut text = text;
-        if text.contains(AD_SIGNIFIER) || self.simulate_ads_depth > 0 {
-            info.is_midroll = text.contains("\"MIDROLL\"") || text.contains("\"midroll\"");
-            if !info.is_showing_ad {
-                info.is_showing_ad = true;
-                actions.push(PageAction::Banner(Banner {
-                    is_midroll: info.is_midroll,
-                    has_ads: true,
-                    is_stripping_ad_segments: false,
-                    num_stripped_ad_segments: 0,
-                }));
+        if !text.contains(AD_SIGNIFIER) && self.simulate_ads_depth == 0 {
+            if info.is_showing_ad {
+                self.end_ad(&mut info, &mut actions);
             }
-            if !info.is_midroll {
-                self.consume_one_ad_segment(&mut info, &text, user_agent);
-            }
-
-            let Some(current) = info.qualities.get(url).cloned() else {
-                log::warn!(target: "twitch-adblock", "ads will leak: no quality info for {url}");
-                return (Reply::playlist(text), actions);
-            };
-            let hevc = current.is_hevc();
-            if ((hevc && !self.opts.skip_player_reload_on_hevc)
-                || self.opts.always_reload_player_on_ad)
-                && info.modified.is_some()
-                && !info.is_using_modified
-            {
-                info.is_using_modified = true;
-                info.last_player_reload = Instant::now();
-                actions.push(PageAction::ReloadPlayer);
-            }
-
-            if let Some((player_type, backup)) =
-                self.find_backup(&mut info, &current, v2, user_agent)
-            {
-                text = backup;
-                if info.active_backup_player_type.as_deref() != Some(player_type.as_str()) {
-                    log::info!(
-                        target: "twitch-adblock", "blocking{}ads ({player_type})",
-                        if info.is_midroll { " midroll " } else { " " }
-                    );
-                    info.active_backup_player_type = Some(player_type);
-                }
-            }
-
-            let strip_hevc = hevc && info.modified.is_some();
-            if self.opts.ad_stripping || strip_hevc {
-                text = self.strip(&mut info, &text, strip_hevc);
-            }
-        } else if info.is_showing_ad {
-            log::info!(target: "twitch-adblock", "finished blocking ads");
-            info.is_showing_ad = false;
-            info.is_stripping = false;
-            info.num_stripped = 0;
-            info.active_backup_player_type = None;
-            if info.is_using_modified || self.opts.reload_player_after_ad {
-                info.is_using_modified = false;
-                info.last_player_reload = Instant::now();
-                actions.push(PageAction::ReloadPlayer);
-            } else {
-                actions.push(PageAction::PauseResumePlayer);
-            }
+            actions.push(Banner::of(&info));
+            return (Reply::playlist(text), actions);
         }
 
-        actions.push(PageAction::Banner(Banner {
-            is_midroll: info.is_midroll,
-            has_ads: info.is_showing_ad,
-            is_stripping_ad_segments: info.is_stripping,
-            num_stripped_ad_segments: info.num_stripped,
-        }));
+        // 1. Under the lock: update the ad state, take what the search needs.
+        let Some(mut search) = self.begin_ad(&mut info, url, &text, user_agent, &mut actions)
+        else {
+            return (Reply::playlist(text), actions);
+        };
+        drop(info);
+        // 2. No lock held: the search makes up to a few dozen requests.
+        let backup = self.find_backup(&mut search, user_agent);
+        // 3. Under the lock again: store the outcome.
+        let mut info = stream.lock();
+        let text = self.finish_ad(&mut info, search, backup, text);
+        actions.push(Banner::of(&info));
         (Reply::playlist(text), actions)
+    }
+
+    /// An ad is in `playlist`: update the stream's ad state and prepare the
+    /// backup search. `None` when the quality is unknown (the ad leaks).
+    fn begin_ad(
+        &self,
+        info: &mut StreamInfo,
+        url: &str,
+        playlist: &str,
+        user_agent: Option<&str>,
+        actions: &mut Vec<PageAction>,
+    ) -> Option<BackupSearch> {
+        info.is_midroll = playlist.contains("\"MIDROLL\"") || playlist.contains("\"midroll\"");
+        if !info.is_showing_ad {
+            info.is_showing_ad = true;
+            actions.push(PageAction::Banner(Banner {
+                is_midroll: info.is_midroll,
+                has_ads: true,
+                is_stripping_ad_segments: false,
+                num_stripped_ad_segments: 0,
+            }));
+        }
+        if !info.is_midroll {
+            self.consume_one_ad_segment(info, playlist, user_agent);
+        }
+
+        let Some(current) = info.qualities.get(url).cloned() else {
+            log::warn!(target: "twitch-adblock", "ads will leak: no quality info for {url}");
+            return None;
+        };
+        if ((current.is_hevc() && !self.opts.skip_player_reload_on_hevc)
+            || self.opts.always_reload_player_on_ad)
+            && info.modified.is_some()
+            && !info.is_using_modified
+        {
+            info.is_using_modified = true;
+            info.last_player_reload = Instant::now();
+            actions.push(PageAction::ReloadPlayer);
+        }
+        // Right after a player reload the player sends many requests; trying
+        // only one type keeps the backup stream from loading slowly.
+        let minimal = info.last_player_reload.elapsed()
+            < Duration::from_millis(self.opts.player_reload_minimal_requests_time);
+        Some(BackupSearch {
+            channel: info.channel.clone(),
+            usher_params: info.usher_params.clone(),
+            v2: info.v2,
+            current,
+            minimal,
+            // `mem::take` moves the map out and leaves an empty one: no copy.
+            cache: std::mem::take(&mut info.backup_cache),
+        })
+    }
+
+    /// Store a finished backup search and build the playlist for the player.
+    fn finish_ad(
+        &self,
+        info: &mut StreamInfo,
+        search: BackupSearch,
+        backup: Option<(String, String)>,
+        playlist: String,
+    ) -> String {
+        info.backup_cache = search.cache;
+        let mut playlist = playlist;
+        if let Some((player_type, backup)) = backup {
+            playlist = backup;
+            if info.active_backup_player_type.as_deref() != Some(player_type.as_str()) {
+                let kind = if info.is_midroll { " midroll " } else { " " };
+                log::info!(target: "twitch-adblock", "blocking{kind}ads ({player_type})");
+                info.active_backup_player_type = Some(player_type);
+            }
+        }
+        let strip_hevc = search.current.is_hevc() && info.modified.is_some();
+        if self.opts.ad_stripping || strip_hevc {
+            playlist = self.strip(info, &playlist, strip_hevc);
+        }
+        playlist
+    }
+
+    /// The ad break is over: reset the stream and tell the player.
+    fn end_ad(&self, info: &mut StreamInfo, actions: &mut Vec<PageAction>) {
+        log::info!(target: "twitch-adblock", "finished blocking ads");
+        info.is_showing_ad = false;
+        info.is_stripping = false;
+        info.num_stripped = 0;
+        info.active_backup_player_type = None;
+        // The next break has new segment URLs.
+        info.requested_ads.clear();
+        if info.is_using_modified || self.opts.reload_player_after_ad {
+            info.is_using_modified = false;
+            info.last_player_reload = Instant::now();
+            actions.push(PageAction::ReloadPlayer);
+        } else {
+            actions.push(PageAction::PauseResumePlayer);
+        }
     }
 
     /// Before a pre-roll: fetch one ad segment per playlist (and discard it),
@@ -495,49 +767,42 @@ impl Engine {
         playlist: &str,
         user_agent: Option<&str>,
     ) {
-        let lines: Vec<&str> = playlist.lines().collect();
-        for pair in lines.windows(2) {
-            let segment = pair[1].trim();
-            if pair[0].starts_with("#EXTINF")
-                && !pair[0].contains(",live")
-                && !info.requested_ads.contains(segment)
-            {
-                info.requested_ads.insert(segment.to_owned());
-                let (http, segment, ua) = (
-                    self.http.clone(),
-                    segment.to_owned(),
-                    user_agent.map(str::to_owned),
-                );
-                std::thread::spawn(move || {
-                    let mut req = http.get(&segment);
-                    if let Some(ua) = ua {
-                        req = req.header("User-Agent", ua);
-                    }
-                    let _ = req.call().map(|r| r.into_body().read_to_vec());
-                });
-                break;
-            }
-        }
+        // Each `#EXTINF` tag line is followed by its segment URL: walk the
+        // lines in (tag, next line) pairs without collecting them first.
+        let segment = playlist
+            .lines()
+            .zip(playlist.lines().skip(1))
+            .find_map(|(tag, uri)| {
+                let uri = uri.trim();
+                (tag.starts_with("#EXTINF")
+                    && !tag.contains(",live")
+                    && !info.requested_ads.contains(uri))
+                .then_some(uri)
+            });
+        let Some(segment) = segment else { return };
+        info.requested_ads.insert(segment.to_owned());
+        let (http, segment, user_agent) = (
+            Arc::clone(&self.http),
+            segment.to_owned(),
+            user_agent.map(str::to_owned),
+        );
+        self.pool.execute(move || {
+            let _ = get(http.as_ref(), &segment, user_agent.as_deref());
+        });
     }
 
     /// Try the backup player types in order until one serves this quality
     /// without ads. Returns (player type, its variant playlist).
     fn find_backup(
         &self,
-        info: &mut StreamInfo,
-        current: &Variant,
-        v2: bool,
+        search: &mut BackupSearch,
         user_agent: Option<&str>,
     ) -> Option<(String, String)> {
         let types = &self.opts.backup_player_types;
         if types.is_empty() {
             return None;
         }
-        // Right after a player reload the player sends many requests; trying
-        // only one type keeps the backup stream from loading slowly.
-        let minimal = info.last_player_reload.elapsed()
-            < Duration::from_millis(self.opts.player_reload_minimal_requests_time);
-        let start = if minimal {
+        let start = if search.minimal {
             self.opts
                 .player_reload_minimal_requests_player_index
                 .min(types.len() - 1)
@@ -553,17 +818,16 @@ impl Engine {
             // Twice: a cached master whose stream has ads is refetched once.
             for _ in 0..2 {
                 let mut fresh = false;
-                if !info.backup_cache.contains_key(player_type) {
+                if !search.cache.contains_key(player_type) {
                     fresh = true;
-                    if let Some(master) = self.fetch_backup_master(info, &real_type, v2, user_agent)
-                    {
-                        info.backup_cache.insert(player_type.clone(), master);
+                    if let Some(master) = self.fetch_backup_master(search, &real_type, user_agent) {
+                        search.cache.insert(player_type.clone(), master);
                     }
                 }
-                let stream_url = info
-                    .backup_cache
+                let stream_url = search
+                    .cache
                     .get(player_type)
-                    .and_then(|m| m3u8::stream_url_for_resolution(m, current));
+                    .and_then(|m| m3u8::stream_url_for_resolution(m, &search.current));
                 if let Some(Ok((200, playlist))) = stream_url.map(|u| self.get(&u, user_agent))
                     && !playlist.is_empty()
                 {
@@ -581,11 +845,11 @@ impl Engine {
                     if fully_cached {
                         break;
                     }
-                    if minimal {
+                    if search.minimal {
                         return Some((player_type.clone(), playlist));
                     }
                 }
-                info.backup_cache.remove(player_type);
+                search.cache.remove(player_type);
                 if fresh {
                     break;
                 }
@@ -598,17 +862,16 @@ impl Engine {
     /// it unlocks (`getAccessToken` + the usher request).
     fn fetch_backup_master(
         &self,
-        info: &StreamInfo,
+        search: &BackupSearch,
         player_type: &str,
-        v2: bool,
         user_agent: Option<&str>,
     ) -> Option<String> {
-        let token = self.access_token(&info.channel, player_type, user_agent)?;
+        let token = self.access_token(&search.channel, player_type, user_agent)?;
         let base = format!(
             "https://usher.ttvnw.net/api/{}channel/hls/{}.m3u8{}",
-            if v2 { "v2/" } else { "" },
-            info.channel,
-            info.usher_params
+            if search.v2 { "v2/" } else { "" },
+            search.channel,
+            search.usher_params
         );
         let mut url = url::Url::parse(&base).ok()?;
         set_query_param(&mut url, "sig", &token.signature);
@@ -636,46 +899,55 @@ impl Engine {
                 "playerType": player_type,
                 "platform": if player_type == "autoplay" { "android" } else { "web" },
             },
-            "extensions": { "persistedQuery": { "version": 1, "sha256Hash": PLAYBACK_ACCESS_TOKEN_HASH } },
-        });
+            "extensions": {
+                "persistedQuery": { "version": 1, "sha256Hash": PLAYBACK_ACCESS_TOKEN_HASH }
+            },
+        })
+        .to_string();
         let session = {
-            let mut s = self.shared();
+            let mut s = self.write_shared();
             if s.session.device_id.is_none() {
                 s.session.device_id = Some(random_device_id());
             }
             s.session.clone()
         };
-        let mut req = self
-            .http
-            .post("https://gql.twitch.tv/gql")
-            .header(
+        let optional = [
+            ("Authorization", session.authorization.as_deref()),
+            ("Client-Integrity", session.client_integrity.as_deref()),
+            ("Client-Version", session.client_version.as_deref()),
+            ("Client-Session-Id", session.client_session.as_deref()),
+            ("User-Agent", user_agent),
+        ];
+        // At most 3 fixed + 5 optional headers: one allocation, no regrowth.
+        let mut headers = Vec::with_capacity(3 + optional.len());
+        headers.extend([
+            (
                 "Client-ID",
                 session.client_id.as_deref().unwrap_or(&self.opts.client_id),
-            )
-            .header(
+            ),
+            (
                 "X-Device-Id",
                 session.device_id.as_deref().unwrap_or_default(),
-            )
-            .header("Content-Type", "text/plain;charset=UTF-8");
-        for (name, value) in [
-            ("Authorization", &session.authorization),
-            ("Client-Integrity", &session.client_integrity),
-            ("Client-Version", &session.client_version),
-            ("Client-Session-Id", &session.client_session),
-        ] {
-            if let Some(v) = value {
-                req = req.header(name, v);
-            }
-        }
-        if let Some(ua) = user_agent {
-            req = req.header("User-Agent", ua);
-        }
-        let response = req.send(body.to_string()).ok()?;
-        if response.status() != 200 {
+            ),
+            ("Content-Type", "text/plain;charset=UTF-8"),
+        ]);
+        headers.extend(
+            optional
+                .iter()
+                .filter_map(|(name, value)| value.map(|v| (*name, v))),
+        );
+        let response = self
+            .http
+            .send(&HttpRequest {
+                method: Method::Post { body: &body },
+                url: "https://gql.twitch.tv/gql",
+                headers: &headers,
+            })
+            .ok()?;
+        if response.status != 200 {
             return None;
         }
-        let json: serde_json::Value =
-            serde_json::from_str(&response.into_body().read_to_string().ok()?).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&response.body).ok()?;
         let token = &json["data"]["streamPlaybackAccessToken"];
         Some(AccessToken {
             signature: token["signature"].as_str()?.to_owned(),
@@ -687,7 +959,7 @@ impl Engine {
     fn strip(&self, info: &mut StreamInfo, playlist: &str, strip_all: bool) -> String {
         let stripped = m3u8::strip_ad_segments(playlist, strip_all);
         let now = Instant::now();
-        let mut s = self.shared();
+        let mut s = self.write_shared();
         for segment in &stripped.ad_segments {
             if s.ad_segments.insert(segment.clone(), now).is_none() {
                 info.num_stripped += 1;
@@ -714,18 +986,9 @@ impl Engine {
     // -------------------------------------------------------------------------
 
     /// GET `url` → (status, body text).
-    fn get(&self, url: &str, user_agent: Option<&str>) -> Result<(u16, String), String> {
-        let mut req = self.http.get(url);
-        if let Some(ua) = user_agent {
-            req = req.header("User-Agent", ua);
-        }
-        let response = req.call().map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        let body = response
-            .into_body()
-            .read_to_string()
-            .map_err(|e| e.to_string())?;
-        Ok((status, body))
+    fn get(&self, url: &str, user_agent: Option<&str>) -> Result<(u16, String), HttpError> {
+        let response = get(self.http.as_ref(), url, user_agent)?;
+        Ok((response.status, response.into_text()))
     }
 
     /// Fetch and return unchanged (a request that turned out not to be ours).
@@ -742,12 +1005,47 @@ struct AccessToken {
     value: String,
 }
 
-fn lock(m: &Mutex<StreamInfo>) -> std::sync::MutexGuard<'_, StreamInfo> {
-    m.lock().unwrap_or_else(|e| e.into_inner())
+/// GET `url` with the page's `User-Agent`, if known.
+fn get(
+    http: &dyn HttpClient,
+    url: &str,
+    user_agent: Option<&str>,
+) -> Result<HttpResponse, HttpError> {
+    match user_agent {
+        Some(user_agent) => http.send(&HttpRequest::get(url, &[("User-Agent", user_agent)])),
+        None => http.send(&HttpRequest::get(url, &[])),
+    }
+}
+
+/// Forget streams not requested for [`STREAM_TTL_MS`], and their variant
+/// URLs. Runs when a stream is opened, so its cost is paid rarely.
+fn prune_streams(shared: &mut Shared, now_ms: u64) {
+    let mut removed = Vec::new();
+    shared.streams.retain(|_, stream| {
+        let idle_ms = now_ms.saturating_sub(stream.last_used_ms.load(Ordering::Relaxed));
+        let keep = idle_ms <= STREAM_TTL_MS;
+        if !keep {
+            removed.push(Arc::clone(stream));
+        }
+        keep
+    });
+    if !removed.is_empty() {
+        shared
+            .by_url
+            .retain(|_, stream| !removed.iter().any(|r| Arc::ptr_eq(r, stream)));
+    }
 }
 
 /// `https://usher.ttvnw.net/[api/v2/]channel/hls/<channel>.m3u8?...`, but not
 /// the small "picture-by-picture" player above chat.
+///
+/// # Arguments
+///
+/// * `url` - Any request URL.
+///
+/// # Returns
+///
+/// Whether it is a stream's master playlist.
 pub fn is_master_url(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|u| {
         u.host_str() == Some("usher.ttvnw.net")
@@ -857,7 +1155,8 @@ mod tests {
         let engine = Engine::new(Options {
             enabled: false,
             ..Options::default()
-        });
+        })
+        .expect("start engine");
         assert_eq!(
             engine.classify("https://usher.ttvnw.net/api/v2/channel/hls/x.m3u8"),
             RequestKind::Other
@@ -891,5 +1190,458 @@ mod tests {
     #[test]
     fn blank_video_is_an_mp4() {
         assert_eq!(&BLANK_MP4[4..8], b"ftyp");
+    }
+
+    // ---------------------------------------------------------------------
+    // Behaviour tests against a scripted Twitch (no network)
+    // ---------------------------------------------------------------------
+
+    use super::super::http::HttpResponse;
+    use std::sync::atomic::AtomicU32;
+    use std::sync::{OnceLock, Weak};
+
+    const CHANNEL: &str = "streamer";
+    const MASTER_URL: &str = "https://usher.ttvnw.net/api/v2/channel/hls/streamer.m3u8\
+                              ?sig=s&token=t&parent_domains=example.com";
+    const BACKUP_TYPES: [&str; 3] = ["embed", "popout", "autoplay"];
+    const NO_ADS: Banner = Banner {
+        is_midroll: false,
+        has_ads: false,
+        is_stripping_ad_segments: false,
+        num_stripped_ad_segments: 0,
+    };
+
+    /// URL of a main variant playlist: `<channel>-<generation>-<height>`.
+    /// The generation changes when the stream restarts.
+    fn variant_url(channel: &str, generation: u32, height: u32) -> String {
+        format!("https://use1.playlist.ttvnw.net/v1/playlist/{channel}-{generation}-{height}.m3u8")
+    }
+
+    /// A master playlist with 720p60 and 480p30 variants named `<prefix>-<height>`.
+    fn master_playlist(prefix: &str) -> String {
+        format!(
+            "#EXTM3U\n\
+             #EXT-X-SESSION-DATA:DATA-ID=\"SERVER-TIME\",VALUE=\"1792807122.44\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=3422999,RESOLUTION=1280x720,\
+             CODECS=\"avc1.4D401F,mp4a.40.2\",FRAME-RATE=60.000\n\
+             https://use1.playlist.ttvnw.net/v1/playlist/{prefix}-720.m3u8\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=1427999,RESOLUTION=852x480,\
+             CODECS=\"avc1.4D401F,mp4a.40.2\",FRAME-RATE=30.000\n\
+             https://use1.playlist.ttvnw.net/v1/playlist/{prefix}-480.m3u8\n"
+        )
+    }
+
+    /// A variant playlist in an ad break; `source` marks who served it.
+    fn ad_playlist(source: &str) -> String {
+        format!(
+            "#EXTM3U\n#X-SOURCE:{source}\n\
+             #EXT-X-DATERANGE:ID=\"stitched-ad-1\",CLASS=\"twitch-stitched-ad\"\n\
+             #EXTINF:2.000,\nhttps://edge.ttvnw.net/{source}-ad1.ts\n\
+             #EXTINF:2.000,live\nhttps://edge.ttvnw.net/{source}-live1.ts\n"
+        )
+    }
+
+    /// A variant playlist without ads; `source` marks who served it.
+    fn clean_playlist(source: &str) -> String {
+        format!(
+            "#EXTM3U\n#X-SOURCE:{source}\n\
+             #EXTINF:2.000,live\nhttps://edge.ttvnw.net/{source}-live1.ts\n"
+        )
+    }
+
+    /// A scripted Twitch: usher (master playlists), GQL (access tokens) and
+    /// the playlist servers. Tests change what it serves while they run.
+    #[derive(Default)]
+    struct FakeTwitch {
+        /// Main variant playlists are in an ad break.
+        main_has_ad: AtomicBool,
+        /// Bumped when the stream restarts; older variant URLs answer 404.
+        generation: AtomicU32,
+        /// Backup player types whose playlists are in an ad break too.
+        backups_with_ads: Mutex<HashSet<String>>,
+        /// Every request, as `GET <url>` or `POST <url> <playerType>`.
+        requests: Mutex<Vec<String>>,
+        /// The engine under test, to look at it from inside a request.
+        engine: OnceLock<Weak<Engine>>,
+        /// A backup request ran while its stream's lock was held.
+        lock_held_during_request: AtomicBool,
+    }
+
+    impl FakeTwitch {
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().expect("requests lock").clone()
+        }
+
+        fn set_backups_with_ads(&self, player_types: &[&str]) {
+            let mut set = self.backups_with_ads.lock().expect("backups lock");
+            set.extend(player_types.iter().map(|t| (*t).to_owned()));
+        }
+
+        /// Record whether the stream's lock is held right now (called while
+        /// the engine waits for a backup request).
+        fn note_lock_state(&self) {
+            if let Some(engine) = self.engine.get().and_then(Weak::upgrade)
+                && stream_is_locked(&engine, CHANNEL)
+            {
+                self.lock_held_during_request.store(true, Ordering::SeqCst);
+            }
+        }
+
+        fn gql(&self, url: &str, body: &str) -> HttpResponse {
+            let json: serde_json::Value = serde_json::from_str(body).expect("GQL body is JSON");
+            let player_type = json["variables"]["playerType"].as_str().unwrap_or_default();
+            self.requests
+                .lock()
+                .expect("requests lock")
+                .push(format!("POST {url} {player_type}"));
+            self.note_lock_state();
+            let token = json!({ "data": { "streamPlaybackAccessToken": {
+                "signature": format!("sig-{player_type}"),
+                "value": format!("tok-{player_type}"),
+            } } });
+            ok(token.to_string())
+        }
+
+        fn usher(&self, url: &str) -> HttpResponse {
+            let parsed = url::Url::parse(url).expect("usher URL");
+            let token = parsed
+                .query_pairs()
+                .find(|(k, _)| k == "token")
+                .map(|(_, v)| v);
+            match token.as_deref().and_then(|t| t.strip_prefix("tok-")) {
+                Some(player_type) => ok(master_playlist(&format!("backup-{player_type}"))),
+                None => {
+                    let channel = channel_from_master_url(url).expect("channel in URL");
+                    let generation = self.generation.load(Ordering::SeqCst);
+                    ok(master_playlist(&format!("{channel}-{generation}")))
+                }
+            }
+        }
+
+        fn variant(&self, name: &str) -> HttpResponse {
+            if let Some(rest) = name.strip_prefix("backup-") {
+                let player_type = rest.split('-').next().unwrap_or_default();
+                let with_ads = self.backups_with_ads.lock().expect("backups lock");
+                return ok(if with_ads.contains(player_type) {
+                    ad_playlist(player_type)
+                } else {
+                    clean_playlist(player_type)
+                });
+            }
+            let generation = self.generation.load(Ordering::SeqCst).to_string();
+            let current = name.split('-').nth(1) == Some(generation.as_str());
+            match (current, self.main_has_ad.load(Ordering::SeqCst)) {
+                (false, _) => HttpResponse {
+                    status: 404,
+                    body: Vec::new(),
+                },
+                (true, true) => ok(ad_playlist("main")),
+                (true, false) => ok(clean_playlist("main")),
+            }
+        }
+    }
+
+    impl HttpClient for FakeTwitch {
+        fn send(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, HttpError> {
+            let url = request.url;
+            if let Method::Post { body } = request.method {
+                return Ok(self.gql(url, body));
+            }
+            self.requests
+                .lock()
+                .expect("requests lock")
+                .push(format!("GET {url}"));
+            if url.starts_with("https://usher.ttvnw.net/") {
+                return Ok(self.usher(url));
+            }
+            if let Some(name) = url.strip_prefix("https://use1.playlist.ttvnw.net/v1/playlist/") {
+                return Ok(self.variant(name));
+            }
+            Ok(HttpResponse {
+                status: 404,
+                body: Vec::new(),
+            })
+        }
+    }
+
+    fn ok(text: String) -> HttpResponse {
+        HttpResponse {
+            status: 200,
+            body: text.into_bytes(),
+        }
+    }
+
+    fn text(reply: &Reply) -> String {
+        String::from_utf8_lossy(&reply.body).into_owned()
+    }
+
+    /// Whether `channel`'s stream state is locked at this moment.
+    fn stream_is_locked(engine: &Engine, channel: &str) -> bool {
+        let stream = engine
+            .read_shared()
+            .streams
+            .get(channel)
+            .cloned()
+            .expect("stream registered");
+        stream.state.try_lock().is_err()
+    }
+
+    /// An engine on a fresh fake Twitch, with the "minimal requests after a
+    /// player reload" shortcut off so every backup type is tried.
+    fn engine_on(fake: &Arc<FakeTwitch>) -> Arc<Engine> {
+        let opts = Options {
+            player_reload_minimal_requests_time: 0,
+            ..Options::default()
+        };
+        // `fake.clone()` copies the Arc pointer, not the fake; the engine
+        // sees it as an `Arc<dyn HttpClient>`.
+        let engine = Arc::new(Engine::with_http(opts, fake.clone()).expect("start engine"));
+        fake.engine
+            .set(Arc::downgrade(&engine))
+            .expect("engine set once");
+        engine
+    }
+
+    /// A fake Twitch and an engine that has opened [`CHANNEL`].
+    fn open_stream() -> (Arc<FakeTwitch>, Arc<Engine>) {
+        let fake = Arc::new(FakeTwitch::default());
+        let engine = engine_on(&fake);
+        assert_eq!(engine.handle_master(MASTER_URL, None).status, 200);
+        (fake, engine)
+    }
+
+    #[test]
+    fn master_registers_the_stream() {
+        let (fake, engine) = open_stream();
+
+        let reply = engine.handle_master(MASTER_URL, None);
+
+        assert!(text(&reply).contains("streamer-0-720.m3u8"));
+        assert_eq!(
+            engine.classify(&variant_url(CHANNEL, 0, 720)),
+            RequestKind::Variant
+        );
+        assert_eq!(
+            engine.classify(&variant_url(CHANNEL, 0, 480)),
+            RequestKind::Variant
+        );
+        // The embedded-player marker is dropped before asking Twitch.
+        assert!(
+            fake.requests()
+                .iter()
+                .all(|r| !r.contains("parent_domains"))
+        );
+    }
+
+    #[test]
+    fn clean_playlists_pass_through() {
+        let (_fake, engine) = open_stream();
+
+        let (reply, actions) = engine.handle_variant(&variant_url(CHANNEL, 0, 720), None);
+
+        assert_eq!(text(&reply), clean_playlist("main"));
+        assert_eq!(actions, vec![PageAction::Banner(NO_ADS)]);
+    }
+
+    #[test]
+    fn ads_are_replaced_by_an_ad_free_backup() {
+        let (fake, engine) = open_stream();
+        fake.main_has_ad.store(true, Ordering::SeqCst);
+
+        let (reply, actions) = engine.handle_variant(&variant_url(CHANNEL, 0, 720), None);
+
+        let body = text(&reply);
+        assert!(body.contains("#X-SOURCE:embed") && !body.contains(AD_SIGNIFIER));
+        assert_eq!(
+            actions.first(),
+            Some(&PageAction::Banner(Banner {
+                has_ads: true,
+                ..NO_ADS
+            }))
+        );
+        assert!(
+            fake.requests()
+                .contains(&"POST https://gql.twitch.tv/gql embed".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_player_reloads_when_the_ad_ends() {
+        let (fake, engine) = open_stream();
+        let url = variant_url(CHANNEL, 0, 720);
+        fake.main_has_ad.store(true, Ordering::SeqCst);
+        engine.handle_variant(&url, None);
+        fake.main_has_ad.store(false, Ordering::SeqCst);
+
+        let (reply, actions) = engine.handle_variant(&url, None);
+
+        assert_eq!(text(&reply), clean_playlist("main"));
+        assert_eq!(
+            actions,
+            vec![PageAction::ReloadPlayer, PageAction::Banner(NO_ADS)]
+        );
+    }
+
+    #[test]
+    fn falls_back_and_blanks_ads_when_every_backup_has_them() {
+        let (fake, engine) = open_stream();
+        fake.set_backups_with_ads(&BACKUP_TYPES);
+        fake.main_has_ad.store(true, Ordering::SeqCst);
+
+        let (reply, _) = engine.handle_variant(&variant_url(CHANNEL, 0, 720), None);
+
+        assert!(text(&reply).contains("#X-SOURCE:embed"));
+        assert_eq!(
+            engine.classify("https://edge.ttvnw.net/embed-ad1.ts"),
+            RequestKind::AdSegment
+        );
+    }
+
+    #[test]
+    fn a_restarted_stream_forgets_its_old_variants() {
+        let (fake, engine) = open_stream();
+        fake.generation.store(1, Ordering::SeqCst);
+
+        engine.handle_master(MASTER_URL, None);
+
+        assert_eq!(
+            engine.classify(&variant_url(CHANNEL, 1, 720)),
+            RequestKind::Variant
+        );
+        assert_eq!(
+            engine.classify(&variant_url(CHANNEL, 0, 720)),
+            RequestKind::Other
+        );
+    }
+
+    #[test]
+    fn each_stream_keeps_its_own_api_version() {
+        let (fake, engine) = open_stream();
+        // A second stream on the older usher API, opened last.
+        engine.handle_master(
+            "https://usher.ttvnw.net/api/channel/hls/other.m3u8?sig=s",
+            None,
+        );
+        fake.main_has_ad.store(true, Ordering::SeqCst);
+
+        engine.handle_variant(&variant_url(CHANNEL, 0, 720), None);
+
+        assert!(fake.requests().iter().any(|r| {
+            r.starts_with("GET https://usher.ttvnw.net/api/v2/channel/hls/streamer.m3u8")
+                && r.contains("token=tok-embed")
+        }));
+    }
+
+    #[test]
+    fn backup_requests_do_not_hold_the_stream_lock() {
+        let (fake, engine) = open_stream();
+        fake.main_has_ad.store(true, Ordering::SeqCst);
+
+        engine.handle_variant(&variant_url(CHANNEL, 0, 720), None);
+
+        assert!(fake.requests().iter().any(|r| r.starts_with("POST ")));
+        assert!(!fake.lock_held_during_request.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn an_ad_break_end_forgets_its_consumed_segments() {
+        let (fake, engine) = open_stream();
+        let url = variant_url(CHANNEL, 0, 720);
+        fake.main_has_ad.store(true, Ordering::SeqCst);
+        engine.handle_variant(&url, None);
+        let stream = engine
+            .read_shared()
+            .streams
+            .get(CHANNEL)
+            .cloned()
+            .expect("stream");
+        assert_eq!(stream.lock().requested_ads.len(), 1);
+        fake.main_has_ad.store(false, Ordering::SeqCst);
+
+        engine.handle_variant(&url, None);
+
+        assert!(stream.lock().requested_ads.is_empty());
+    }
+
+    #[test]
+    fn idle_streams_are_forgotten() {
+        let (_fake, engine) = open_stream();
+        let stream = engine
+            .read_shared()
+            .streams
+            .get(CHANNEL)
+            .cloned()
+            .expect("stream");
+        stream.touch(0);
+
+        prune_streams(&mut engine.write_shared(), STREAM_TTL_MS + 1);
+
+        assert!(engine.read_shared().streams.is_empty());
+        assert_eq!(
+            engine.classify(&variant_url(CHANNEL, 0, 720)),
+            RequestKind::Other
+        );
+    }
+
+    #[test]
+    fn recently_used_streams_are_kept() {
+        let (_fake, engine) = open_stream();
+        let stream = engine
+            .read_shared()
+            .streams
+            .get(CHANNEL)
+            .cloned()
+            .expect("stream");
+        stream.touch(1_000);
+
+        prune_streams(&mut engine.write_shared(), 1_000 + STREAM_TTL_MS);
+
+        assert_eq!(
+            engine.classify(&variant_url(CHANNEL, 0, 720)),
+            RequestKind::Variant
+        );
+    }
+
+    /// A network that panics: stands in for any bug inside the engine.
+    struct PanickingHttp;
+
+    impl HttpClient for PanickingHttp {
+        fn send(&self, _request: &HttpRequest<'_>) -> Result<HttpResponse, HttpError> {
+            panic!("simulated bug");
+        }
+    }
+
+    #[test]
+    fn a_panic_while_handling_still_answers_the_request() {
+        let engine =
+            Engine::with_http(Options::default(), Arc::new(PanickingHttp)).expect("start engine");
+
+        let (reply, actions) = engine.handle_request(RequestKind::Master, MASTER_URL, None);
+
+        assert_eq!(reply.status, 502);
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn ad_segments_are_answered_without_the_network() {
+        let engine =
+            Engine::with_http(Options::default(), Arc::new(PanickingHttp)).expect("start engine");
+
+        let (reply, _) =
+            engine.handle_request(RequestKind::AdSegment, "https://edge.ttvnw.net/a.ts", None);
+
+        assert_eq!((reply.status, reply.content_type), (200, "video/mp4"));
+        // `Cow::Borrowed`: the built-in video is served without copying it.
+        assert!(matches!(reply.body, Cow::Borrowed(BLANK_MP4)));
+    }
+
+    #[test]
+    fn background_jobs_run_on_the_pool() {
+        let (_fake, engine) = open_stream();
+        let (done, finished) = crossbeam_channel::unbounded();
+
+        engine.run_in_background(move || done.send(()).expect("report"));
+
+        assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok());
     }
 }

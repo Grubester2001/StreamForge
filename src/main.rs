@@ -1,4 +1,4 @@
-//! # ai_youtube_twitch
+//! # duostream
 //!
 //! A desktop app for watching YouTube videos and Twitch live streams,
 //! built on the architecture of `ai_youtube_music`:
@@ -115,11 +115,20 @@ fn main() {
         instance::Lock::Unlocked(err) => Err(err),
     };
 
+    // Before the log file opens: carry the pre-rename folders over.
+    let migrations = config::migrate_legacy_dirs();
+
     // Only the copy that keeps running logs, so a second launch never
     // rotates the log file the first one is writing to.
     let app_data = config::data_dir();
     logging::init(&app_data.join("logs"));
     log::info!(target: "app", "starting version {}", env!("CARGO_PKG_VERSION"));
+    for migration in migrations {
+        match migration {
+            Ok(dir) => log::info!(target: "config", "moved old data to {}", dir.display()),
+            Err(err) => log::warn!(target: "config", "could not move old data folder: {err}"),
+        }
+    }
 
     // `.map_err(...).ok()` turns the `Result` into an `Option`, logging the
     // error on the way (like `try/except` that logs and returns `None`).
@@ -194,21 +203,21 @@ fn main() {
     restore_zoom(&webview, &cfg);
 
     // Twitch ad blocking: the engine decides, the interceptor feeds it
-    // Twitch's video requests and answers them.
-    let twitch_adblock = Arc::new(twitch_adblock::Engine::new(cfg.twitch.adblock.clone()));
+    // Twitch's video requests and answers them. Without the engine (its
+    // threads could not start) Twitch simply plays with ads.
+    let twitch_adblock = twitch_adblock::Engine::new(cfg.twitch.adblock.clone())
+        .map(Arc::new)
+        .map_err(|e| log::error!(target: "twitch-adblock", "could not start: {e}"))
+        .ok();
     #[cfg(windows)]
-    let twitch_interceptor = {
+    let twitch_interceptor = twitch_adblock.as_ref().and_then(|engine| {
         let p = proxy.clone();
-        twitch_adblock::webview::Interceptor::install(
-            &webview,
-            twitch_adblock.clone(),
-            move |done| {
-                let _ = p.send_event(UserEvent::TwitchAdblock(done));
-            },
-        )
+        twitch_adblock::webview::Interceptor::install(&webview, Arc::clone(engine), move |done| {
+            let _ = p.send_event(UserEvent::TwitchAdblock(done));
+        })
         .map_err(|e| log::error!(target: "twitch-adblock", "could not intercept requests: {e}"))
         .ok()
-    };
+    });
     {
         let p = proxy.clone();
         extensions::sync(&webview, improvedtube.as_ref(), move |result| {
@@ -290,7 +299,7 @@ fn main() {
             Event::UserEvent(user_event) => match user_event {
                 UserEvent::Bridge { platform, raw } => {
                     let fullscreen =
-                        on_bridge_message(platform, &raw, &mut now, &mut cfg, tray.as_ref(), &mut saver, &twitch_adblock);
+                        on_bridge_message(platform, &raw, &mut now, &mut cfg, tray.as_ref(), &mut saver, twitch_adblock.as_deref());
                     if let Some(on) = fullscreen {
                         // Borderless on the window's current monitor, without
                         // the menu bar.
@@ -332,7 +341,9 @@ fn main() {
                             }
                             MenuBarAction::TwitchAdblock(on) => {
                                 log::info!(target: "twitch-adblock", "ad blocking turned {}", if on { "on" } else { "off" });
-                                twitch_adblock.set_enabled(on);
+                                if let Some(engine) = &twitch_adblock {
+                                    engine.set_enabled(on);
+                                }
                                 cfg.twitch.adblock.enabled = on;
                                 saver.request_save();
                                 run_script(&webview, &twitch_adblock::set_enabled_js(on));
@@ -690,7 +701,7 @@ fn open_external(url: &str) {
 }
 
 /// The first command-line argument that is a link the app can show, e.g.
-/// `ai_youtube_twitch.exe https://youtu.be/dQw4w9WgXcQ`.
+/// `duostream.exe https://youtu.be/dQw4w9WgXcQ`.
 fn url_from_args(args: &[String]) -> Option<String> {
     args.iter()
         .skip(1)
@@ -734,7 +745,7 @@ fn on_bridge_message(
     cfg: &mut Config,
     tray: Option<&Tray>,
     saver: &mut window::GeometrySaver,
-    twitch_adblock: &twitch_adblock::Engine,
+    twitch_adblock: Option<&twitch_adblock::Engine>,
 ) -> Option<bool> {
     let msg = match BridgeMessage::parse(raw) {
         Ok(m) => m,
@@ -777,17 +788,23 @@ fn on_bridge_message(
         BridgeMessage::Fullscreen { on } => fullscreen = Some(on),
 
         BridgeMessage::TwitchSession(s) => {
-            twitch_adblock.update_session(twitch_adblock::engine::Session {
-                client_id: s.client_id,
-                device_id: s.device_id,
-                client_version: s.client_version,
-                client_session: s.client_session,
-                client_integrity: s.client_integrity,
-                authorization: s.authorization,
-            })
+            if let Some(engine) = twitch_adblock {
+                engine.update_session(twitch_adblock::engine::Session {
+                    client_id: s.client_id,
+                    device_id: s.device_id,
+                    client_version: s.client_version,
+                    client_session: s.client_session,
+                    client_integrity: s.client_integrity,
+                    authorization: s.authorization,
+                });
+            }
         }
 
-        BridgeMessage::TwitchPlayerReloaded => twitch_adblock.player_reloaded(),
+        BridgeMessage::TwitchPlayerReloaded => {
+            if let Some(engine) = twitch_adblock {
+                engine.player_reloaded();
+            }
+        }
     }
     if let Some(t) = tray {
         t.update(now.platform, now.media.as_ref(), now.paused);

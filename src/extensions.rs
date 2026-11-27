@@ -9,7 +9,7 @@
 //!
 //! How it gets there:
 //! 1. build.rs embeds every file under `extensions/` into the binary.
-//! 2. [`unpack`] writes them to `%LOCALAPPDATA%\ai_youtube_twitch\extensions\`
+//! 2. [`unpack`] writes them to `%LOCALAPPDATA%\duostream\extensions\`
 //!    whenever the embedded files changed (tracked by a stamp file).
 //! 3. [`sync`] makes the WebView2 profile match the config (installed and
 //!    enabled, or disabled) and reports the extension id, which the settings
@@ -35,7 +35,7 @@ pub const IMPROVEDTUBE_DIR: &str = "improvedtube";
 pub const IMPROVEDTUBE_SETTINGS_PAGE: &str = "menu/index.html";
 
 /// Written next to the unpacked files; holds [`embedded::STAMP`].
-const STAMP_FILE: &str = ".ai_youtube_twitch_stamp";
+const STAMP_FILE: &str = ".duostream_stamp";
 
 /// An extension folder on disk, from [`unpack`].
 #[derive(Debug)]
@@ -307,8 +307,7 @@ mod tests {
 
     #[test]
     fn unpack_writes_once_per_version() {
-        let root =
-            std::env::temp_dir().join(format!("ai_youtube_twitch_test_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("duostream_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let first = unpack(&root, IMPROVEDTUBE_DIR).unwrap();
         assert!(first.changed);

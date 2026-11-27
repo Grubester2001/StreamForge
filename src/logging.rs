@@ -3,8 +3,8 @@
 //! Release builds have no console (`windows_subsystem = "windows"` in
 //! main.rs), so anything printed to stderr is lost. This module installs a
 //! [`log`] backend that appends to
-//! `%LOCALAPPDATA%\ai_youtube_twitch\logs\app.log`
-//! (`~/.local/share/ai_youtube_twitch/logs/app.log` on Linux). Debug builds
+//! `%LOCALAPPDATA%\duostream\logs\app.log`
+//! (`~/.local/share/duostream/logs/app.log` on Linux). Debug builds
 //! also echo every line to stderr.
 //!
 //! The rest of the app logs through the `log` crate's macros, with the old
@@ -26,7 +26,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 /// Environment variable that overrides the log level.
-pub const LEVEL_ENV: &str = "AI_YOUTUBE_TWITCH_LOG";
+pub const LEVEL_ENV: &str = "DUOSTREAM_LOG";
 
 /// A log at least this large is rotated at startup (1 MiB).
 pub const MAX_LOG_BYTES: u64 = 1024 * 1024;
@@ -180,7 +180,7 @@ mod tests {
 
     /// A fresh, empty folder under the OS temp dir for one test.
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("ai_youtube_twitch_test_logging_{name}"));
+        let dir = std::env::temp_dir().join(format!("duostream_test_logging_{name}"));
         let _ = fs::remove_dir_all(&dir);
         dir
     }

@@ -9,28 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "ai_youtube_twitch"
-version = "1.0.1"
-dependencies = [
- "dirs",
- "global-hotkey",
- "humantime",
- "image",
- "log",
- "open",
- "serde",
- "serde_json",
- "tao",
- "tray-icon",
- "ureq",
- "url",
- "webview2-com",
- "windows",
- "winresource",
- "wry",
-]
-
-[[package]]
 name = "atk"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -473,6 +451,30 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "duostream"
+version = "1.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "dirs",
+ "global-hotkey",
+ "humantime",
+ "image",
+ "log",
+ "open",
+ "serde",
+ "serde_json",
+ "tao",
+ "thiserror 2.0.21",
+ "tray-icon",
+ "ureq",
+ "url",
+ "webview2-com",
+ "windows",
+ "winresource",
+ "wry",
+]
 
 [[package]]
 name = "equivalent"

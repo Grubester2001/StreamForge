@@ -6,6 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-26
+
+### Fixed
+
+- Twitch: a playlist request is always answered, even if handling it fails
+  unexpectedly. Before, a crash on the background thread left the player
+  waiting on that request until the page was reloaded.
+- Twitch: while searching for an ad-free backup stream (up to 18 requests),
+  the stream is no longer locked, so the player's other requests for it are
+  not held up.
+- Twitch: when a stream restarts, its old playlist URLs are forgotten instead
+  of still pointing at the dead stream.
+- Twitch: each stream remembers which version of Twitch's playlist API it
+  uses, so watching two streams at once (for example a raid preview) no
+  longer sends one of them to the wrong API.
+- Twitch: an unknown playlist URL is fetched without holding the ad
+  blocker's shared lock.
+
+### Changed
+
+- The app is renamed to **Duostream**. The program is now `duostream.exe`,
+  its folders are `%APPDATA%\duostream` and `%LOCALAPPDATA%\duostream`, and
+  the environment variables are `DUOSTREAM_LOG` and
+  `DUOSTREAM_SIMULATE_ADS`. On first start the old `ai_youtube_twitch`
+  folders are moved over, so settings and sign-ins are kept.
+- Twitch ad blocking runs on a fixed pool of 4 worker threads instead of a
+  new thread for every playlist request (about one every 2 seconds per
+  stream).
+- Twitch: streams not watched for 30 minutes are forgotten when another is
+  opened, and an ad break's consumed segments are forgotten when it ends, so
+  memory no longer grows over a long session.
+- Twitch: ad segments are answered with the built-in blank video without
+  copying it, and request classification on the UI thread no longer waits
+  behind background writers.
+- If the ad blocker cannot start, Twitch plays normally (with ads) and the
+  reason is logged, instead of the app failing.
+
 ## [1.0.1] - 2026-11-25
 
 ### Added
@@ -46,6 +83,7 @@ All notable changes to this project are documented here. The format follows
 - Twitch ad blocking, a Rust port of TwitchAdSolutions' `vaft` script
   (version 37.0.0), toggled from Settings in the menu bar.
 
-[Unreleased]: https://github.com/BrandonG2001/ai_youtube_twitch/compare/v1.0.1...HEAD
-[1.0.1]: https://github.com/BrandonG2001/ai_youtube_twitch/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/BrandonG2001/ai_youtube_twitch/releases/tag/v1.0.0
+[Unreleased]: https://github.com/BrandonG2001/duostream/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/BrandonG2001/duostream/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/BrandonG2001/duostream/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/BrandonG2001/duostream/releases/tag/v1.0.0

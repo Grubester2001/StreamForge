@@ -17,8 +17,10 @@
 //! the menu bar (Settings → Block Twitch ads).
 
 pub mod engine;
+pub mod http;
 pub mod m3u8;
 pub mod options;
+pub mod pool;
 #[cfg(windows)]
 pub mod webview;
 

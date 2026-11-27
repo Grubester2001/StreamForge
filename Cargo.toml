@@ -1,13 +1,13 @@
 [package]
-name = "ai_youtube_twitch"
-version = "1.0.1"
+name = "duostream"
+version = "1.1.0"
 edition = "2024"
 # Oldest Rust that builds this crate (tray-icon and muda need 1.90). CI checks it.
 rust-version = "1.90"
 description = "Desktop player for YouTube videos and Twitch live streams, built on the ai_youtube_music architecture"
 authors = ["Brandon Graeber"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/BrandonG2001/ai_youtube_twitch"
+repository = "https://github.com/BrandonG2001/duostream"
 readme = "README.md"
 # A desktop app, not a library: never upload it to crates.io by accident.
 publish = false
@@ -37,6 +37,10 @@ ureq = "3.4.2"
 log = "0.4.35"
 # RFC 3339 timestamps for log lines, without a full date-time library.
 humantime = "2.4.0"
+# Typed errors (HTTP failures in the Twitch ad blocker).
+thiserror = "2.0.21"
+# Job queue for the Twitch ad blocker's fixed pool of request threads.
+crossbeam-channel = "0.5.17"
 
 # WebView2 COM interfaces for the bundled browser extensions
 # (src/extensions.rs) and Twitch request interception

@@ -12,7 +12,7 @@ use tao::monitor::MonitorHandle;
 use tao::window::{Icon, Window, WindowBuilder};
 
 /// Window title until the page sets one, and the tray tooltip prefix.
-pub const APP_NAME: &str = "YouTube & Twitch Player";
+pub const APP_NAME: &str = "Duostream";
 
 /// Small enough for a corner "mini player" with always-on-top, large
 /// enough that YouTube's layout does not break.
