@@ -5,6 +5,7 @@
 //!
 //! | Piece                                     | Module                         |
 //! |-------------------------------------------|--------------------------------|
+//! | Event loop state and event handling       | [`app`]                        |
 //! | `tao` window + `wry` web view (WebView2)  | [`window`], `build_webview` below |
 //! | Which sites exist and what differs        | [`platform`]                   |
 //! | Page → Rust messages                      | [`bridge`] + `platform/*/bridge.js` |
@@ -24,11 +25,12 @@
 //! Everything runs on **one main thread** driven by the `tao` event loop
 //! below. Other threads and OS callbacks (tray, menu, hotkeys, web-view
 //! IPC) never touch the window directly. They post a [`UserEvent`] to the
-//! loop, which handles it here.
+//! loop, and [`app::App`] handles it.
 
 // In release builds, do not open a console window next to the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
 mod bridge;
 mod config;
 mod extensions;
@@ -42,34 +44,26 @@ mod tray;
 mod twitch_adblock;
 mod window;
 
-use bridge::{BridgeMessage, MediaInfo};
+use app::App;
 use config::Config;
 use global_hotkey::GlobalHotKeyEvent;
-use media_keys::MediaKeys;
-use menu_bar::{MenuBar, MenuBarAction};
 use platform::Platform;
-use player::PlayerCommand;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tao::event::{Event, StartCause, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
-use tao::window::{Fullscreen, Window};
-use tray::{Tray, TrayAction};
+use std::net::TcpListener;
+use std::time::Duration;
+use tao::event_loop::{EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
+use tao::window::Window;
+use tray_icon::TrayIconEvent;
 use tray_icon::menu::MenuEvent;
-use tray_icon::{MouseButton, MouseButtonState, TrayIconEvent};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
-/// Command-line flag the app passes to itself when restarting (see [`restart`]).
+/// Command-line flag the app passes to itself when restarting (see
+/// `app::restart`).
 const RESTARTED_FLAG: &str = "--restarted";
 
 /// User-Agent used when `options.overrideUserAgent` is on. Makes Google
 /// treat the window as normal desktop Chrome, which avoids "this browser may
 /// not be secure" on sign-in.
 const OVERRIDE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.6723.152 Safari/537.36";
-
-/// The first page waits this long at most for the bundled extensions to be
-/// installed (so their scripts run on it) before loading anyway.
-const EXTENSION_WAIT: Duration = Duration::from_secs(5);
 
 /// Everything that can wake up the main event loop besides window events.
 #[derive(Debug)]
@@ -93,13 +87,6 @@ enum UserEvent {
     /// The Twitch ad blocker finished a request on a background thread.
     #[cfg(windows)]
     TwitchAdblock(twitch_adblock::webview::Completion),
-}
-
-/// What is playing, as last reported by the page.
-struct NowPlaying {
-    platform: Platform,
-    media: Option<MediaInfo>,
-    paused: bool,
 }
 
 fn main() {
@@ -142,305 +129,78 @@ fn main() {
         })
         .ok();
 
-    let mut cfg = Config::load();
-
-    // ---- 2. Event loop + routing of OS callbacks into it ---------------------
+    // ---- 2. Window, web view and features ---------------------------------
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
-    let proxy = event_loop.create_proxy();
-
-    // tray-icon / muda / global-hotkey invoke these from OS callbacks; we just
-    // forward each one to the event loop so all handling happens in one place.
-    {
-        let p = proxy.clone();
-        TrayIconEvent::set_event_handler(Some(move |e| {
-            let _ = p.send_event(UserEvent::TrayIcon(e));
-        }));
-        let p = proxy.clone();
-        MenuEvent::set_event_handler(Some(move |e| {
-            let _ = p.send_event(UserEvent::Menu(e));
-        }));
-        let p = proxy.clone();
-        GlobalHotKeyEvent::set_event_handler(Some(move |e| {
-            let _ = p.send_event(UserEvent::HotKey(e));
-        }));
-        if let Some(listener) = instance_listener {
-            let p = proxy.clone();
-            instance::listen(listener, move |args| {
-                let _ = p.send_event(UserEvent::SecondInstance(args));
-            });
-        }
-    }
-
-    // ---- 3. Window + web view -------------------------------------------------
-    let window = window::create(&event_loop, &cfg);
-    // Before the web view, so the view is laid out below the bar.
-    let menu_bar = MenuBar::new(
-        &window,
-        cfg.youtube.improved_tube,
-        cfg.twitch.adblock.enabled,
-    );
-
-    // A URL on the command line (e.g. from a shortcut) wins over the config.
-    let start_url = url_from_args(&args).unwrap_or_else(|| cfg.start_url());
-
-    // ImprovedTube: unpack the embedded copy (only rewritten when it changed).
-    let improvedtube = if cfg.youtube.improved_tube {
-        extensions::unpack(&app_data.join("extensions"), extensions::IMPROVEDTUBE_DIR)
-            .map_err(|e| log::warn!(target: "extensions", "could not unpack ImprovedTube: {e}"))
-            .ok()
-    } else {
-        None
+    let mut app = match App::new(&event_loop, &args, &app_data, instance_listener) {
+        Ok(app) => app,
+        Err(err) => fatal(&err),
     };
 
-    // WebView2 keeps cookies (your sign-ins), cache, installed extensions,
-    // etc. in this folder.
-    let mut web_context = WebContext::new(Some(app_data.join("webview")));
-    // With an extension to install, the first page waits for it (see
-    // `pending_start` below), so its content scripts run on that page too.
-    let defer_start = improvedtube.is_some();
-    let first_url = (!defer_start).then_some(start_url.as_str());
-    let webview = create_webview_with_retry(&window, &cfg, first_url, &proxy, &mut web_context);
-    restore_zoom(&webview, &cfg);
+    // ---- 3. Main loop -------------------------------------------------------
+    // `move` gives the closure ownership of `app`; the loop never returns.
+    event_loop.run(move |event, target, control_flow| app.handle(event, target, control_flow));
+}
 
-    // Twitch ad blocking: the engine decides, the interceptor feeds it
-    // Twitch's video requests and answers them. Without the engine (its
-    // threads could not start) Twitch simply plays with ads.
-    let twitch_adblock = twitch_adblock::Engine::new(cfg.twitch.adblock.clone())
-        .map(Arc::new)
-        .map_err(|e| log::error!(target: "twitch-adblock", "could not start: {e}"))
-        .ok();
-    #[cfg(windows)]
-    let twitch_interceptor = twitch_adblock.as_ref().and_then(|engine| {
+/// Report an error the app cannot run without, then exit.
+///
+/// Release builds have no console, so the message goes to the log file and,
+/// on Windows, to a message box the user actually sees.
+///
+/// # Arguments
+///
+/// * `err` - What failed, with its causes.
+fn fatal(err: &anyhow::Error) -> ! {
+    // `{:#}` prints the whole chain: "could not create the web view: <cause>".
+    let message = format!("{err:#}");
+    log::error!(target: "app", "cannot start: {message}");
+    show_error_box(&message);
+    std::process::exit(1);
+}
+
+/// Show `message` in a native error dialog and wait for the user to close it.
+#[cfg(windows)]
+fn show_error_box(message: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows::core::HSTRING;
+    // SAFETY: both `HSTRING`s are valid, NUL-terminated UTF-16 strings that
+    // outlive the call, and a missing owner window (`None`) is allowed.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(message),
+            &HSTRING::from(window::APP_NAME),
+            MB_OK | MB_ICONERROR,
+        );
+    }
+}
+
+/// Other platforms: started from a terminal or a desktop launcher, the
+/// message is in the log file (see src/logging.rs).
+#[cfg(not(windows))]
+fn show_error_box(_message: &str) {}
+
+/// Forward the callbacks of tray-icon, muda, global-hotkey and the
+/// single-instance listener to the event loop, so all handling happens in
+/// one place ([`App::handle`]).
+fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance_listener: Option<TcpListener>) {
+    let p = proxy.clone();
+    TrayIconEvent::set_event_handler(Some(move |e| {
+        let _ = p.send_event(UserEvent::TrayIcon(e));
+    }));
+    let p = proxy.clone();
+    MenuEvent::set_event_handler(Some(move |e| {
+        let _ = p.send_event(UserEvent::Menu(e));
+    }));
+    let p = proxy.clone();
+    GlobalHotKeyEvent::set_event_handler(Some(move |e| {
+        let _ = p.send_event(UserEvent::HotKey(e));
+    }));
+    if let Some(listener) = instance_listener {
         let p = proxy.clone();
-        twitch_adblock::webview::Interceptor::install(&webview, Arc::clone(engine), move |done| {
-            let _ = p.send_event(UserEvent::TwitchAdblock(done));
-        })
-        .map_err(|e| log::error!(target: "twitch-adblock", "could not intercept requests: {e}"))
-        .ok()
-    });
-    {
-        let p = proxy.clone();
-        extensions::sync(&webview, improvedtube.as_ref(), move |result| {
-            let _ = p.send_event(UserEvent::ExtensionsReady(result));
+        instance::listen(listener, move |args| {
+            let _ = p.send_event(UserEvent::SecondInstance(args));
         });
     }
-
-    if cfg.options.app_visible {
-        window.set_visible(true);
-    }
-
-    // ---- 4. Optional features ---------------------------------------------------
-    let tray = if cfg.options.tray {
-        Tray::new()
-            .map_err(|e| log::warn!(target: "tray", "{e}"))
-            .ok()
-    } else {
-        None
-    };
-
-    let media_keys = if cfg.shortcuts.media_keys {
-        MediaKeys::register()
-            .map_err(|e| log::warn!(target: "media-keys", "{e}"))
-            .ok()
-    } else {
-        None
-    };
-
-    // ---- 5. Main loop -----------------------------------------------------------
-    let mut saver = window::GeometrySaver::default();
-    // Set when the user really wants to quit (tray "Quit"), so the close
-    // handler does not just hide the window.
-    let mut quitting = false;
-    let mut now = NowPlaying {
-        platform: cfg.platform(),
-        media: None,
-        paused: true,
-    };
-    // The start page, while it waits for extensions (until the deadline).
-    let mut pending_start =
-        defer_start.then(|| (start_url.clone(), Instant::now() + EXTENSION_WAIT));
-    // ImprovedTube's id once installed, and its settings window when open.
-    let mut improvedtube_id: Option<String> = None;
-    let mut settings: Option<(Window, WebView)> = None;
-
-    event_loop.run(move |event, target, control_flow| {
-        match event {
-            Event::NewEvents(StartCause::Init) => {}
-
-            // ---------------- window events ----------------
-            Event::WindowEvent { event, window_id, .. } if window_id == window.id() => match event {
-                WindowEvent::CloseRequested => {
-                    // Closing quits, unless `closeToTray` asks for the window
-                    // to only be hidden (playback then continues in the
-                    // background, like "listen with the screen off").
-                    if tray.is_some() && cfg.options.close_to_tray && !quitting {
-                        window.set_visible(false);
-                    } else {
-                        save_now(&mut saver, &window, &webview, &mut cfg);
-                        *control_flow = ControlFlow::Exit;
-                    }
-                }
-                WindowEvent::Moved(_) => saver.on_moved(&window),
-                WindowEvent::Resized(_) if saver.on_resized(&window, &mut cfg) => {
-                    save_now(&mut saver, &window, &webview, &mut cfg);
-                }
-                _ => {}
-            },
-
-            // The settings window only needs closing; dropping it destroys
-            // its web view too.
-            Event::WindowEvent { event: WindowEvent::CloseRequested, window_id, .. }
-                if settings.as_ref().is_some_and(|(w, _)| w.id() == window_id) =>
-            {
-                settings = None;
-            }
-
-            // ---------------- our own events ----------------
-            Event::UserEvent(user_event) => match user_event {
-                UserEvent::Bridge { platform, raw } => {
-                    let fullscreen =
-                        on_bridge_message(platform, &raw, &mut now, &mut cfg, tray.as_ref(), &mut saver, twitch_adblock.as_deref());
-                    if let Some(on) = fullscreen {
-                        // Borderless on the window's current monitor, without
-                        // the menu bar.
-                        window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
-                        if let Some(bar) = &menu_bar {
-                            bar.set_visible(!on);
-                        }
-                    }
-                }
-
-                UserEvent::TrayIcon(TrayIconEvent::Click {
-                    button: MouseButton::Left,
-                    button_state: MouseButtonState::Up,
-                    ..
-                }) => {
-                    if cfg.options.tray_click_play_pause {
-                        run_command(&PlayerCommand::PlayPause, &webview);
-                    } else if window.is_visible() {
-                        window.set_visible(false);
-                    } else {
-                        show_window(&window);
-                    }
-                }
-                UserEvent::TrayIcon(_) => {}
-
-                UserEvent::Menu(event) => {
-                    // Menu bar entries first; otherwise it is a tray entry.
-                    if let Some(action) = menu_bar.as_ref().and_then(|b| b.action_for(&event)) {
-                        match action {
-                            MenuBarAction::Open(platform) => load_url(&webview, platform.home_url()),
-                            MenuBarAction::ImprovedTubeSettings => {
-                                if let Some((w, _)) = &settings {
-                                    show_window(w);
-                                } else if let Some(id) = &improvedtube_id {
-                                    settings = open_settings(target, id, &cfg, &proxy, &mut web_context);
-                                } else {
-                                    log::warn!(target: "extensions", "ImprovedTube is not installed (see the log above)");
-                                }
-                            }
-                            MenuBarAction::TwitchAdblock(on) => {
-                                log::info!(target: "twitch-adblock", "ad blocking turned {}", if on { "on" } else { "off" });
-                                if let Some(engine) = &twitch_adblock {
-                                    engine.set_enabled(on);
-                                }
-                                cfg.twitch.adblock.enabled = on;
-                                saver.request_save();
-                                run_script(&webview, &twitch_adblock::set_enabled_js(on));
-                            }
-                        }
-                    } else {
-                        match tray.as_ref().and_then(|t| t.action_for_menu(&event)) {
-                            Some(TrayAction::PlayPause) => run_command(&PlayerCommand::PlayPause, &webview),
-                            Some(TrayAction::Next) => run_command(&PlayerCommand::Next, &webview),
-                            Some(TrayAction::Previous) => run_command(&PlayerCommand::Previous, &webview),
-                            Some(TrayAction::Open(platform)) => {
-                                load_url(&webview, platform.home_url());
-                                show_window(&window);
-                            }
-                            Some(TrayAction::Show) => show_window(&window),
-                            Some(TrayAction::Restart) => {
-                                save_now(&mut saver, &window, &webview, &mut cfg);
-                                restart();
-                                *control_flow = ControlFlow::Exit;
-                            }
-                            Some(TrayAction::Quit) => {
-                                quitting = true;
-                                save_now(&mut saver, &window, &webview, &mut cfg);
-                                *control_flow = ControlFlow::Exit;
-                            }
-                            None => {}
-                        }
-                    }
-                }
-
-                UserEvent::HotKey(event) => {
-                    if let Some(cmd) = media_keys.as_ref().and_then(|m| m.command_for(&event)) {
-                        run_command(&cmd, &webview);
-                    }
-                }
-
-                // A second launch: open its URL, if any, and bring the window forward.
-                UserEvent::SecondInstance(args) => {
-                    if let Some(url) = url_from_args(&args) {
-                        load_url(&webview, &url);
-                    }
-                    show_window(&window);
-                }
-
-                UserEvent::LoadUrl(url) => load_url(&webview, &url),
-
-                // The window follows the page title unless
-                // `options.customWindowTitle` is set.
-                UserEvent::TitleChanged(title) if cfg.options.custom_window_title.is_none() => {
-                    window.set_title(&title);
-                }
-                UserEvent::TitleChanged(_) => {}
-
-                #[cfg(windows)]
-                UserEvent::TwitchAdblock(done) => {
-                    if let Some(interceptor) = &twitch_interceptor {
-                        for action in interceptor.complete(done) {
-                            run_script(&webview, &action.to_js());
-                        }
-                    }
-                }
-
-                UserEvent::ExtensionsReady(result) => {
-                    if let extensions::SyncResult::Installed(id) = result {
-                        improvedtube_id = Some(id);
-                    }
-                    if let Some((url, _)) = pending_start.take() {
-                        load_url(&webview, &url);
-                    }
-                }
-            },
-
-            Event::LoopDestroyed => save_now(&mut saver, &window, &webview, &mut cfg),
-            _ => {}
-        }
-
-        // Flush a pending (debounced) config save if its time has come, then
-        // sleep until the next deadline, or until something happens.
-        if saver.take_due() {
-            save_now(&mut saver, &window, &webview, &mut cfg);
-        }
-        // Extensions took too long (or their callback never came): load the
-        // start page without waiting any longer.
-        if pending_start.as_ref().is_some_and(|(_, deadline)| Instant::now() >= *deadline)
-            && let Some((url, _)) = pending_start.take()
-        {
-            log::warn!(target: "extensions", "not ready after {EXTENSION_WAIT:?}; loading the page anyway");
-            load_url(&webview, &url);
-        }
-        if *control_flow != ControlFlow::Exit {
-            let deadline = [saver.deadline(), pending_start.as_ref().map(|(_, d)| *d)].into_iter().flatten().min();
-            *control_flow = match deadline {
-                Some(deadline) => ControlFlow::WaitUntil(deadline),
-                None => ControlFlow::Wait,
-            };
-        }
-    });
 }
 
 /// Create the web view, retrying for a while if WebView2's data folder is
@@ -451,19 +211,22 @@ fn main() {
 /// Right after "Restart App", or after a crash, building the web view can
 /// fail with `0x800700AA` ("The requested resource is in use"). Waiting a
 /// few seconds lets those helpers finish shutting down.
+///
+/// # Errors
+///
+/// Returns wry's error from the last attempt if every attempt failed.
 fn create_webview_with_retry(
     window: &Window,
     cfg: &Config,
     start_url: Option<&str>,
     proxy: &EventLoopProxy<UserEvent>,
     web_context: &mut WebContext,
-) -> WebView {
+) -> wry::Result<WebView> {
     const ATTEMPTS: u32 = 20;
-    const DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+    const DELAY: Duration = Duration::from_millis(500);
     let mut attempt = 1;
     loop {
         match build_webview(window, cfg, start_url, proxy, web_context) {
-            Ok(webview) => return webview,
             Err(e) if attempt < ATTEMPTS => {
                 log::warn!(
                     target: "webview", "creation failed (attempt {attempt}/{ATTEMPTS}): {e}; retrying"
@@ -471,12 +234,7 @@ fn create_webview_with_retry(
                 attempt += 1;
                 std::thread::sleep(DELAY);
             }
-            Err(e) => {
-                // Without a web view there is nothing to show. The reason is
-                // in the log file (see src/logging.rs).
-                log::error!(target: "webview", "giving up: {e}. Is WebView2 Runtime installed?");
-                std::process::exit(1);
-            }
+            result => return result,
         }
     }
 }
@@ -707,173 +465,6 @@ fn url_from_args(args: &[String]) -> Option<String> {
         .skip(1)
         .find(|a| route(a) == Route::InApp && !a.starts_with("about:"))
         .cloned()
-}
-
-fn load_url(webview: &WebView, url: &str) {
-    if let Err(e) = webview.load_url(url) {
-        log::warn!(target: "webview", "load_url failed: {e}");
-    }
-}
-
-/// Run a snippet of our own JavaScript in the page.
-fn run_script(webview: &WebView, js: &str) {
-    if let Err(e) = webview.evaluate_script(js) {
-        log::warn!(target: "webview", "evaluate_script failed: {e}");
-    }
-}
-
-/// Perform a player command in the page.
-fn run_command(cmd: &PlayerCommand, webview: &WebView) {
-    if let Err(e) = webview.evaluate_script(&cmd.to_js()) {
-        log::warn!(target: "webview", "evaluate_script failed: {e}");
-    }
-}
-
-/// Show, un-minimize and focus the window.
-fn show_window(window: &Window) {
-    window.set_visible(true);
-    window.set_minimized(false);
-    window.set_focus();
-}
-
-/// Handle one message from a platform's bridge.js. Returns `Some(on)` when
-/// the page entered or left fullscreen, for the caller to apply to the window.
-fn on_bridge_message(
-    platform: Platform,
-    raw: &str,
-    now: &mut NowPlaying,
-    cfg: &mut Config,
-    tray: Option<&Tray>,
-    saver: &mut window::GeometrySaver,
-    twitch_adblock: Option<&twitch_adblock::Engine>,
-) -> Option<bool> {
-    let msg = match BridgeMessage::parse(raw) {
-        Ok(m) => m,
-        Err(e) => {
-            log::warn!(target: "bridge", "bad message ({e}): {:.200}", raw);
-            return None;
-        }
-    };
-    let mut fullscreen = None;
-    match msg {
-        BridgeMessage::Ready => {
-            log::info!(target: "bridge", "{} bridge ready", platform.display_name());
-            if now.platform != platform {
-                // The user moved to another platform's site.
-                now.platform = platform;
-                now.media = None;
-                if cfg.platform != platform.id() {
-                    cfg.platform = platform.id().to_owned();
-                    saver.request_save();
-                }
-            }
-        }
-
-        BridgeMessage::MediaChanged { media } => {
-            if let Some(m) = &media {
-                log::debug!(target: "media", "{} - {}", m.channel, m.title);
-                // Remember it for `resumeOnStart`.
-                let last_url = cfg.last_url_mut(platform);
-                if !m.url.is_empty() && *last_url != m.url {
-                    *last_url = m.url.clone();
-                    saver.request_save();
-                }
-            }
-            now.platform = platform;
-            now.media = media;
-        }
-
-        BridgeMessage::PlayState { paused } => now.paused = paused,
-
-        BridgeMessage::Fullscreen { on } => fullscreen = Some(on),
-
-        BridgeMessage::TwitchSession(s) => {
-            if let Some(engine) = twitch_adblock {
-                engine.update_session(twitch_adblock::engine::Session {
-                    client_id: s.client_id,
-                    device_id: s.device_id,
-                    client_version: s.client_version,
-                    client_session: s.client_session,
-                    client_integrity: s.client_integrity,
-                    authorization: s.authorization,
-                });
-            }
-        }
-
-        BridgeMessage::TwitchPlayerReloaded => {
-            if let Some(engine) = twitch_adblock {
-                engine.player_reloaded();
-            }
-        }
-    }
-    if let Some(t) = tray {
-        t.update(now.platform, now.media.as_ref(), now.paused);
-    }
-    fullscreen
-}
-
-/// Save from inside the event loop: first fold the debounced window
-/// position into the config (see `GeometrySaver::commit`), then write it.
-fn save_now(
-    saver: &mut window::GeometrySaver,
-    window: &Window,
-    webview: &WebView,
-    cfg: &mut Config,
-) {
-    saver.commit(window, cfg);
-    capture_zoom(webview, cfg);
-    if let Err(e) = cfg.save() {
-        log::error!(target: "config", "failed to save {}: {e}", Config::path().display());
-    }
-}
-
-/// Copy the web view's current zoom into the config.
-///
-/// WebView2 changes zoom by itself (Ctrl+scroll etc.) and wry has no "zoom
-/// changed" callback, so instead of tracking changes we read the current
-/// value whenever the config is about to be saved.
-#[cfg(windows)]
-fn capture_zoom(webview: &WebView, cfg: &mut Config) {
-    use wry::WebViewExtWindows;
-    // The COM getter writes its result through an out-pointer (C style).
-    let mut zoom = 1.0_f64;
-    // SAFETY: `&mut zoom` is a valid, writable f64 for the duration of the
-    // call. The controller is owned by wry, and we are on the UI thread that
-    // created it, as WebView2 requires.
-    if unsafe { webview.controller().ZoomFactor(&mut zoom) }.is_ok() {
-        cfg.options.zoom_factor = zoom;
-    }
-}
-
-/// Other platforms: wry cannot read the zoom there, so keep the saved value.
-#[cfg(not(windows))]
-fn capture_zoom(_webview: &WebView, _cfg: &mut Config) {}
-
-/// Apply the saved zoom right after the web view is created.
-fn restore_zoom(webview: &WebView, cfg: &Config) {
-    let zoom = cfg.zoom();
-    if zoom != 1.0
-        && let Err(e) = webview.zoom(zoom)
-    {
-        log::warn!(target: "webview", "could not restore zoom {zoom}: {e}");
-    }
-}
-
-/// "Restart App" from the tray. Starts a fresh copy with [`RESTARTED_FLAG`]
-/// so it waits for this one to release the single-instance lock, then the
-/// caller exits the loop.
-fn restart() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let mut args: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|a| a != RESTARTED_FLAG)
-        .collect();
-    args.push(RESTARTED_FLAG.to_owned());
-    if let Err(e) = std::process::Command::new(exe).args(args).spawn() {
-        log::warn!(target: "restart", "failed to relaunch: {e}");
-    }
 }
 
 #[cfg(test)]

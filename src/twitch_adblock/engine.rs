@@ -27,10 +27,12 @@ use super::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, Ureq
 use super::m3u8::{self, AD_SIGNIFIER, Variant};
 use super::options::Options;
 use super::pool::WorkerPool;
-use serde::Serialize;
+use secrecy::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::io;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -186,7 +188,13 @@ impl Banner {
 
 /// Headers the page's own Twitch API requests carry, copied by
 /// adblock.js so the backup requests look like the page's. All optional.
-#[derive(Debug, Clone, Default, PartialEq)]
+///
+/// Deserialized straight from the bridge's `twitch-session` message
+/// (camelCase keys; a missing key is `None`). The two tokens are
+/// [`SecretString`]s: their `Debug` output is `[REDACTED]`, so a stray
+/// `{:?}` can never write them to the log file.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Session {
     /// `Client-ID`.
     pub client_id: Option<String>,
@@ -197,15 +205,107 @@ pub struct Session {
     /// `Client-Session-Id`.
     pub client_session: Option<String>,
     /// `Client-Integrity`.
-    pub client_integrity: Option<String>,
+    pub client_integrity: Option<SecretString>,
     /// `Authorization` (the signed-in user's token).
-    pub authorization: Option<String>,
+    pub authorization: Option<SecretString>,
+}
+
+/// A Twitch channel login (`jynxzi`), as it appears in usher URLs.
+///
+/// A "newtype": a `String` wrapped in its own type, so a channel cannot be
+/// passed where a URL or a player type is expected (the compiler checks).
+/// It costs nothing at run time.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Channel(String);
+
+impl Channel {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Lets a `HashMap<Channel, _>` be looked up with a plain `&str`, like
+/// `HashMap<String, _>`. Valid because `Channel` hashes and compares exactly
+/// like the `String` inside it.
+impl Borrow<str> for Channel {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+/// `Display` is what `format!("{channel}")` uses (Python's `__str__`).
+impl fmt::Display for Channel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A backup player type from `backupPlayerTypes`, parsed once when the
+/// engine starts rather than on every backup search.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PlayerType {
+    /// The name Twitch knows: `embed`, `popout`, `autoplay`, ...
+    name: String,
+    /// Configured with the internal `-CACHED` suffix: its master playlist is
+    /// fetched once per ad break and never refetched.
+    cached: bool,
+}
+
+impl PlayerType {
+    /// The configuration suffix that sets [`PlayerType::cached`].
+    const CACHED_SUFFIX: &str = "-CACHED";
+
+    /// Parse a configured value such as `"embed"` or `"embed-CACHED"`.
+    fn parse(configured: &str) -> Self {
+        match configured.strip_suffix(Self::CACHED_SUFFIX) {
+            Some(name) => Self {
+                name: name.to_owned(),
+                cached: true,
+            },
+            None => Self {
+                name: configured.to_owned(),
+                cached: false,
+            },
+        }
+    }
+}
+
+impl fmt::Display for PlayerType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// Why one backup player type gave no master playlist. Logged at `debug`
+/// level, then the search moves on to the next type.
+#[derive(Debug, thiserror::Error)]
+enum BackupError {
+    /// No complete response (DNS, connect, TLS, timeout).
+    #[error(transparent)]
+    Http(#[from] HttpError),
+    /// Twitch answered, but not with 200.
+    #[error("{request} request returned HTTP {status}")]
+    UpstreamStatus {
+        /// Which request: `"access token"` or `"usher"`.
+        request: &'static str,
+        /// The HTTP status code.
+        status: u16,
+    },
+    /// The access-token response is not JSON.
+    #[error("access token response is not JSON: {0}")]
+    BadJson(#[from] serde_json::Error),
+    /// The access-token response lacks the signature or the token.
+    #[error("access token response has no signature or token")]
+    MissingToken,
+    /// The usher URL built for the backup does not parse.
+    #[error("invalid usher URL: {0}")]
+    BadUrl(#[from] url::ParseError),
 }
 
 /// One live stream (`StreamInfos[channel]`).
 #[derive(Debug)]
 struct StreamInfo {
-    channel: String,
+    channel: Channel,
     /// Usher's newer API (`V2API`), as used by this stream's master playlist.
     v2: bool,
     is_showing_ad: bool,
@@ -222,8 +322,8 @@ struct StreamInfo {
     /// Variant URL → its quality (`Urls`).
     qualities: HashMap<String, Variant>,
     /// Backup master playlists by player type (`BackupEncodingsM3U8Cache`).
-    backup_cache: HashMap<String, String>,
-    active_backup_player_type: Option<String>,
+    backup_cache: HashMap<PlayerType, String>,
+    active_backup_player_type: Option<PlayerType>,
     is_midroll: bool,
     is_stripping: bool,
     num_stripped: u32,
@@ -252,7 +352,7 @@ impl Stream {
 
 #[derive(Default)]
 struct Shared {
-    streams: HashMap<String, Arc<Stream>>,
+    streams: HashMap<Channel, Arc<Stream>>,
     /// Variant URL → its stream (`StreamInfosByUrl`).
     by_url: HashMap<String, Arc<Stream>>,
     /// Ad segment URL → when it was seen (`AdSegmentCache`).
@@ -269,7 +369,7 @@ struct Shared {
 /// [`StreamInfo`] so that the stream's lock is free during the search's
 /// network requests, and the cache is moved back in afterwards.
 struct BackupSearch {
-    channel: String,
+    channel: Channel,
     usher_params: String,
     v2: bool,
     /// The quality the player is on.
@@ -277,7 +377,7 @@ struct BackupSearch {
     /// Right after a player reload: try only one player type.
     minimal: bool,
     /// Taken from, and put back into, [`StreamInfo::backup_cache`].
-    cache: HashMap<String, String>,
+    cache: HashMap<PlayerType, String>,
 }
 
 /// The ad blocker. Shared between the UI thread (which classifies requests)
@@ -285,6 +385,10 @@ struct BackupSearch {
 /// and the state lives behind locks.
 pub struct Engine {
     opts: Options,
+    /// `opts.backup_player_types`, parsed.
+    backup_types: Vec<PlayerType>,
+    /// `opts.fallback_player_type`, parsed.
+    fallback_type: PlayerType,
     /// Debugging (`SimulatedAdsDepth`): treat every playlist as an ad, and
     /// only accept backup types from this position on (1 = first). Set with
     /// the `DUOSTREAM_SIMULATE_ADS` environment variable; 0 = off.
@@ -328,6 +432,12 @@ impl Engine {
         }
         Ok(Self {
             enabled: AtomicBool::new(opts.enabled),
+            backup_types: opts
+                .backup_player_types
+                .iter()
+                .map(|t| PlayerType::parse(t))
+                .collect(),
+            fallback_type: PlayerType::parse(&opts.fallback_player_type),
             opts,
             simulate_ads_depth,
             http,
@@ -374,13 +484,15 @@ impl Engine {
     /// * `session` - Headers seen on the page; `None` fields keep their old
     ///   value.
     pub fn update_session(&self, session: Session) {
-        let mut s = self.write_shared();
-        // Keep values the page did not send this time.
-        let merge = |new: Option<String>, old: &mut Option<String>| {
+        // Keep values the page did not send this time. A generic `fn`
+        // (closures cannot be generic) so it takes both `String` and
+        // `SecretString` fields.
+        fn merge<T>(new: Option<T>, old: &mut Option<T>) {
             if new.is_some() {
                 *old = new;
             }
-        };
+        }
+        let mut s = self.write_shared();
         merge(session.client_id, &mut s.session.client_id);
         merge(session.device_id, &mut s.session.device_id);
         merge(session.client_version, &mut s.session.client_version);
@@ -546,7 +658,7 @@ impl Engine {
     /// forget streams that are no longer watched.
     fn register_stream(
         &self,
-        channel: &str,
+        channel: &Channel,
         url: &str,
         encodings: String,
         v2: bool,
@@ -573,7 +685,7 @@ impl Engine {
         let now_ms = self.now_ms();
         let stream = Arc::new(Stream {
             state: Mutex::new(StreamInfo {
-                channel: channel.to_owned(),
+                channel: channel.clone(),
                 v2,
                 is_showing_ad: false,
                 last_player_reload: Instant::now(),
@@ -593,7 +705,7 @@ impl Engine {
         });
         let mut s = self.write_shared();
         // A restarted stream: its old variant URLs are dead, forget them.
-        if let Some(old) = s.streams.insert(channel.to_owned(), Arc::clone(&stream)) {
+        if let Some(old) = s.streams.insert(channel.clone(), Arc::clone(&stream)) {
             s.by_url.retain(|_, v| !Arc::ptr_eq(v, &old));
         }
         s.by_url
@@ -721,14 +833,14 @@ impl Engine {
         &self,
         info: &mut StreamInfo,
         search: BackupSearch,
-        backup: Option<(String, String)>,
+        backup: Option<(PlayerType, String)>,
         playlist: String,
     ) -> String {
         info.backup_cache = search.cache;
         let mut playlist = playlist;
         if let Some((player_type, backup)) = backup {
             playlist = backup;
-            if info.active_backup_player_type.as_deref() != Some(player_type.as_str()) {
+            if info.active_backup_player_type.as_ref() != Some(&player_type) {
                 let kind = if info.is_midroll { " midroll " } else { " " };
                 log::info!(target: "twitch-adblock", "blocking{kind}ads ({player_type})");
                 info.active_backup_player_type = Some(player_type);
@@ -797,8 +909,8 @@ impl Engine {
         &self,
         search: &mut BackupSearch,
         user_agent: Option<&str>,
-    ) -> Option<(String, String)> {
-        let types = &self.opts.backup_player_types;
+    ) -> Option<(PlayerType, String)> {
+        let types = &self.backup_types;
         if types.is_empty() {
             return None;
         }
@@ -812,16 +924,20 @@ impl Engine {
 
         let mut fallback: Option<String> = None;
         for (index, player_type) in types.iter().enumerate().skip(start) {
-            // A "-CACHED" suffix (internal) means: never refetch this type.
-            let real_type = player_type.replace("-CACHED", "");
-            let fully_cached = *player_type != real_type;
             // Twice: a cached master whose stream has ads is refetched once.
             for _ in 0..2 {
                 let mut fresh = false;
                 if !search.cache.contains_key(player_type) {
                     fresh = true;
-                    if let Some(master) = self.fetch_backup_master(search, &real_type, user_agent) {
-                        search.cache.insert(player_type.clone(), master);
+                    match self.fetch_backup_master(search, player_type, user_agent) {
+                        Ok(master) => {
+                            search.cache.insert(player_type.clone(), master);
+                        }
+                        Err(e) => log::debug!(
+                            target: "twitch-adblock",
+                            "no {player_type} backup for {}: {e}",
+                            search.channel
+                        ),
                     }
                 }
                 let stream_url = search
@@ -831,7 +947,7 @@ impl Engine {
                 if let Some(Ok((200, playlist))) = stream_url.map(|u| self.get(&u, user_agent))
                     && !playlist.is_empty()
                 {
-                    if *player_type == self.opts.fallback_player_type {
+                    if *player_type == self.fallback_type {
                         fallback = Some(playlist.clone());
                     }
                     let last = index + 1 >= types.len();
@@ -842,7 +958,7 @@ impl Engine {
                     {
                         return Some((player_type.clone(), playlist));
                     }
-                    if fully_cached {
+                    if player_type.cached {
                         break;
                     }
                     if search.minimal {
@@ -855,45 +971,59 @@ impl Engine {
                 }
             }
         }
-        fallback.map(|playlist| (self.opts.fallback_player_type.clone(), playlist))
+        fallback.map(|playlist| (self.fallback_type.clone(), playlist))
     }
 
     /// Get a fresh access token for `player_type` and the master playlist
     /// it unlocks (`getAccessToken` + the usher request).
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`BackupError`] of whichever of the two requests failed.
     fn fetch_backup_master(
         &self,
         search: &BackupSearch,
-        player_type: &str,
+        player_type: &PlayerType,
         user_agent: Option<&str>,
-    ) -> Option<String> {
-        let token = self.access_token(&search.channel, player_type, user_agent)?;
+    ) -> Result<String, BackupError> {
+        let token = self.access_token(&search.channel, &player_type.name, user_agent)?;
         let base = format!(
             "https://usher.ttvnw.net/api/{}channel/hls/{}.m3u8{}",
             if search.v2 { "v2/" } else { "" },
             search.channel,
             search.usher_params
         );
-        let mut url = url::Url::parse(&base).ok()?;
+        let mut url = url::Url::parse(&base)?;
         set_query_param(&mut url, "sig", &token.signature);
         set_query_param(&mut url, "token", &token.value);
-        match self.get(url.as_str(), user_agent) {
-            Ok((200, master)) => Some(master),
-            _ => None,
+        // `?` here converts the `HttpError` into `BackupError::Http` through
+        // the `#[from]` attribute on that variant.
+        match self.get(url.as_str(), user_agent)? {
+            (200, master) => Ok(master),
+            (status, _) => Err(BackupError::UpstreamStatus {
+                request: "usher",
+                status,
+            }),
         }
     }
 
     /// `PlaybackAccessToken` GraphQL request (`getAccessToken` + `gqlRequest`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BackupError`] when the request fails, is refused, or its
+    /// answer holds no token.
     fn access_token(
         &self,
-        channel: &str,
+        channel: &Channel,
         player_type: &str,
         user_agent: Option<&str>,
-    ) -> Option<AccessToken> {
+    ) -> Result<AccessToken, BackupError> {
         let body = json!({
             "operationName": "PlaybackAccessToken",
             "variables": {
                 "isLive": true,
-                "login": channel,
+                "login": channel.as_str(),
                 "isVod": false,
                 "vodID": "",
                 "playerType": player_type,
@@ -911,9 +1041,17 @@ impl Engine {
             }
             s.session.clone()
         };
+        // `expose_secret` is the one deliberate place the tokens are read:
+        // they go into the request headers and nowhere else.
         let optional = [
-            ("Authorization", session.authorization.as_deref()),
-            ("Client-Integrity", session.client_integrity.as_deref()),
+            (
+                "Authorization",
+                session.authorization.as_ref().map(|t| t.expose_secret()),
+            ),
+            (
+                "Client-Integrity",
+                session.client_integrity.as_ref().map(|t| t.expose_secret()),
+            ),
             ("Client-Version", session.client_version.as_deref()),
             ("Client-Session-Id", session.client_session.as_deref()),
             ("User-Agent", user_agent),
@@ -936,22 +1074,28 @@ impl Engine {
                 .iter()
                 .filter_map(|(name, value)| value.map(|v| (*name, v))),
         );
-        let response = self
-            .http
-            .send(&HttpRequest {
-                method: Method::Post { body: &body },
-                url: "https://gql.twitch.tv/gql",
-                headers: &headers,
-            })
-            .ok()?;
+        let response = self.http.send(&HttpRequest {
+            method: Method::Post { body: &body },
+            url: "https://gql.twitch.tv/gql",
+            headers: &headers,
+        })?;
         if response.status != 200 {
-            return None;
+            return Err(BackupError::UpstreamStatus {
+                request: "access token",
+                status: response.status,
+            });
         }
-        let json: serde_json::Value = serde_json::from_slice(&response.body).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&response.body)?;
         let token = &json["data"]["streamPlaybackAccessToken"];
-        Some(AccessToken {
-            signature: token["signature"].as_str()?.to_owned(),
-            value: token["value"].as_str()?.to_owned(),
+        let field = |name: &str| {
+            token[name]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or(BackupError::MissingToken)
+        };
+        Ok(AccessToken {
+            signature: field("signature")?,
+            value: field("value")?,
         })
     }
 
@@ -1055,11 +1199,11 @@ pub fn is_master_url(url: &str) -> bool {
 }
 
 /// `.../channel/hls/somechannel.m3u8` → `somechannel`.
-fn channel_from_master_url(url: &str) -> Option<String> {
+fn channel_from_master_url(url: &str) -> Option<Channel> {
     let parsed = url::Url::parse(url).ok()?;
     let file = parsed.path().rsplit('/').next()?;
     let channel = file.strip_suffix(".m3u8")?;
-    (!channel.is_empty()).then(|| channel.to_owned())
+    (!channel.is_empty()).then(|| Channel(channel.to_owned()))
 }
 
 fn without_query_param(url: &str, name: &str) -> String {
@@ -1123,7 +1267,8 @@ mod tests {
         ));
         assert_eq!(
             channel_from_master_url("https://usher.ttvnw.net/api/v2/channel/hls/jynxzi.m3u8?a=1")
-                .as_deref(),
+                .as_ref()
+                .map(Channel::as_str),
             Some("jynxzi")
         );
     }
@@ -1643,5 +1788,142 @@ mod tests {
         engine.run_in_background(move || done.send(()).expect("report"));
 
         assert!(finished.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn player_types_parse_the_cached_suffix() {
+        assert_eq!(
+            PlayerType::parse("embed-CACHED"),
+            PlayerType {
+                name: "embed".into(),
+                cached: true
+            }
+        );
+        assert_eq!(
+            PlayerType::parse("popout"),
+            PlayerType {
+                name: "popout".into(),
+                cached: false
+            }
+        );
+    }
+
+    #[test]
+    fn session_tokens_never_reach_debug_output() {
+        let session: Session = serde_json::from_str(
+            r#"{"deviceId":"dev","authorization":"OAuth hunter2","clientIntegrity":"v4.x"}"#,
+        )
+        .expect("parse session");
+
+        let printed = format!("{session:?}");
+
+        assert_eq!(session.device_id.as_deref(), Some("dev"));
+        assert!(!printed.contains("hunter2") && !printed.contains("v4.x"));
+    }
+
+    #[test]
+    fn a_session_update_keeps_values_it_does_not_resend() {
+        let engine =
+            Engine::with_http(Options::default(), Arc::new(PanickingHttp)).expect("start engine");
+        engine.update_session(Session {
+            authorization: Some("OAuth first".into()),
+            client_version: Some("v1".into()),
+            ..Session::default()
+        });
+
+        engine.update_session(Session {
+            client_version: Some("v2".into()),
+            ..Session::default()
+        });
+
+        let shared = engine.read_shared();
+        let token = shared
+            .session
+            .authorization
+            .as_ref()
+            .map(|t| t.expose_secret());
+        assert_eq!(token, Some("OAuth first"));
+        assert_eq!(shared.session.client_version.as_deref(), Some("v2"));
+    }
+
+    /// A network that answers every request with the same response, and
+    /// records the headers of the last one.
+    struct CannedHttp {
+        status: u16,
+        body: &'static str,
+        last_headers: Mutex<Vec<(String, String)>>,
+    }
+
+    impl CannedHttp {
+        fn new(status: u16, body: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                status,
+                body,
+                last_headers: Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl HttpClient for CannedHttp {
+        fn send(&self, request: &HttpRequest<'_>) -> Result<HttpResponse, HttpError> {
+            *self.last_headers.lock().expect("headers lock") = request
+                .headers
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            Ok(HttpResponse {
+                status: self.status,
+                body: self.body.as_bytes().to_vec(),
+            })
+        }
+    }
+
+    fn token_from(http: Arc<CannedHttp>) -> Result<AccessToken, BackupError> {
+        let engine = Engine::with_http(Options::default(), http).expect("start engine");
+        engine.access_token(&Channel("streamer".into()), "embed", None)
+    }
+
+    #[test]
+    fn access_token_errors_say_what_went_wrong() {
+        assert!(matches!(
+            token_from(CannedHttp::new(403, "")),
+            Err(BackupError::UpstreamStatus {
+                request: "access token",
+                status: 403
+            })
+        ));
+        assert!(matches!(
+            token_from(CannedHttp::new(200, "<html>")),
+            Err(BackupError::BadJson(_))
+        ));
+        assert!(matches!(
+            token_from(CannedHttp::new(200, r#"{"data":{}}"#)),
+            Err(BackupError::MissingToken)
+        ));
+    }
+
+    #[test]
+    fn access_token_sends_the_page_authorization() {
+        let http = CannedHttp::new(
+            200,
+            r#"{"data":{"streamPlaybackAccessToken":{"signature":"s","value":"v"}}}"#,
+        );
+        let engine = Engine::with_http(Options::default(), http.clone()).expect("start engine");
+        engine.update_session(Session {
+            authorization: Some("OAuth abc".into()),
+            ..Session::default()
+        });
+
+        let token = engine
+            .access_token(&Channel("streamer".into()), "embed", None)
+            .expect("token");
+
+        assert_eq!((token.signature.as_str(), token.value.as_str()), ("s", "v"));
+        let headers = http.last_headers.lock().expect("headers lock");
+        assert!(
+            headers
+                .iter()
+                .any(|(k, v)| k == "Authorization" && v == "OAuth abc")
+        );
     }
 }

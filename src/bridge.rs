@@ -6,6 +6,7 @@
 //! is what lets the tray, media keys etc. work without knowing which site
 //! is open (see src/platform/mod.rs).
 
+use crate::twitch_adblock::engine::Session;
 use serde::{Deserialize, Serialize};
 
 /// One message from the page. `#[serde(tag = "type")]` means
@@ -29,22 +30,12 @@ pub enum BridgeMessage {
 
     /// Twitch only (platform/twitch/adblock.js): headers of Twitch's own
     /// API requests, for the ad blocker's backup-stream requests. Only the
-    /// values that changed are sent.
-    TwitchSession(TwitchSession),
+    /// values that changed are sent. Parsed straight into the engine's
+    /// [`Session`], whose tokens are kept secret.
+    TwitchSession(Session),
 
     /// Twitch only: the ad blocker reloaded the player.
     TwitchPlayerReloaded,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct TwitchSession {
-    pub client_id: Option<String>,
-    pub device_id: Option<String>,
-    pub client_version: Option<String>,
-    pub client_session: Option<String>,
-    pub client_integrity: Option<String>,
-    pub authorization: Option<String>,
 }
 
 /// What is playing. Platform-neutral: "channel" is the YouTube uploader or,

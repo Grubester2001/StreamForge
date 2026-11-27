@@ -41,6 +41,8 @@ humantime = "2.4.0"
 thiserror = "2.0.21"
 # Job queue for the Twitch ad blocker's fixed pool of request threads.
 crossbeam-channel = "0.5.17"
+secrecy = { version = "0.10.3", features = ["serde"] }
+anyhow = "1.0.105"
 
 # WebView2 COM interfaces for the bundled browser extensions
 # (src/extensions.rs) and Twitch request interception

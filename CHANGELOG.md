@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- If the window or the web view cannot be created at startup (for example
+  when the WebView2 Runtime is missing), the app shows an error dialog
+  instead of closing without a word. The reason is also in the log file.
+- Twitch: when a backup stream cannot be used, the reason (refused request,
+  missing token, network error) is logged at the `debug` level instead of
+  being dropped.
+- Twitch: the sign-in token and integrity token copied from the page are
+  kept in a type that never prints them, so they cannot reach the log file
+  by mistake.
+
 ## [1.1.0] - 2026-11-26
 
 ### Fixed

@@ -23,7 +23,23 @@ const MIN_SIZE: LogicalSize<f64> = LogicalSize::new(400.0, 300.0);
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
 
 /// Build the main window from the saved config.
-pub fn create<T: 'static>(target: &EventLoopWindowTarget<T>, cfg: &Config) -> Window {
+///
+/// # Arguments
+///
+/// * `target` - The event loop the window belongs to.
+/// * `cfg` - Saved size, position, title and options.
+///
+/// # Returns
+///
+/// The window, still hidden.
+///
+/// # Errors
+///
+/// Returns the OS error if the window cannot be created.
+pub fn create<T: 'static>(
+    target: &EventLoopWindowTarget<T>,
+    cfg: &Config,
+) -> Result<Window, tao::error::OsError> {
     let window = WindowBuilder::new()
         .with_title(
             cfg.options
@@ -41,15 +57,14 @@ pub fn create<T: 'static>(target: &EventLoopWindowTarget<T>, cfg: &Config) -> Wi
         // true, so the user never sees an empty window.
         .with_visible(false)
         .with_always_on_top(cfg.options.always_on_top)
-        .build(target)
-        .expect("failed to create the main window");
+        .build(target)?;
 
     restore_geometry(target, &window, cfg);
 
     if cfg.window_maximized {
         window.set_maximized(true);
     }
-    window
+    Ok(window)
 }
 
 /// A small fixed-size extra window (e.g. ImprovedTube's settings), with the
