@@ -76,16 +76,22 @@ impl Platform {
         }
     }
 
+    /// The site's registrable domain; every host it owns is this domain or
+    /// one of its subdomains (see [`Platform::owns_host`]).
+    pub fn domain(self) -> &'static str {
+        match self {
+            Platform::YouTube => "youtube.com",
+            // www.twitch.tv, m.twitch.tv, clips.twitch.tv, and the sign-in
+            // pages id.twitch.tv / passport.twitch.tv.
+            Platform::Twitch => "twitch.tv",
+        }
+    }
+
     /// True if pages on `host` run this platform's bridge.js, so their IPC
     /// messages can be trusted. Deliberately narrow: other sites' sign-in
     /// pages and ads are excluded.
     pub fn owns_host(self, host: &str) -> bool {
-        match self {
-            Platform::YouTube => is_domain_or_subdomain(host, "youtube.com"),
-            // www.twitch.tv, m.twitch.tv, clips.twitch.tv, and the sign-in
-            // pages id.twitch.tv / passport.twitch.tv.
-            Platform::Twitch => is_domain_or_subdomain(host, "twitch.tv"),
-        }
+        is_domain_or_subdomain(host, self.domain())
     }
 
     /// True if a top-level navigation to `host` should stay inside the app.

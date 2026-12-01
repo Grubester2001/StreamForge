@@ -23,10 +23,10 @@
 //! for a backup without it, then store the result under it again). Locks are
 //! always taken in the order *stream, then shared*, so they cannot deadlock.
 
-use super::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, UreqClient};
 use super::m3u8::{self, AD_SIGNIFIER, PlaylistUrl, Variant};
 use super::options::Options;
 use super::pool::WorkerPool;
+use crate::http::{HttpClient, HttpError, HttpRequest, HttpResponse, Method, UreqClient};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -391,7 +391,7 @@ pub struct Engine {
     fallback_type: PlayerType,
     /// Debugging (`SimulatedAdsDepth`): treat every playlist as an ad, and
     /// only accept backup types from this position on (1 = first). Set with
-    /// the `DUOSTREAM_SIMULATE_ADS` environment variable; 0 = off.
+    /// the `STREAMFORGE_SIMULATE_ADS` environment variable; 0 = off.
     simulate_ads_depth: usize,
     enabled: AtomicBool,
     http: Arc<dyn HttpClient>,
@@ -437,7 +437,7 @@ impl Engine {
     ///
     /// Returns the OS error if the worker threads cannot be started.
     pub fn with_http(opts: Options, http: Arc<dyn HttpClient>) -> io::Result<Self> {
-        let simulate_ads_depth = std::env::var("DUOSTREAM_SIMULATE_ADS")
+        let simulate_ads_depth = std::env::var("STREAMFORGE_SIMULATE_ADS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
@@ -1363,7 +1363,7 @@ mod tests {
     // Behaviour tests against a scripted Twitch (no network)
     // ---------------------------------------------------------------------
 
-    use super::super::http::HttpResponse;
+    use crate::http::HttpResponse;
     use std::sync::atomic::AtomicU32;
     use std::sync::{OnceLock, Weak};
 

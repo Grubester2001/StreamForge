@@ -1,4 +1,4 @@
-# Duostream
+# StreamForge
 
 A Rust desktop app for watching **YouTube** videos and **Twitch** live
 streams. Built on the architecture of [`ai_youtube_music`](../ai_youtube_music).
@@ -7,11 +7,18 @@ streams. Built on the architecture of [`ai_youtube_music`](../ai_youtube_music).
 cargo run            # debug build, logs to the console and the log file, devtools enabled
 cargo run --release  # release build, no console window
 cargo test           # unit tests (config, platforms, bridge, link routing, ...)
-cargo bench          # benchmarks of the Twitch ad blocker's hot paths
+cargo bench          # benchmarks of the ad blockers' hot paths
+pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 ```
 
-Requires Windows 10/11 with the WebView2 Runtime (preinstalled on Windows 11).
-The finished program is `target\release\duostream.exe` (about 7.5 MB,
+**Platforms.** Windows 10/11 is the supported platform; it needs the
+WebView2 Runtime (preinstalled on Windows 11). Linux x86-64 builds and runs
+with WebKitGTK (checked on Ubuntu in WSL), but without the menu bar,
+ImprovedTube, Twitch ad blocking, filter lists or saving the zoom level,
+which use WebView2. Building there needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
+`libayatana-appindicator3-dev` and `libxdo-dev`.
+
+The finished program is `target\release\streamforge.exe` (about 10 MB,
 with the bundled ImprovedTube extension inside).
 
 To publish a release, set the version in `Cargo.toml`, give it a dated
@@ -43,6 +50,11 @@ attaches it to a GitHub release with that changelog section as its notes.
   `vaft` script. When an ad starts, the stream is swapped for an ad-free
   copy, and a "Blocking ads" notice shows over the player. See
   [Twitch ad blocking](#twitch-ad-blocking) below.
+- **Filter lists** (on by default; **menu bar → Settings → Block ads with
+  filter lists** switches it live): the lists uBlock Origin uses (EasyList,
+  EasyPrivacy, uBlock filters and uBlock privacy) block ad and tracker
+  requests and hide ad elements on every site, with Brave's ad-block
+  engine. See [Filter lists](#filter-lists) below.
 - **ImprovedTube** (on by default): the
   [ImprovedTube](https://github.com/code-charity/youtube) browser extension
   runs on YouTube, unmodified, as it does in Chrome or Edge. Its buttons
@@ -53,8 +65,8 @@ attaches it to a GitHub release with that changelog section as its notes.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
 - **Open a video or stream from the command line**:
-  `duostream.exe https://youtu.be/jNQXAC9IVRw` or
-  `duostream.exe https://www.twitch.tv/somechannel`. If the app is
+  `streamforge.exe https://youtu.be/jNQXAC9IVRw` or
+  `streamforge.exe https://www.twitch.tv/somechannel`. If the app is
   already running, the link opens in that window.
 - Window size, position, maximized state and zoom (Ctrl+scroll, Ctrl+=/-/0)
   are remembered between runs.
@@ -70,7 +82,7 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ## Configuration
 
-`%APPDATA%\duostream\config.json` is created on first exit.
+`%APPDATA%\streamforge\config.json` is created on first exit.
 Unknown keys are preserved. **Quit the app before editing it**, or your
 changes are overwritten when the app saves on exit.
 
@@ -108,25 +120,35 @@ changes are overwritten when the app saves on exit.
       "playerBufferingFix": true
       // ...and the rest of the script's settings, see below
     }
+  },
+  "filterLists": {
+    "enabled": true,                 // also: menu bar → Settings
+    "lists": [                       // any uBlock Origin / Adblock Plus list URLs
+      "https://easylist.to/easylist/easylist.txt",
+      "https://easylist.to/easylist/easyprivacy.txt",
+      "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+      "https://ublockorigin.github.io/uAssets/filters/privacy.txt"
+    ]
   }
 }
 ```
 
 Login cookies, the WebView2 cache and ImprovedTube's own settings live in
-`%LOCALAPPDATA%\duostream\webview`.
+`%LOCALAPPDATA%\streamforge\webview`.
 
-Up to version 1.0.1 the app was called `ai_youtube_twitch`. On first start,
-Duostream moves the old `ai_youtube_twitch` folders to the new names, unless
-`duostream` folders already exist.
+The app was called `ai_youtube_twitch` up to version 1.0.1 and Duostream
+in 1.1.x. On first start, StreamForge moves the old `duostream` (or, if
+there are none, `ai_youtube_twitch`) folders to the new names, unless
+`streamforge` folders already exist.
 
 ### Logs
 
 The app writes warnings, errors and notable events (extensions installed,
-Twitch ads blocked, ...) to `%LOCALAPPDATA%\duostream\logs\app.log`.
+Twitch ads blocked, ...) to `%LOCALAPPDATA%\streamforge\logs\app.log`.
 Attach it to bug reports. At startup a log of 1 MiB or more is moved to
 `app.log.1`, so at most two files are kept.
 
-The level is `info` by default. To change it, set the `DUOSTREAM_LOG`
+The level is `info` by default. To change it, set the `STREAMFORGE_LOG`
 environment variable to `error`, `warn`, `info`, `debug`, `trace` or `off`
 before starting the app. At `debug`, the titles of what you watch are logged
 too.
@@ -152,7 +174,7 @@ filtered out of the page like YouTube's. Instead:
 | [src/twitch_adblock/m3u8.rs](src/twitch_adblock/m3u8.rs) | `parseAttributes`, `stripAdSegments`, `getStreamUrlForResolution`, server time, the HEVC swap (unit-tested) |
 | [src/twitch_adblock/options.rs](src/twitch_adblock/options.rs) | `declareOptions`: every setting, with its original name and default |
 | [src/twitch_adblock/webview.rs](src/twitch_adblock/webview.rs) | replaces the script's Web Worker hijack: WebView2 request interception |
-| [src/twitch_adblock/http.rs](src/twitch_adblock/http.rs) | (new) the network, behind a trait so the engine is tested against a scripted fake Twitch |
+| [src/http.rs](src/http.rs) | (new) the network, behind a trait so the engine is tested against a scripted fake Twitch |
 | [src/twitch_adblock/pool.rs](src/twitch_adblock/pool.rs) | (new) the four worker threads that make the blocking requests |
 | [src/platform/twitch/adblock.js](src/platform/twitch/adblock.js) | the page-side parts: API header capture, `popout` player type, player reload, banner, buffering fix |
 
@@ -163,24 +185,55 @@ names the original function it replaces, so upstream updates can be compared
 side by side.
 
 **Testing without waiting for an ad**: start the app with the environment
-variable `DUOSTREAM_SIMULATE_ADS=1` (the original's `simulateAds(1)`).
+variable `STREAMFORGE_SIMULATE_ADS=1` (the original's `simulateAds(1)`).
 Every playlist is then treated as an ad, so the backup-stream path, the
 banner and the player reloads all run on any live stream.
 
 ```powershell
-$env:DUOSTREAM_SIMULATE_ADS = "1"; cargo run
+$env:STREAMFORGE_SIMULATE_ADS = "1"; cargo run
 ```
 
 Not ported: the script's debug helper `allSegmentsAreAdSegments`. One
 small fix: the original meant to blank out the ad click-tracking URLs in
 the playlists, but never stored the change; the port does.
 
+## Filter lists
+
+Requests from every site the app shows are checked against uBlock
+Origin-style filter lists before they are sent, and matching ad and tracker
+requests are refused. The lists' element-hiding rules for YouTube and Twitch
+are added to their pages as CSS. This is the "With blocklists" mode of
+Perry, using Brave's [`adblock`](https://github.com/brave/adblock-rust)
+engine (the one inside the Brave browser).
+
+- **Lists**: `filterLists.lists` in `config.json`, any list URLs in uBlock
+  Origin / Adblock Plus syntax. The defaults are EasyList, EasyPrivacy, and
+  uBlock Origin's own filters and privacy lists.
+- **Start-up**: the first start downloads the lists (all at once; a couple
+  of seconds) and builds the engine. It is saved as
+  `%LOCALAPPDATA%\streamforge\filter-lists.bin`, so later starts load it in
+  milliseconds. It is rebuilt after a week, or as soon as the list URLs
+  change. Offline, an out-of-date copy is used rather than none. Until the
+  engine is ready, nothing is blocked.
+- **Left alone**: page loads themselves, and Twitch's video playlists and
+  segments, which the [Twitch ad blocker](#twitch-ad-blocking) handles.
+- **Not run**: scriptlet rules (`##+js(...)`). YouTube's player-data
+  pruning (`youtube.adblock`) and the Twitch ad blocker do that work.
+- **Cost**: about 1 µs per request (`cargo bench --bench blocklist`, with
+  40 000 rules).
+
+| File | Purpose |
+|---|---|
+| [src/blocklist/mod.rs](src/blocklist/mod.rs) | the engine: downloading, the saved copy, `should_block`, hiding CSS (unit-tested) |
+| [src/blocklist/webview.rs](src/blocklist/webview.rs) | WebView2 request interception and the hiding script for new pages |
+| [src/blocklist/hiding.js](src/blocklist/hiding.js) | adds the hiding CSS for the site it runs on |
+
 ## ImprovedTube
 
 The extension's files live in [extensions/improvedtube](extensions/improvedtube)
 and are compiled into the `.exe` (see [build.rs](build.rs)). On first run,
 and whenever those files change, the app unpacks them to
-`%LOCALAPPDATA%\duostream\extensions\improvedtube` and installs them
+`%LOCALAPPDATA%\streamforge\extensions\improvedtube` and installs them
 into WebView2 ([src/extensions.rs](src/extensions.rs)). The extension runs
 exactly as in a browser: its content scripts on youtube.com, its background
 service worker, and its settings page, which opens in a small window from
@@ -240,6 +293,8 @@ config code never need to know which site is open.
 | [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: YouTube, Twitch, and Settings on the right |
 | [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled ImprovedTube extension |
 | [src/twitch_adblock/](src/twitch_adblock) | Twitch ad blocking (see [above](#twitch-ad-blocking)) |
+| [src/blocklist/](src/blocklist) | filter-list ad blocking on every site (see [above](#filter-lists)) |
+| [src/http.rs](src/http.rs) | the HTTP client both ad blockers use, behind a trait for tests |
 | [extensions/improvedtube/](extensions/improvedtube) | ImprovedTube's files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
 
@@ -261,6 +316,9 @@ up automatically.
   WebView2 identifies as Edge. Dismiss it, or set `overrideUserAgent`.
 - `adblock` relies on YouTube's current player data format and may stop
   working when YouTube changes it. If videos stop loading, set it to `false`.
+- A filter list can occasionally break part of a site. Switch **Settings →
+  Block ads with filter lists** off to check; if that fixes it, remove the
+  list responsible from `filterLists.lists`.
 - Hard-killing the app can leave the WebView2 profile locked
   (`0x800700AA`). Startup retries for 10 s.
 
@@ -275,8 +333,14 @@ at your option.
 
 The bundled extension in `extensions/improvedtube` keeps its own license
 (see [ImprovedTube](#improvedtube) above), and that license applies to those
-files inside the built `.exe` too. The Twitch ad blocker is a port of
+files inside the built `.exe` too: unmodified copies may be shared, but
+modified or commercial use of them needs the authors' permission. The Twitch
+ad blocker is a port of
 [TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions)' `vaft`
-script.
+script, under the MIT License. The filter-list engine is Brave's `adblock`
+crate (MPL-2.0); the lists themselves are downloaded at run time from their
+publishers, not shipped with the app. These notices are in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which every release
+includes.
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.

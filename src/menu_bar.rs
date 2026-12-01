@@ -1,12 +1,13 @@
 //! The window's menu bar:
 //!
 //! ```text
-//! YouTube  Twitch                                              Settings ▾
-//!                                                   ┌──────────────────────┐
-//!                                                   │ ImprovedTube…        │
-//!                                                   │──────────────────────│
-//!                                                   │ ✓ Block Twitch ads   │
-//!                                                   └──────────────────────┘
+//! YouTube  Twitch                                         Settings ▾
+//!                                          ┌───────────────────────────────┐
+//!                                          │ ImprovedTube…                 │
+//!                                          │───────────────────────────────│
+//!                                          │ ✓ Block Twitch ads            │
+//!                                          │ ✓ Block ads with filter lists │
+//!                                          └───────────────────────────────┘
 //! ```
 //!
 //! One entry per platform opens that site's home page. "Settings", on the
@@ -22,16 +23,25 @@
 
 use crate::platform::Platform;
 use tao::window::Window;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId};
 
 /// What a menu-bar entry asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum MenuBarAction {
     Open(Platform),
     ImprovedTubeSettings,
     /// The "Block Twitch ads" checkbox now reads `on`.
     TwitchAdblock(bool),
+    /// The "Block ads with filter lists" checkbox now reads `on`.
+    FilterLists(bool),
 }
+
+/// A checkbox of the Settings menu, and the action it reports with its new
+/// state. (`fn(bool) -> MenuBarAction` is a plain function pointer; an enum
+/// variant that holds one value, like `MenuBarAction::TwitchAdblock`, is
+/// such a function.)
+type Toggle = (CheckMenuItem, fn(bool) -> MenuBarAction);
 
 pub struct MenuBar {
     /// Kept alive for as long as the window shows it.
@@ -40,14 +50,31 @@ pub struct MenuBar {
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: isize,
     items: Vec<(MenuId, MenuBarAction)>,
-    twitch_adblock: CheckMenuItem,
+    toggles: Vec<Toggle>,
 }
 
 impl MenuBar {
+    /// Attach the bar to `window`.
+    ///
+    /// # Arguments
+    ///
+    /// * `window` - The main window.
+    /// * `improvedtube` - Offer ImprovedTube's settings window.
+    /// * `twitch_adblock` - Initial state of "Block Twitch ads".
+    /// * `filter_lists` - Initial state of "Block ads with filter lists".
+    ///
+    /// # Returns
+    ///
+    /// The bar, or `None` if Windows refused it (logged).
     #[cfg(windows)]
-    pub fn new(window: &Window, improvedtube: bool, twitch_adblock: bool) -> Option<Self> {
+    pub fn new(
+        window: &Window,
+        improvedtube: bool,
+        twitch_adblock: bool,
+        filter_lists: bool,
+    ) -> Option<Self> {
         use tao::platform::windows::WindowExtWindows;
-        use tray_icon::menu::{MenuTheme, PredefinedMenuItem, Submenu};
+        use tray_icon::menu::{MenuItem, MenuTheme, PredefinedMenuItem, Submenu};
 
         let menu = Menu::new();
         let mut items = Vec::new();
@@ -68,8 +95,19 @@ impl MenuBar {
             let _ = settings.append(&PredefinedMenuItem::separator());
         }
         // muda flips the check mark itself on click; `action_for` reads it.
-        let twitch_adblock = CheckMenuItem::new("Block Twitch ads", true, twitch_adblock, None);
-        let _ = settings.append(&twitch_adblock);
+        let toggles: Vec<Toggle> = vec![
+            (
+                CheckMenuItem::new("Block Twitch ads", true, twitch_adblock, None),
+                MenuBarAction::TwitchAdblock,
+            ),
+            (
+                CheckMenuItem::new("Block ads with filter lists", true, filter_lists, None),
+                MenuBarAction::FilterLists,
+            ),
+        ];
+        for (item, _) in &toggles {
+            let _ = settings.append(item);
+        }
         // Last: `right_justify_last` moves it to the right edge.
         if let Err(e) = menu.append(&settings) {
             log::warn!(target: "menu", "{e}");
@@ -88,21 +126,25 @@ impl MenuBar {
             menu,
             hwnd,
             items,
-            twitch_adblock,
+            toggles,
         })
     }
 
+    /// Other systems have no menu bar yet.
     #[cfg(not(windows))]
-    pub fn new(_window: &Window, _improvedtube: bool, _twitch_adblock: bool) -> Option<Self> {
+    pub fn new(
+        _window: &Window,
+        _improvedtube: bool,
+        _twitch_adblock: bool,
+        _filter_lists: bool,
+    ) -> Option<Self> {
         None
     }
 
     /// What a menu event asks for (None if it is not one of ours).
     pub fn action_for(&self, event: &MenuEvent) -> Option<MenuBarAction> {
-        if event.id == *self.twitch_adblock.id() {
-            return Some(MenuBarAction::TwitchAdblock(
-                self.twitch_adblock.is_checked(),
-            ));
+        if let Some((item, action)) = self.toggles.iter().find(|(item, _)| event.id == *item.id()) {
+            return Some(action(item.is_checked()));
         }
         self.items
             .iter()

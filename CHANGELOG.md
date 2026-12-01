@@ -6,8 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-01
+
 ### Changed
 
+- The app is renamed to **StreamForge**, ahead of support for more sites.
+  The program is now `streamforge.exe`, its folders are
+  `%APPDATA%\streamforge` and `%LOCALAPPDATA%\streamforge`, and the
+  environment variables are `STREAMFORGE_LOG` and
+  `STREAMFORGE_SIMULATE_ADS`. On first start the old `duostream` folders
+  (or, from 1.0.x, `ai_youtube_twitch`) are moved to the new names, so
+  settings and sign-ins carry over.
+- New icons: an anvil with a play button. The taskbar and the `.exe` show
+  the square icon; on Windows the title bar shows the gear icon. The tray
+  icon matches: a fire-coloured play triangle on a dark forge tile, which
+  cools to steel grey with pause bars while paused.
+- Twitch: the ad blocker reads a request's headers only for Twitch video
+  requests, instead of for every request it is shown.
 - If the window or the web view cannot be created at startup (for example
   when the WebView2 Runtime is missing), the app shows an error dialog
   instead of closing without a word. The reason is also in the log file.
@@ -32,7 +47,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Benchmarks (`cargo bench`) of the Twitch ad blocker's hot paths, also run
+- Filter lists on every site, ported from Perry's "With blocklists" mode:
+  ad and tracker requests matching EasyList, EasyPrivacy and uBlock
+  Origin's filter and privacy lists are refused, and the lists' hiding rules
+  for YouTube and Twitch are applied as CSS. Brave's `adblock` engine does
+  the matching, in about 1 µs per request. On by default. Switch it live
+  from **Settings → Block ads with filter lists**, and set your own lists
+  with `filterLists.lists`. The lists download in parallel on first start
+  (a couple of seconds) and are saved for a week, so later starts load them
+  in milliseconds. Changing the lists rebuilds the saved copy, and offline
+  an out-of-date copy is used. Windows only, like the Twitch ad blocker.
+- Linux: the app builds and runs with WebKitGTK, on X11 and Wayland. The
+  menu bar, ImprovedTube, Twitch ad blocking and the saved zoom level stay
+  Windows-only.
+- `scripts/ci.ps1` runs every CI check locally, the Linux ones through WSL.
+- `THIRD-PARTY-NOTICES.md`, with the MIT notice of the `vaft` code the
+  Twitch ad blocker is ported from. Releases include it next to the `.exe`.
+- Benchmarks (`cargo bench`) of the ad blockers' hot paths, also run
   in CI.
 - A Release workflow: pushing a version tag builds the app and publishes it
   as a GitHub release, with that version's changelog section as its notes.
@@ -129,7 +160,8 @@ All notable changes to this project are documented here. The format follows
 - Twitch ad blocking, a Rust port of TwitchAdSolutions' `vaft` script
   (version 37.0.0), toggled from Settings in the menu bar.
 
-[Unreleased]: https://github.com/BrandonG2001/duostream/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/BrandonG2001/duostream/compare/v1.0.1...v1.1.0
-[1.0.1]: https://github.com/BrandonG2001/duostream/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/BrandonG2001/duostream/releases/tag/v1.0.0
+[Unreleased]: https://github.com/BrandonG2001/StreamForge/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.1.0...v1.5.0
+[1.1.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/BrandonG2001/StreamForge/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/BrandonG2001/StreamForge/releases/tag/v1.0.0

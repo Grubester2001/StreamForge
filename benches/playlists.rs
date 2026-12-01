@@ -10,12 +10,12 @@
 //! later run says whether a change made it faster or slower.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use duostream::twitch_adblock::Engine;
-use duostream::twitch_adblock::Options;
-use duostream::twitch_adblock::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
-use duostream::twitch_adblock::m3u8;
 use std::hint::black_box;
 use std::sync::Arc;
+use streamforge::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
+use streamforge::twitch_adblock::Engine;
+use streamforge::twitch_adblock::Options;
+use streamforge::twitch_adblock::m3u8;
 
 /// A master playlist with Twitch's usual six qualities.
 fn master_playlist() -> String {

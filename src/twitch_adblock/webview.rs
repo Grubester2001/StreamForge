@@ -19,7 +19,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, ICoreWebView2, ICoreWebView2_2, ICoreWebView2Deferral,
-    ICoreWebView2Environment, ICoreWebView2WebResourceRequestedEventArgs,
+    ICoreWebView2Environment, ICoreWebView2WebResourceRequest,
+    ICoreWebView2WebResourceRequestedEventArgs,
 };
 use webview2_com::WebResourceRequestedEventHandler;
 use windows::core::{HSTRING, Interface, PWSTR};
@@ -80,11 +81,21 @@ impl Interceptor {
             WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 // SAFETY: WebView2 calls this on the UI thread with live args.
-                let (uri, method, origin, user_agent) = unsafe { request_info(&args)? };
+                let request = unsafe { args.Request()? };
+                // The filter lists make WebView2 report *every* request, so
+                // the address is checked before anything else is read.
+                // SAFETY: as above.
+                let uri = unsafe { read_string(|out| request.Uri(out))? };
+                let kind = engine.classify(&uri);
+                if kind == RequestKind::Other {
+                    return Ok(());
+                }
+                // SAFETY: as above.
+                let (method, origin, user_agent) = unsafe { request_details(&request)? };
                 if method != "GET" {
                     return Ok(());
                 }
-                match engine.classify(&uri) {
+                match kind {
                     RequestKind::Other => {}
                     RequestKind::AdSegment => {
                         // SAFETY: as above.
@@ -156,7 +167,7 @@ impl Interceptor {
         // Ad segments may come from hosts the filters do not cover yet.
         for host in self.engine.take_new_ad_hosts() {
             let filter = format!("*://{host}/*");
-            if !FILTERS.iter().any(|f| host_matches(f, &host)) {
+            if !is_video_host(&host) {
                 log::info!(target: "twitch-adblock", "watching ad host {host}");
                 if let Err(e) = add_filter(&self.webview, &filter) {
                     log::warn!(target: "twitch-adblock", "could not watch {host}: {e}");
@@ -185,31 +196,53 @@ fn host_matches(filter: &str, host: &str) -> bool {
         .is_some_and(|domain| host.ends_with(&format!(".{domain}")))
 }
 
-/// (URI, method, Origin header, User-Agent header) of a request.
-unsafe fn request_info(
-    args: &ICoreWebView2WebResourceRequestedEventArgs,
-) -> windows::core::Result<(String, String, Option<String>, Option<String>)> {
-    // SAFETY: the caller guarantees live args on the UI thread.
+/// Whether `host` serves Twitch video (a host of [`FILTERS`]). The filter
+/// lists leave these requests to this module.
+///
+/// # Arguments
+///
+/// * `host` - A request's host name.
+///
+/// # Returns
+///
+/// `true` for the playlist and segment hosts.
+pub(crate) fn is_video_host(host: &str) -> bool {
+    FILTERS.iter().any(|f| host_matches(f, host))
+}
+
+/// Read a string a WebView2 getter writes through an out-pointer (C style).
+///
+/// # Arguments
+///
+/// * `get` - Calls the getter with the out-pointer. The getter is `unsafe`,
+///   so the caller writes the closure inside an `unsafe` block.
+///
+/// # Returns
+///
+/// The string, copied into Rust and the WebView2 copy freed.
+///
+/// # Errors
+///
+/// Returns the getter's COM error.
+pub(crate) fn read_string(
+    get: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>,
+) -> windows::core::Result<String> {
+    let mut value = PWSTR::null();
+    get(&mut value)?;
+    Ok(webview2_com::take_pwstr(value))
+}
+
+/// (method, Origin header, User-Agent header) of a request.
+unsafe fn request_details(
+    request: &ICoreWebView2WebResourceRequest,
+) -> windows::core::Result<(String, Option<String>, Option<String>)> {
+    // SAFETY: the caller guarantees a live request on the UI thread.
     unsafe {
-        let request = args.Request()?;
-        let mut uri = PWSTR::null();
-        request.Uri(&mut uri)?;
-        let mut method = PWSTR::null();
-        request.Method(&mut method)?;
+        let method = read_string(|out| request.Method(out))?;
         let headers = request.Headers()?;
-        let header = |name: &str| {
-            let mut value = PWSTR::null();
-            headers
-                .GetHeader(&HSTRING::from(name), &mut value)
-                .ok()
-                .map(|()| webview2_com::take_pwstr(value))
-        };
-        Ok((
-            webview2_com::take_pwstr(uri),
-            webview2_com::take_pwstr(method),
-            header("Origin"),
-            header("User-Agent"),
-        ))
+        let header =
+            |name: &str| read_string(|out| headers.GetHeader(&HSTRING::from(name), out)).ok();
+        Ok((method, header("Origin"), header("User-Agent")))
     }
 }
 
@@ -298,6 +331,9 @@ mod tests {
         ));
         assert!(!host_matches("*.ttvnw.net/*", "ads.example.com"));
         assert!(!host_matches("*.ttvnw.net/*", "evilttvnw.net"));
+        assert!(is_video_host("video-weaver.fra05.hls.ttvnw.net"));
+        assert!(is_video_host("d1m7jfoe9zdc1j.live-video.net"));
+        assert!(!is_video_host("www.twitch.tv"));
     }
 
     #[test]

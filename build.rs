@@ -33,9 +33,9 @@ fn main() {
 
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/icon.ico")
-        .set("FileDescription", "Duostream: YouTube and Twitch player")
-        .set("ProductName", "Duostream")
-        .set("OriginalFilename", "duostream.exe");
+        .set("FileDescription", "StreamForge: YouTube and Twitch player")
+        .set("ProductName", "StreamForge")
+        .set("OriginalFilename", "streamforge.exe");
     // A broken resource should fail the build loudly rather than silently
     // produce an exe without an icon.
     res.compile()

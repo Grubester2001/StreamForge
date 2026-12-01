@@ -41,14 +41,14 @@ jobs:
   benchmarks:
     # Shared CI machines are too noisy to fail a run on a slowdown, so this
     # job only checks that the benchmarks run, and prints their timings for
-    # comparing runs by eye (see benches/playlists.rs).
+    # comparing runs by eye (see benches/).
     name: Benchmarks
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo bench --locked --bench playlists
+      - run: cargo bench --locked --bench playlists --bench blocklist
 
   msrv:
     name: Minimum Rust version (1.90)

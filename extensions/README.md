@@ -2,7 +2,7 @@
 
 These folders are embedded into the app at build time (see `build.rs` and
 `src/extensions.rs`), unpacked to
-`%LOCALAPPDATA%\duostream\extensions\` on first run, and installed into
+`%LOCALAPPDATA%\streamforge\extensions\` on first run, and installed into
 the WebView2 profile.
 
 ## improvedtube

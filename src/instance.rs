@@ -289,7 +289,7 @@ mod tests {
 
     /// A fresh, empty temp folder unique to `name`.
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("duostream_test_instance_{name}"));
+        let dir = std::env::temp_dir().join(format!("streamforge_test_instance_{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         dir

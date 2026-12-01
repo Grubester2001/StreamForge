@@ -25,7 +25,7 @@ const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 /// # Examples
 ///
 /// ```
-/// let id = duostream::random::alphanumeric(32);
+/// let id = streamforge::random::alphanumeric(32);
 /// assert_eq!(id.len(), 32);
 /// ```
 pub fn alphanumeric(len: usize) -> String {

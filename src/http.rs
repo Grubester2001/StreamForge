@@ -1,9 +1,9 @@
-//! HTTP for the ad blocker, behind a trait so tests can replace the network.
+//! HTTP for the ad blockers, behind a trait so tests can replace the network.
 //!
-//! The [`Engine`](super::Engine) only talks to Twitch through
-//! [`HttpClient::send`]. In the app that is [`UreqClient`]; the engine's
-//! tests pass a scripted fake instead, so every ad-blocking path can be
-//! tested offline.
+//! The Twitch [`Engine`](crate::twitch_adblock::Engine) and the filter-list
+//! downloader ([`crate::blocklist::load`]) only reach the network through
+//! [`HttpClient::send`]. In the app that is [`UreqClient`]; their tests pass
+//! scripted fakes instead, so every path can be tested offline.
 //!
 //! (A Rust *trait* is like a Python abstract base class / `Protocol`: a set
 //! of methods a type promises to implement. `dyn HttpClient` is "some type
@@ -132,10 +132,25 @@ pub struct UreqClient {
 
 impl Default for UreqClient {
     fn default() -> Self {
+        Self::with_timeout(TIMEOUT)
+    }
+}
+
+impl UreqClient {
+    /// A client whose requests each give up after `timeout`.
+    ///
+    /// # Arguments
+    ///
+    /// * `timeout` - Limit for one whole request (connect + response).
+    ///
+    /// # Returns
+    ///
+    /// The client.
+    pub fn with_timeout(timeout: Duration) -> Self {
         let config = ureq::Agent::config_builder()
             // Report 4xx/5xx as responses, like a browser's fetch().
             .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
+            .timeout_global(Some(timeout))
             .build();
         Self {
             agent: ureq::Agent::new_with_config(config),

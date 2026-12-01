@@ -70,6 +70,12 @@ impl Shown {
     }
 }
 
+/// Tray icon while playing: a fire-coloured play triangle on a forge tile.
+const PLAYING_ICON_PNG: &[u8] = include_bytes!("../assets/tray.png");
+
+/// Tray icon while paused: the same tile cooled to steel grey, with pause bars.
+const PAUSED_ICON_PNG: &[u8] = include_bytes!("../assets/tray-paused.png");
+
 /// Decode a PNG embedded in the binary into a tray icon.
 fn icon_from_png(bytes: &[u8]) -> Icon {
     let img = image::load_from_memory(bytes)
@@ -85,8 +91,8 @@ impl Tray {
     /// Must be called on the main thread after the event loop exists (a
     /// Windows tray icon is tied to the thread that created it).
     pub fn new() -> Result<Self, tray_icon::Error> {
-        let playing_icon = icon_from_png(include_bytes!("../assets/tray.png"));
-        let paused_icon = icon_from_png(include_bytes!("../assets/tray-paused.png"));
+        let playing_icon = icon_from_png(PLAYING_ICON_PNG);
+        let paused_icon = icon_from_png(PAUSED_ICON_PNG);
 
         let mut entries = vec![
             ("Play/Pause".to_owned(), TrayAction::PlayPause),
@@ -176,6 +182,12 @@ impl Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_tray_icons_decode() {
+        icon_from_png(PLAYING_ICON_PNG);
+        icon_from_png(PAUSED_ICON_PNG);
+    }
 
     fn media(channel: &str, title: &str) -> MediaInfo {
         MediaInfo {

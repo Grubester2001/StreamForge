@@ -1,13 +1,13 @@
 [package]
-name = "duostream"
-version = "1.1.0"
+name = "streamforge"
+version = "1.5.0"
 edition = "2024"
 # Oldest Rust that builds this crate (tray-icon and muda need 1.90). CI checks it.
 rust-version = "1.90"
 description = "Desktop player for YouTube videos and Twitch live streams, built on the ai_youtube_music architecture"
 authors = ["Brandon Graeber"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/BrandonG2001/duostream"
+repository = "https://github.com/BrandonG2001/StreamForge"
 readme = "README.md"
 # A desktop app, not a library: never upload it to crates.io by accident.
 publish = false
@@ -43,6 +43,11 @@ thiserror = "2.0.21"
 crossbeam-channel = "0.5.17"
 secrecy = { version = "0.10.3", features = ["serde"] }
 anyhow = "1.0.105"
+# Brave's ad-block engine: reads uBlock Origin / EasyList filter lists and
+# answers "block this request?" (src/blocklist). Without its default
+# `single-thread` feature, so the engine can be built on a background thread
+# and then shared with the UI thread.
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 
 # WebView2 COM interfaces for the bundled browser extensions
 # (src/extensions.rs) and Twitch request interception
@@ -68,4 +73,8 @@ criterion = { version = "0.8.2", default-features = false, features = ["cargo_be
 [[bench]]
 name = "playlists"
 # Criterion provides its own `main`, instead of the built-in bench runner.
+harness = false
+
+[[bench]]
+name = "blocklist"
 harness = false

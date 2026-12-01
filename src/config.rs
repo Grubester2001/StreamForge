@@ -1,6 +1,6 @@
 //! Persistent configuration.
 //!
-//! One JSON file at `%APPDATA%\duostream\config.json`, written on
+//! One JSON file at `%APPDATA%\streamforge\config.json`, written on
 //! window moves (debounced) and on exit. Every struct keeps unknown keys in
 //! an `extra` map, so hand-edited values and settings from newer versions
 //! survive a save.
@@ -16,7 +16,8 @@
 //!   "options": { "tray": true, ... },
 //!   "shortcuts": { "mediaKeys": true },
 //!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true },
-//!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } }
+//!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
+//!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
 //! }
 //! ```
 //!
@@ -30,10 +31,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Folder name used under the OS config / data directories.
-pub const APP_DIR_NAME: &str = "duostream";
+pub const APP_DIR_NAME: &str = "streamforge";
 
-/// Folder name used before the app was renamed to Duostream (1.0.x).
-const LEGACY_APP_DIR_NAME: &str = "ai_youtube_twitch";
+/// Folder names the app used before, newest first: `duostream` (1.1.x)
+/// and `ai_youtube_twitch` (up to 1.0.1).
+const LEGACY_APP_DIR_NAMES: [&str; 2] = ["duostream", "ai_youtube_twitch"];
 
 /// Zoom levels WebView2 accepts: 25% to 500%, the same limits as Edge.
 pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.25..=5.0;
@@ -73,6 +75,9 @@ pub struct Config {
 
     twitch: TwitchConfig,
 
+    #[serde(rename = "filterLists")]
+    filter_lists: FilterListsConfig,
+
     /// Any other top-level keys (preserved on save, otherwise ignored).
     #[serde(flatten)]
     extra: Map<String, Value>,
@@ -89,6 +94,7 @@ impl Default for Config {
             shortcuts: ShortcutsConfig::default(),
             youtube: YouTubeConfig::default(),
             twitch: TwitchConfig::default(),
+            filter_lists: FilterListsConfig::default(),
             extra: Map::new(),
         }
     }
@@ -261,9 +267,39 @@ pub struct TwitchConfig {
     pub extra: Map<String, Value>,
 }
 
+/// `filterLists` section: ad and tracker blocking on every site with
+/// uBlock Origin-style filter lists (src/blocklist). Windows only.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct FilterListsConfig {
+    /// Block requests and hide elements the lists match. Also toggled from
+    /// the menu bar (Settings → Block ads with filter lists).
+    pub enabled: bool,
+
+    /// The lists, as URLs. Downloaded at startup and saved for a week;
+    /// changing them rebuilds the saved copy.
+    pub lists: Vec<String>,
+
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for FilterListsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            lists: crate::blocklist::DEFAULT_LISTS
+                .iter()
+                .map(|url| (*url).to_owned())
+                .collect(),
+            extra: Map::new(),
+        }
+    }
+}
+
 /// Folder for the app's machine-local data: the web view profile, unpacked
-/// extensions and logs. `%LOCALAPPDATA%\duostream` on Windows
-/// (`~/.local/share/duostream` on Linux); the current folder if the
+/// extensions and logs. `%LOCALAPPDATA%\streamforge` on Windows
+/// (`~/.local/share/streamforge` on Linux); the current folder if the
 /// OS reports none.
 pub fn data_dir() -> PathBuf {
     dirs::data_local_dir()
@@ -271,8 +307,8 @@ pub fn data_dir() -> PathBuf {
         .join(APP_DIR_NAME)
 }
 
-/// Move the folders from before the rename (`ai_youtube_twitch`) to their
-/// new names, so the config, sign-ins and logs carry over.
+/// Move the folders from before the renames (`duostream`,
+/// `ai_youtube_twitch`) to their new names, so the config, sign-ins and logs carry over.
 ///
 /// Must run before anything opens files in those folders (the log file,
 /// the web view profile).
@@ -291,20 +327,26 @@ pub fn migrate_legacy_dirs() -> Vec<io::Result<PathBuf>> {
         .collect()
 }
 
-/// Rename `base/ai_youtube_twitch` to `base/duostream` if only the old one
-/// exists. `None` when there is nothing to move.
+/// Rename the newest legacy folder in `base` to `base/streamforge`, unless
+/// the new folder already exists. `None` when there is nothing to move.
 fn migrate_dir(base: &Path) -> Option<io::Result<PathBuf>> {
-    let legacy = base.join(LEGACY_APP_DIR_NAME);
     let current = base.join(APP_DIR_NAME);
-    if current.exists() || !legacy.is_dir() {
+    if current.exists() {
         return None;
     }
+    // `?` on an `Option` returns `None` early, so no legacy folder means
+    // nothing to do. `find` stops at the first match, like Python's
+    // `next((d for d in dirs if d.is_dir()), None)`.
+    let legacy = LEGACY_APP_DIR_NAMES
+        .iter()
+        .map(|name| base.join(name))
+        .find(|dir| dir.is_dir())?;
     Some(fs::rename(&legacy, &current).map(|()| current))
 }
 
 impl Config {
-    /// `%APPDATA%\duostream\config.json` on Windows
-    /// (`~/.config/duostream/config.json` on Linux).
+    /// `%APPDATA%\streamforge\config.json` on Windows
+    /// (`~/.config/streamforge/config.json` on Linux).
     pub fn path() -> PathBuf {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
@@ -479,6 +521,20 @@ impl Config {
         &self.twitch
     }
 
+    /// The `filterLists` section (read-only).
+    pub fn filter_lists(&self) -> &FilterListsConfig {
+        &self.filter_lists
+    }
+
+    /// Switch filter-list blocking on or off (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
+    pub fn set_filter_lists_enabled(&mut self, on: bool) {
+        self.filter_lists.enabled = on;
+    }
+
     /// Switch Twitch ad blocking on or off (menu bar).
     ///
     /// # Arguments
@@ -567,34 +623,50 @@ mod tests {
 
     /// A fresh, empty temp folder unique to `name`.
     fn temp_base(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("duostream_test_migrate_{name}"));
+        let dir = std::env::temp_dir().join(format!("streamforge_test_migrate_{name}"));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
 
     #[test]
-    fn migrate_moves_legacy_folder() {
-        let base = temp_base("moves");
-        fs::create_dir(base.join(LEGACY_APP_DIR_NAME)).unwrap();
-        fs::write(base.join(LEGACY_APP_DIR_NAME).join("config.json"), "{}").unwrap();
+    fn migrate_moves_each_legacy_folder() {
+        for legacy in LEGACY_APP_DIR_NAMES {
+            let base = temp_base(&format!("moves_{legacy}"));
+            fs::create_dir(base.join(legacy)).unwrap();
+            fs::write(base.join(legacy).join("config.json"), "{}").unwrap();
 
-        let moved = migrate_dir(&base).expect("needs moving").unwrap();
+            let moved = migrate_dir(&base).expect("needs moving").unwrap();
 
-        assert_eq!(moved, base.join(APP_DIR_NAME));
-        assert!(moved.join("config.json").is_file());
-        assert!(!base.join(LEGACY_APP_DIR_NAME).exists());
+            assert_eq!(moved, base.join(APP_DIR_NAME));
+            assert!(moved.join("config.json").is_file());
+            assert!(!base.join(legacy).exists());
+            fs::remove_dir_all(&base).unwrap();
+        }
+    }
+
+    #[test]
+    fn migrate_prefers_newest_legacy_folder() {
+        let base = temp_base("newest");
+        for legacy in LEGACY_APP_DIR_NAMES {
+            fs::create_dir(base.join(legacy)).unwrap();
+        }
+
+        migrate_dir(&base).expect("needs moving").unwrap();
+
+        assert!(!base.join(LEGACY_APP_DIR_NAMES[0]).exists());
+        assert!(base.join(LEGACY_APP_DIR_NAMES[1]).exists());
         fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
     fn migrate_keeps_existing_new_folder() {
         let base = temp_base("keeps");
-        fs::create_dir(base.join(LEGACY_APP_DIR_NAME)).unwrap();
+        fs::create_dir(base.join(LEGACY_APP_DIR_NAMES[0])).unwrap();
         fs::create_dir(base.join(APP_DIR_NAME)).unwrap();
 
         assert!(migrate_dir(&base).is_none());
-        assert!(base.join(LEGACY_APP_DIR_NAME).exists());
+        assert!(base.join(LEGACY_APP_DIR_NAMES[0]).exists());
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -618,6 +690,27 @@ mod tests {
         assert_eq!(json["youtube"]["improvedTube"], true);
         assert_eq!(json["twitch"]["adblock"]["enabled"], true);
         assert_eq!(json["twitch"]["adblock"]["backupPlayerTypes"][0], "embed");
+        assert_eq!(json["filterLists"]["enabled"], true);
+        assert_eq!(
+            json["filterLists"]["lists"][0],
+            crate::blocklist::DEFAULT_LISTS[0]
+        );
+    }
+
+    #[test]
+    fn filter_lists_can_be_replaced_and_switched_off() {
+        let mut cfg: Config =
+            serde_json::from_str(r#"{ "filterLists": { "lists": ["https://my/list.txt"] } }"#)
+                .unwrap();
+        assert!(cfg.filter_lists().enabled);
+        assert_eq!(cfg.filter_lists().lists, ["https://my/list.txt"]);
+
+        cfg.set_filter_lists_enabled(false);
+
+        assert_eq!(
+            serde_json::to_value(&cfg).unwrap()["filterLists"]["enabled"],
+            false
+        );
     }
 
     #[test]

@@ -17,6 +17,8 @@ use crate::{
     RESTARTED_FLAG, UserEvent, create_webview_with_retry, extensions, forward_os_events,
     open_settings, twitch_adblock, url_from_args, window,
 };
+#[cfg(windows)]
+use crate::{blocklist, config};
 use anyhow::Context;
 use std::path::Path;
 use std::sync::Arc;
@@ -50,6 +52,9 @@ pub struct App {
     settings: Option<(Window, WebView)>,
     #[cfg(windows)]
     twitch_interceptor: Option<twitch_adblock::webview::Interceptor>,
+    /// Filter-list blocking, once it was first switched on.
+    #[cfg(windows)]
+    filter_lists: Option<blocklist::webview::FilterBlocker>,
     webview: WebView,
     /// WebView2's profile folder (sign-ins, cache, installed extensions).
     web_context: WebContext,
@@ -107,6 +112,7 @@ impl App {
             &window,
             cfg.youtube().improved_tube,
             cfg.twitch().adblock.enabled,
+            cfg.filter_lists().enabled,
         );
 
         // A URL on the command line (e.g. from a shortcut) wins over the config.
@@ -150,6 +156,18 @@ impl App {
             .map_err(|e| log::error!(target: "twitch-adblock", "could not intercept requests: {e}"))
             .ok()
         });
+        // Filter lists: hooked now, so the first page is already filtered
+        // once the engine is ready (seconds on a first run, instant later).
+        #[cfg(windows)]
+        let filter_lists = if cfg.filter_lists().enabled {
+            start_filter_lists(&webview, &cfg, app_data, &proxy)
+        } else {
+            None
+        };
+        #[cfg(not(windows))]
+        if cfg.filter_lists().enabled {
+            log::info!(target: "filter-lists", "not available on this system yet (needs WebView2)");
+        }
         let p = proxy.clone();
         extensions::sync(&webview, improvedtube.as_ref(), move |result| {
             let _ = p.send_event(UserEvent::ExtensionsReady(result));
@@ -183,6 +201,8 @@ impl App {
             settings: None,
             #[cfg(windows)]
             twitch_interceptor,
+            #[cfg(windows)]
+            filter_lists,
             webview,
             web_context,
             menu_bar,
@@ -290,6 +310,12 @@ impl App {
                     }
                 }
             }
+            #[cfg(windows)]
+            UserEvent::FilterListsReady => {
+                if let Some(blocker) = &self.filter_lists {
+                    blocker.on_ready(&self.webview);
+                }
+            }
         }
     }
 
@@ -368,6 +394,7 @@ impl App {
             MenuBarAction::Open(platform) => load_url(&self.webview, platform.home_url()),
             MenuBarAction::ImprovedTubeSettings => self.show_improvedtube_settings(target),
             MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
+            MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
         }
     }
 
@@ -418,6 +445,27 @@ impl App {
         self.cfg.set_twitch_adblock_enabled(on);
         self.saver.request_save();
         run_script(&self.webview, &twitch_adblock::set_enabled_js(on));
+    }
+
+    /// Settings → Block ads with filter lists. The first time it is switched
+    /// on, the lists are loaded.
+    fn set_filter_lists(&mut self, on: bool) {
+        log::info!(
+            target: "filter-lists",
+            "blocking turned {}",
+            if on { "on" } else { "off" }
+        );
+        self.cfg.set_filter_lists_enabled(on);
+        self.saver.request_save();
+        #[cfg(windows)]
+        match &self.filter_lists {
+            Some(blocker) => blocker.set_enabled(on, &self.webview),
+            None if on => {
+                self.filter_lists =
+                    start_filter_lists(&self.webview, &self.cfg, &config::data_dir(), &self.proxy);
+            }
+            None => {}
+        }
     }
 
     /// A second launch: open its URL, if any, and bring the window forward.
@@ -488,6 +536,40 @@ impl App {
             log::error!(target: "config", "failed to save {}: {e}", Config::path().display());
         }
     }
+}
+
+/// Hook filter-list blocking into `webview` and load the lists in the
+/// background; [`UserEvent::FilterListsReady`] arrives when they are ready.
+///
+/// # Arguments
+///
+/// * `webview` - The main web view.
+/// * `cfg` - Supplies the list URLs.
+/// * `app_data` - The app's data folder, where the engine is saved.
+/// * `proxy` - Wakes the event loop once the lists are ready.
+///
+/// # Returns
+///
+/// The blocker, or `None` if WebView2 refused the hook (logged); the app
+/// then runs without filter lists.
+#[cfg(windows)]
+fn start_filter_lists(
+    webview: &WebView,
+    cfg: &Config,
+    app_data: &Path,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> Option<blocklist::webview::FilterBlocker> {
+    let p = proxy.clone();
+    blocklist::webview::FilterBlocker::start(
+        webview,
+        cfg.filter_lists().lists.clone(),
+        app_data,
+        move || {
+            let _ = p.send_event(UserEvent::FilterListsReady);
+        },
+    )
+    .map_err(|e| log::error!(target: "filter-lists", "could not intercept requests: {e}"))
+    .ok()
 }
 
 /// Why startup stops when the web view cannot be created.

@@ -1,4 +1,4 @@
-//! # duostream
+//! # streamforge
 //!
 //! A desktop app for watching YouTube videos and Twitch live streams,
 //! built on the architecture of `ai_youtube_music`:
@@ -14,6 +14,7 @@
 //! | Menu bar (switch site, extension settings)| [`menu_bar`]                   |
 //! | Bundled browser extensions (ImprovedTube) | [`extensions`]                 |
 //! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
+//! | Filter-list ad blocking, every site       | [`blocklist`]                  |
 //! | Tray icon / media keys / single instance  | [`tray`], [`media_keys`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
@@ -41,10 +42,13 @@ mod player;
 mod tray;
 mod window;
 
-// The platform-independent core is the `duostream` library (src/lib.rs).
+// The platform-independent core is the `streamforge` library (src/lib.rs).
 // Importing its modules here makes them reachable as `crate::config` etc.
 // from every module of the app, as if they were declared here.
-use duostream::{config, platform, random, twitch_adblock};
+use streamforge::{config, platform, random, twitch_adblock};
+// Only the WebView2 code (app.rs) uses the filter lists.
+#[cfg(windows)]
+use streamforge::blocklist;
 
 use app::App;
 use config::Config;
@@ -76,7 +80,7 @@ static OVERRIDE_USER_AGENT: LazyLock<String> = LazyLock::new(|| {
         .map_err(|e| log::warn!(target: "webview", "cannot read the WebView2 version: {e}"))
         .ok();
     #[cfg(not(windows))]
-    let version = None;
+    let version: Option<String> = None;
     chrome_user_agent(UA_PLATFORM, version.as_deref())
 });
 
@@ -135,6 +139,9 @@ enum UserEvent {
     /// The Twitch ad blocker finished a request on a background thread.
     #[cfg(windows)]
     TwitchAdblock(twitch_adblock::webview::Completion),
+    /// The filter lists finished loading on their background thread.
+    #[cfg(windows)]
+    FilterListsReady,
 }
 
 fn main() {
@@ -344,6 +351,37 @@ fn build_webview(
             let _ = title_proxy.send_event(UserEvent::TitleChanged(title));
         });
 
+    attach(builder, window)
+}
+
+/// Create the web view `builder` describes, filling `window`.
+///
+/// On Linux it goes into the GTK box tao gives every window, which works on
+/// both X11 and Wayland; wry's plain `build` supports only X11 there.
+///
+/// # Errors
+///
+/// Returns wry's error if the web view cannot be created.
+#[cfg(target_os = "linux")]
+fn attach<'a>(builder: WebViewBuilder<'a>, window: &'a Window) -> wry::Result<WebView> {
+    // Traits that add the GTK-specific methods (`default_vbox`, `build_gtk`)
+    // to tao's window and wry's builder; Rust only allows calling a trait's
+    // methods once the trait is imported.
+    use tao::platform::unix::WindowExtUnix;
+    use wry::WebViewBuilderExtUnix;
+    let vbox = window
+        .default_vbox()
+        .expect("tao windows are created with their default GTK box");
+    builder.build_gtk(vbox)
+}
+
+/// Create the web view `builder` describes, filling `window`.
+///
+/// # Errors
+///
+/// Returns wry's error if the web view cannot be created.
+#[cfg(not(target_os = "linux"))]
+fn attach(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
     builder.build(window)
 }
 
@@ -411,7 +449,7 @@ fn open_settings(
     let page = extensions::page_url(extension_id, extensions::IMPROVEDTUBE_SETTINGS_PAGE);
     let own_origin = extensions::page_url(extension_id, "");
     let nav_proxy = proxy.clone();
-    let built = with_shared_settings(
+    let builder = with_shared_settings(
         WebViewBuilder::new_with_web_context(web_context),
         cfg,
         proxy,
@@ -431,9 +469,8 @@ fn open_settings(
             Route::Block => {}
         }
         false
-    })
-    .build(&settings_window);
-    match built {
+    });
+    match attach(builder, &settings_window) {
         Ok(view) => {
             settings_window.set_visible(true);
             Some((settings_window, view))
@@ -524,7 +561,7 @@ fn open_external(url: &str) {
 }
 
 /// The first command-line argument that is a link the app can show, e.g.
-/// `duostream.exe https://youtu.be/dQw4w9WgXcQ`.
+/// `streamforge.exe https://youtu.be/dQw4w9WgXcQ`.
 fn url_from_args(args: &[String]) -> Option<String> {
     args.iter()
         .skip(1)

@@ -44,8 +44,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $asset = "duostream-${{ github.ref_name }}-windows-x64.exe"
-          Copy-Item target/release/duostream.exe $asset
-          gh release create "${{ github.ref_name }}" $asset `
-            --title "Duostream ${{ github.ref_name }}" `
+          $asset = "streamforge-${{ github.ref_name }}-windows-x64.exe"
+          Copy-Item target/release/streamforge.exe $asset
+          # The notices go with the binary: the MIT license of the `vaft`
+          # code inside it requires its notice in every copy.
+          gh release create "${{ github.ref_name }}" $asset THIRD-PARTY-NOTICES.md `
+            --title "StreamForge ${{ github.ref_name }}" `
             --notes-file release-notes.md

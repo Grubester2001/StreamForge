@@ -12,7 +12,7 @@ use tao::monitor::MonitorHandle;
 use tao::window::{Icon, Window, WindowBuilder};
 
 /// Window title until the page sets one, and the tray tooltip prefix.
-pub const APP_NAME: &str = "Duostream";
+pub const APP_NAME: &str = "StreamForge";
 
 /// Small enough for a corner "mini player" with always-on-top, large
 /// enough that YouTube's layout does not break.
@@ -40,7 +40,7 @@ pub fn create<T: 'static>(
     target: &EventLoopWindowTarget<T>,
     cfg: &Config,
 ) -> Result<Window, tao::error::OsError> {
-    let window = WindowBuilder::new()
+    let window = with_icons(WindowBuilder::new())
         .with_title(
             cfg.options()
                 .custom_window_title
@@ -52,7 +52,6 @@ pub fn create<T: 'static>(
             cfg.window_size().height,
         ))
         .with_min_inner_size(MIN_SIZE)
-        .with_window_icon(load_icon())
         // Shown later, once the web view exists, if `options.appVisible` is
         // true, so the user never sees an empty window.
         .with_visible(false)
@@ -68,30 +67,56 @@ pub fn create<T: 'static>(
 }
 
 /// A small fixed-size extra window (e.g. ImprovedTube's settings), with the
-/// app icon. Created hidden; the caller shows it once its content exists.
+/// app icons. Created hidden; the caller shows it once its content exists.
 pub fn create_secondary<T: 'static>(
     target: &EventLoopWindowTarget<T>,
     title: &str,
     width: f64,
     height: f64,
 ) -> Option<Window> {
-    WindowBuilder::new()
+    with_icons(WindowBuilder::new())
         .with_title(title)
         .with_inner_size(LogicalSize::new(width, height))
         .with_resizable(false)
         .with_maximizable(false)
-        .with_window_icon(load_icon())
         .with_visible(false)
         .build(target)
         .map_err(|e| log::warn!(target: "window", "could not create {title:?}: {e}"))
         .ok()
 }
 
-/// The app icon, embedded into the binary at compile time.
-fn load_icon() -> Option<Icon> {
-    let img = image::load_from_memory(include_bytes!("../assets/icon.png"))
-        .ok()?
-        .into_rgba8();
+/// The square app icon: the taskbar, Alt+Tab and the Linux dock.
+const TASKBAR_ICON_PNG: &[u8] = include_bytes!("../assets/taskbar-icon.png");
+
+/// The gear icon in the title bar (Windows only; Windows is the one
+/// platform where the title bar and the taskbar can show different icons).
+#[cfg(windows)]
+const TITLE_BAR_ICON_PNG: &[u8] = include_bytes!("../assets/window-icon.png");
+
+/// Give a window builder the app icons.
+///
+/// On Windows the title bar shows the gear and the taskbar the square
+/// icon. Elsewhere a window has one icon, which docks and taskbars show,
+/// so it is the square one.
+fn with_icons(builder: WindowBuilder) -> WindowBuilder {
+    #[cfg(windows)]
+    {
+        // An extension trait: importing it adds `with_taskbar_icon` to
+        // `WindowBuilder`, a bit like a mixin in Python.
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder
+            .with_window_icon(decode_icon(TITLE_BAR_ICON_PNG))
+            .with_taskbar_icon(decode_icon(TASKBAR_ICON_PNG))
+    }
+    #[cfg(not(windows))]
+    {
+        builder.with_window_icon(decode_icon(TASKBAR_ICON_PNG))
+    }
+}
+
+/// Decode a PNG embedded at compile time into a window icon.
+fn decode_icon(png: &[u8]) -> Option<Icon> {
+    let img = image::load_from_memory(png).ok()?.into_rgba8();
     let (w, h) = img.dimensions();
     Icon::from_rgba(img.into_raw(), w, h).ok()
 }
@@ -305,5 +330,22 @@ impl GeometrySaver {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_icons_decode() {
+        assert!(decode_icon(TASKBAR_ICON_PNG).is_some());
+        #[cfg(windows)]
+        assert!(decode_icon(TITLE_BAR_ICON_PNG).is_some());
+    }
+
+    #[test]
+    fn invalid_png_gives_no_icon() {
+        assert!(decode_icon(b"not a png").is_none());
     }
 }
