@@ -113,6 +113,8 @@ impl App {
         let menu_bar = MenuBar::new(
             &window,
             MenuBarOptions {
+                keep_playing: cfg.options().keep_playing_across_sites,
+                speed_controller: cfg.options().speed_controller,
                 improvedtube: cfg.youtube().improved_tube,
                 twitch_adblock: cfg.twitch().adblock.enabled,
                 filter_lists: cfg.filter_lists().enabled,
@@ -467,7 +469,8 @@ impl App {
     ///   the kept view of that site as it is.
     fn open(&mut self, platform: Platform, url: Option<&str>) {
         let background = self.background.as_ref().map(|bg| &bg.now);
-        match plan_open(platform, &self.active.now, background) {
+        let keep_playing = self.cfg.options().keep_playing_across_sites;
+        match plan_open(platform, &self.active.now, background, keep_playing) {
             OpenPlan::Navigate => self.navigate(platform, url.unwrap_or(platform.home_url())),
             OpenPlan::SwapIn => {
                 let Some(kept) = self.background.take() else {
@@ -604,6 +607,13 @@ impl App {
             MenuBarAction::ImprovedTubeSettings => self.show_improvedtube_settings(target),
             MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
             MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
+            MenuBarAction::KeepPlaying(on) => self.set_keep_playing(on),
+            MenuBarAction::SpeedController(on) => {
+                // Its script is given to each view when the view is made,
+                // so the change shows after "Restart to apply".
+                self.cfg.set_speed_controller(on);
+                self.save_now();
+            }
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }
@@ -611,6 +621,21 @@ impl App {
                 self.set_site_visible(platform, visible);
             }
             MenuBarAction::Restart => self.restart_app(control_flow),
+        }
+    }
+
+    /// Settings → Keep playing when switching sites. Switched off, a site
+    /// already kept in the background stops now.
+    fn set_keep_playing(&mut self, on: bool) {
+        self.cfg.set_keep_playing_across_sites(on);
+        self.save_now();
+        if !on && let Some(old) = self.background.take() {
+            log::info!(
+                target: "views",
+                "keeping sites switched off; closing {} in the background",
+                old.now.platform.display_name()
+            );
+            self.update_tray();
         }
     }
 

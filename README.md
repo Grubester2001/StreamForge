@@ -43,9 +43,11 @@ attaches it to a GitHub release with that changelog section as its notes.
   video or song plays keeps it playing, hidden. Opening that site again
   shows it where it is; once something starts playing on the site you are
   on, the hidden one is closed. Play/Pause, Next and Previous (tray, media
-  keys) go to the hidden one until then.
+  keys) go to the hidden one until then. Switch it off with **Settings →
+  Keep playing when switching sites**.
 - **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
-  unchecked sites leave the menu bar and the tray after **Restart to apply**.
+  unchecked sites leave the menu bar and the tray after **Settings → Restart
+  to apply**.
 - **Playback speed on every site**, with the keys of the VideoSpeed Controller
   extension: `S` / `D` slower / faster, `R` reset, `G` preferred speed (1.8),
   `Z` / `X` back / forward 10 s, `V` show or hide the overlay. See
@@ -124,7 +126,8 @@ changes are overwritten when the app saves on exit.
     "customWindowTitle": "My Player",// optional; default follows the page title
     "zoomFactor": 1.0,
     "hiddenSites": ["kick"],         // left out of the menu bar and tray (Settings → Sites)
-    "speedController": true          // playback-speed keys and overlay (applied at restart)
+    "speedController": true,         // playback-speed keys and overlay (applied at restart)
+    "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
   },
   "shortcuts": { "mediaKeys": true },
   "youtube": {
@@ -317,7 +320,8 @@ where WebKitGTK cannot load extensions.
 - The speed is remembered per site and given to each newly loaded video
   once, so a speed chosen in the site's own menu is left alone.
 - Live streams are left at 1.0x and get no overlay.
-- To turn it off, set `"speedController": false` in `options` and restart.
+- To turn it off, uncheck **Settings → Speed controls on videos** and choose
+  **Settings → Restart to apply** (saved as `options.speedController`).
 
 ## Jellyfin
 

@@ -12,15 +12,17 @@ All notable changes to this project are documented here. The format follows
   video or song plays keeps it playing in a hidden view of its own. Opening
   its site again brings it back without reloading, and it is closed once
   something starts playing on the site on screen. Until then the tray and
-  the media keys control it.
+  the media keys control it. Switched with **Settings → Keep playing when
+  switching sites** (`options.keepPlayingAcrossSites`), immediately.
 - **Playback speed on every site**: the keys of the VideoSpeed Controller
   extension (`S`/`D` slower/faster, `R` reset, `G` 1.8x, `Z`/`X` 10 s back
   and forward, `V` overlay) and a small speed overlay on each video. The
   speed is remembered per site; live streams are left alone. A page script,
-  so it works on Linux too. Off with `options.speedController: false`.
+  so it works on Linux too. Switched with **Settings → Speed controls on
+  videos** (`options.speedController`), at the next start.
 - **Settings → Sites**: a checkbox per site. Unchecked sites leave the menu
-  bar and the tray once the app restarts (**Restart to apply** is in the
-  same menu); the last visible site cannot be hidden. Saved as
+  bar and the tray once the app restarts (**Settings → Restart to apply**);
+  the last visible site cannot be hidden. Saved as
   `options.hiddenSites`.
 - **Kick** (kick.com): a third site in the menu bar and the tray. Play/Pause
   works from the tray and the media keys, and the tray tooltip shows the

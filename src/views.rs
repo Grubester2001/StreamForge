@@ -93,6 +93,8 @@ pub enum OpenPlan {
 /// * `target` - The site to open.
 /// * `active` - The shown view's state.
 /// * `background` - The background view's state, if there is one.
+/// * `keep_playing` - `options.keepPlayingAcrossSites`; when off, a playing
+///   site is replaced like any other.
 ///
 /// # Returns
 ///
@@ -101,10 +103,11 @@ pub fn plan_open(
     target: Platform,
     active: &NowPlaying,
     background: Option<&NowPlaying>,
+    keep_playing: bool,
 ) -> OpenPlan {
     if active.platform != target && background.is_some_and(|b| b.platform == target) {
         OpenPlan::SwapIn
-    } else if active.platform != target && active.is_playing() {
+    } else if keep_playing && active.platform != target && active.is_playing() {
         OpenPlan::NewView
     } else {
         OpenPlan::Navigate
@@ -140,7 +143,7 @@ mod tests {
         let active = NowPlaying::idle(Platform::YouTube);
 
         assert_eq!(
-            plan_open(Platform::Twitch, &active, None),
+            plan_open(Platform::Twitch, &active, None, true),
             OpenPlan::Navigate
         );
     }
@@ -150,12 +153,22 @@ mod tests {
         let active = playing(Platform::YouTube);
 
         assert_eq!(
-            plan_open(Platform::Twitch, &active, None),
+            plan_open(Platform::Twitch, &active, None, true),
             OpenPlan::NewView
         );
         // The same site's home page replaces it, as before.
         assert_eq!(
-            plan_open(Platform::YouTube, &active, None),
+            plan_open(Platform::YouTube, &active, None, true),
+            OpenPlan::Navigate
+        );
+    }
+
+    #[test]
+    fn switched_off_a_playing_site_is_replaced() {
+        let active = playing(Platform::YouTube);
+
+        assert_eq!(
+            plan_open(Platform::Twitch, &active, None, false),
             OpenPlan::Navigate
         );
     }
@@ -166,11 +179,11 @@ mod tests {
         let background = playing(Platform::YouTube);
 
         assert_eq!(
-            plan_open(Platform::YouTube, &active, Some(&background)),
+            plan_open(Platform::YouTube, &active, Some(&background), true),
             OpenPlan::SwapIn
         );
         assert_eq!(
-            plan_open(Platform::Kick, &active, Some(&background)),
+            plan_open(Platform::Kick, &active, Some(&background), true),
             OpenPlan::Navigate
         );
     }

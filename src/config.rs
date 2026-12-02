@@ -202,8 +202,13 @@ pub struct Options {
     pub hidden_sites: Vec<String>,
 
     /// Playback-speed keys and overlay on every site's videos (see
-    /// src/platform/speed_controller.js). Applied at the next start.
+    /// src/platform/speed_controller.js), switched under Settings. Applied
+    /// at the next start.
     pub speed_controller: bool,
+
+    /// Switching site while something plays keeps it playing, hidden, until
+    /// the new site plays (see src/views.rs). Switched under Settings.
+    pub keep_playing_across_sites: bool,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -225,6 +230,7 @@ impl Default for Options {
             zoom_factor: 1.0,
             hidden_sites: Vec::new(),
             speed_controller: true,
+            keep_playing_across_sites: true,
             extra: Map::new(),
         }
     }
@@ -690,6 +696,25 @@ impl Config {
         self.filter_lists.enabled = on;
     }
 
+    /// Switch the speed controller on or off for the next start (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
+    pub fn set_speed_controller(&mut self, on: bool) {
+        self.options.speed_controller = on;
+    }
+
+    /// Switch keeping a playing site across site switches on or off (menu
+    /// bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
+    pub fn set_keep_playing_across_sites(&mut self, on: bool) {
+        self.options.keep_playing_across_sites = on;
+    }
+
     /// Switch Twitch ad blocking on or off (menu bar).
     ///
     /// # Arguments
@@ -904,6 +929,20 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{ "platform": "dailymotion" }"#).unwrap();
         assert_eq!(cfg.platform(), Platform::YouTube);
         assert_eq!(cfg.platform, "dailymotion"); // kept as-is for a newer build
+    }
+
+    #[test]
+    fn playback_switches_start_on_and_save_under_their_names() {
+        let mut cfg = Config::default();
+        assert!(cfg.options().speed_controller);
+        assert!(cfg.options().keep_playing_across_sites);
+
+        cfg.set_speed_controller(false);
+        cfg.set_keep_playing_across_sites(false);
+
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["options"]["speedController"], false);
+        assert_eq!(json["options"]["keepPlayingAcrossSites"], false);
     }
 
     #[test]

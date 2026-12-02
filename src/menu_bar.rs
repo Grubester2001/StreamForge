@@ -2,27 +2,33 @@
 //!
 //! ```text
 //! YouTube  Twitch  Kick  Rumble  Jellyfin                 Settings ▾
-//!                                          ┌───────────────────────────────┐
-//!                                          │ Jellyfin servers…             │
-//!                                          │ ImprovedTube…                 │
-//!                                          │───────────────────────────────│
-//!                                          │ ✓ Block Twitch ads            │
-//!                                          │ ✓ Block ads with filter lists │
-//!                                          └───────────────────────────────┘
+//!                               ┌──────────────────────────────────────────┐
+//!                               │ Jellyfin servers…                        │
+//!                               │ ImprovedTube…                            │
+//!                               │──────────────────────────────────────────│
+//!                               │ ✓ Keep playing when switching sites      │
+//!                               │ ✓ Speed controls on videos (at restart)  │
+//!                               │ ✓ Block Twitch ads                       │
+//!                               │ ✓ Block ads with filter lists            │
+//!                               │──────────────────────────────────────────│
+//!                               │ Sites                                  ▸ │
+//!                               │ Restart to apply                         │
+//!                               └──────────────────────────────────────────┘
 //! ```
 //!
 //! One entry per platform opens that site's home page. "Settings", on the
 //! right, holds the Jellyfin server page, ImprovedTube's settings window
-//! (when that extension is enabled) and switches that take effect
-//! immediately.
+//! (when that extension is enabled), switches, and the sites to show. The
+//! speed controls and the sites apply at the next start, hence "Restart to
+//! apply"; the other switches take effect immediately.
 //!
 //! Uses `muda` (the menu crate behind tray-icon), so clicks arrive through
 //! the same `MenuEvent` handler as the tray menu (see `UserEvent::Menu` in
 //! main.rs). The bar is hidden while a video is fullscreen.
 //!
 //! On Linux the bar is a GTK menu bar at the top of the window's GTK box.
-//! Its Settings menu has only "Jellyfin servers…": ImprovedTube and both ad
-//! blockers need WebView2.
+//! Its Settings menu leaves out ImprovedTube and both ad blockers, which
+//! need WebView2.
 
 use crate::platform::Platform;
 use tao::window::Window;
@@ -37,17 +43,23 @@ pub enum MenuBarAction {
     TwitchAdblock(bool),
     /// The "Block ads with filter lists" checkbox now reads `on`.
     FilterLists(bool),
+    /// The "Keep playing when switching sites" checkbox now reads `on`.
+    KeepPlaying(bool),
+    /// The "Speed controls on videos" checkbox now reads `on`.
+    SpeedController(bool),
     /// Open the page for changing the Jellyfin server addresses.
     JellyfinServers,
     /// A site's checkbox under Settings → Sites now reads `visible`.
     SiteVisible(Platform, bool),
-    /// Restart the app (to apply Settings → Sites).
+    /// Restart the app (to apply the speed controls and Settings → Sites).
     Restart,
 }
 
 /// What a checkbox of the Settings menu switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Switch {
+    KeepPlaying,
+    SpeedController,
     TwitchAdblock,
     FilterLists,
     /// Whether this site is in the menu bar and the tray.
@@ -58,6 +70,8 @@ impl Switch {
     /// The action to report once the checkbox reads `on`.
     fn action(self, on: bool) -> MenuBarAction {
         match self {
+            Switch::KeepPlaying => MenuBarAction::KeepPlaying(on),
+            Switch::SpeedController => MenuBarAction::SpeedController(on),
             Switch::TwitchAdblock => MenuBarAction::TwitchAdblock(on),
             Switch::FilterLists => MenuBarAction::FilterLists(on),
             Switch::Site(platform) => MenuBarAction::SiteVisible(platform, on),
@@ -74,6 +88,10 @@ type Toggle = (CheckMenuItem, Switch);
 /// built without copying it.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuBarOptions<'a> {
+    /// Initial state of "Keep playing when switching sites".
+    pub keep_playing: bool,
+    /// Initial state of "Speed controls on videos".
+    pub speed_controller: bool,
     /// Offer ImprovedTube's settings window.
     pub improvedtube: bool,
     /// Initial state of "Block Twitch ads".
@@ -133,7 +151,26 @@ impl MenuBar {
         // the code behind it is still compiled (and checked) everywhere.
         let improvedtube = options.improvedtube && cfg!(windows);
         // muda flips the check mark itself on click; `action_for` reads it.
-        let mut toggles: Vec<Toggle> = Vec::new();
+        let mut toggles: Vec<Toggle> = vec![
+            (
+                CheckMenuItem::new(
+                    "Keep playing when switching sites",
+                    true,
+                    options.keep_playing,
+                    None,
+                ),
+                Switch::KeepPlaying,
+            ),
+            (
+                CheckMenuItem::new(
+                    "Speed controls on videos (at restart)",
+                    true,
+                    options.speed_controller,
+                    None,
+                ),
+                Switch::SpeedController,
+            ),
+        ];
         if cfg!(windows) {
             toggles.push((
                 CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
@@ -160,18 +197,15 @@ impl MenuBar {
             items.push((item.id().clone(), MenuBarAction::ImprovedTubeSettings));
             let _ = settings.append(&item);
         }
-        if !toggles.is_empty() {
-            let _ = settings.append(&PredefinedMenuItem::separator());
-            for (item, _) in &toggles {
-                let _ = settings.append(item);
-            }
+        let _ = settings.append(&PredefinedMenuItem::separator());
+        for (item, _) in &toggles {
+            let _ = settings.append(item);
         }
         let _ = settings.append(&PredefinedMenuItem::separator());
-        let _ = settings.append(&sites_submenu(
-            options.visible_sites,
-            &mut items,
-            &mut toggles,
-        ));
+        let _ = settings.append(&sites_submenu(options.visible_sites, &mut toggles));
+        let restart = MenuItem::new("Restart to apply", true, None);
+        items.push((restart.id().clone(), MenuBarAction::Restart));
+        let _ = settings.append(&restart);
         // Last: on Windows `right_justify_last` moves it to the right edge.
         if let Err(e) = menu.append(&settings) {
             log::warn!(target: "menu", "{e}");
@@ -226,23 +260,19 @@ impl MenuBar {
 }
 
 /// Settings → Sites: a checkbox per site (checked = in the menu bar and the
-/// tray), and a restart entry, since the change applies at the next start.
+/// tray). The change applies at the next start (Settings → Restart to
+/// apply).
 ///
 /// # Arguments
 ///
 /// * `visible` - The sites shown now.
-/// * `items` - Gets the restart entry's id and action.
 /// * `toggles` - Gets each site's checkbox.
 ///
 /// # Returns
 ///
 /// The submenu, to be added to Settings.
-fn sites_submenu(
-    visible: &[Platform],
-    items: &mut Vec<(MenuId, MenuBarAction)>,
-    toggles: &mut Vec<Toggle>,
-) -> tray_icon::menu::Submenu {
-    use tray_icon::menu::{MenuItem, PredefinedMenuItem, Submenu};
+fn sites_submenu(visible: &[Platform], toggles: &mut Vec<Toggle>) -> tray_icon::menu::Submenu {
+    use tray_icon::menu::Submenu;
 
     let sites = Submenu::new("Sites", true);
     for &platform in Platform::ALL {
@@ -255,10 +285,6 @@ fn sites_submenu(
         let _ = sites.append(&item);
         toggles.push((item, Switch::Site(platform)));
     }
-    let _ = sites.append(&PredefinedMenuItem::separator());
-    let restart = MenuItem::new("Restart to apply", true, None);
-    items.push((restart.id().clone(), MenuBarAction::Restart));
-    let _ = sites.append(&restart);
     sites
 }
 
@@ -521,14 +547,16 @@ mod tests {
     use super::*;
 
     const ALL_ON: MenuBarOptions<'static> = MenuBarOptions {
+        keep_playing: true,
+        speed_controller: true,
         improvedtube: true,
         twitch_adblock: true,
         filter_lists: true,
         visible_sites: Platform::ALL,
     };
 
-    /// The checkboxes that switch a blocker (not a site).
-    fn blocker_switches(bar: &MenuBar) -> usize {
+    /// The checkboxes that switch something other than a site.
+    fn other_switches(bar: &MenuBar) -> usize {
         bar.toggles
             .iter()
             .filter(|(_, switch)| !matches!(switch, Switch::Site(_)))
@@ -559,7 +587,8 @@ mod tests {
             .iter()
             .any(|(_, action)| *action == MenuBarAction::ImprovedTubeSettings);
         assert_eq!(has_improvedtube, cfg!(windows));
-        assert_eq!(blocker_switches(&bar), if cfg!(windows) { 2 } else { 0 });
+        // Keep playing and the speed controls everywhere, the blockers on Windows.
+        assert_eq!(other_switches(&bar), if cfg!(windows) { 4 } else { 2 });
     }
 
     #[test]
@@ -585,7 +614,7 @@ mod tests {
             }
         }
         assert_eq!(
-            bar.toggles.len() - blocker_switches(&bar),
+            bar.toggles.len() - other_switches(&bar),
             Platform::ALL.len()
         );
         assert!(bar.items.iter().any(|(_, a)| *a == MenuBarAction::Restart));
@@ -597,7 +626,7 @@ mod tests {
             improvedtube: false,
             twitch_adblock: false,
             filter_lists: false,
-            visible_sites: Platform::ALL,
+            ..ALL_ON
         });
 
         assert!(
