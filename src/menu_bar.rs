@@ -1,8 +1,9 @@
 //! The window's menu bar:
 //!
 //! ```text
-//! YouTube  Twitch  Kick  Rumble                           Settings ▾
+//! YouTube  Twitch  Kick  Rumble  Jellyfin                 Settings ▾
 //!                                          ┌───────────────────────────────┐
+//!                                          │ Jellyfin servers…             │
 //!                                          │ ImprovedTube…                 │
 //!                                          │───────────────────────────────│
 //!                                          │ ✓ Block Twitch ads            │
@@ -11,16 +12,17 @@
 //! ```
 //!
 //! One entry per platform opens that site's home page. "Settings", on the
-//! right, holds ImprovedTube's settings window (when that extension is
-//! enabled) and switches that take effect immediately.
+//! right, holds the Jellyfin server page, ImprovedTube's settings window
+//! (when that extension is enabled) and switches that take effect
+//! immediately.
 //!
 //! Uses `muda` (the menu crate behind tray-icon), so clicks arrive through
 //! the same `MenuEvent` handler as the tray menu (see `UserEvent::Menu` in
 //! main.rs). The bar is hidden while a video is fullscreen.
 //!
 //! On Linux the bar is a GTK menu bar at the top of the window's GTK box.
-//! It has only the site entries: ImprovedTube and both ad blockers need
-//! WebView2, so a Settings menu there would hold nothing that works.
+//! Its Settings menu has only "Jellyfin servers…": ImprovedTube and both ad
+//! blockers need WebView2.
 
 use crate::platform::Platform;
 use tao::window::Window;
@@ -35,6 +37,8 @@ pub enum MenuBarAction {
     TwitchAdblock(bool),
     /// The "Block ads with filter lists" checkbox now reads `on`.
     FilterLists(bool),
+    /// Open the page for changing the Jellyfin server addresses.
+    JellyfinServers,
 }
 
 /// A checkbox of the Settings menu, and the action it reports with its new
@@ -84,7 +88,7 @@ impl MenuBar {
     /// Build the menu without showing it anywhere.
     ///
     /// Entries this system cannot act on (everything that needs WebView2)
-    /// are left out, and so is Settings when nothing is left in it.
+    /// are left out.
     fn build(options: MenuBarOptions) -> Self {
         use tray_icon::menu::{MenuItem, PredefinedMenuItem, Submenu};
 
@@ -122,22 +126,25 @@ impl MenuBar {
             Vec::new()
         };
 
-        if improvedtube || !toggles.is_empty() {
-            let settings = Submenu::new("Settings", true);
-            if improvedtube {
-                // The "…" says it opens a window.
-                let item = MenuItem::new("ImprovedTube…", true, None);
-                items.push((item.id().clone(), MenuBarAction::ImprovedTubeSettings));
-                let _ = settings.append(&item);
-                let _ = settings.append(&PredefinedMenuItem::separator());
-            }
-            for (item, _) in &toggles {
-                let _ = settings.append(item);
-            }
-            // Last: on Windows `right_justify_last` moves it to the right edge.
-            if let Err(e) = menu.append(&settings) {
-                log::warn!(target: "menu", "{e}");
-            }
+        let settings = Submenu::new("Settings", true);
+        // The "…" says it opens a page or window.
+        let jellyfin = MenuItem::new("Jellyfin servers…", true, None);
+        items.push((jellyfin.id().clone(), MenuBarAction::JellyfinServers));
+        let _ = settings.append(&jellyfin);
+        if improvedtube {
+            let item = MenuItem::new("ImprovedTube…", true, None);
+            items.push((item.id().clone(), MenuBarAction::ImprovedTubeSettings));
+            let _ = settings.append(&item);
+        }
+        if !toggles.is_empty() {
+            let _ = settings.append(&PredefinedMenuItem::separator());
+        }
+        for (item, _) in &toggles {
+            let _ = settings.append(item);
+        }
+        // Last: on Windows `right_justify_last` moves it to the right edge.
+        if let Err(e) = menu.append(&settings) {
+            log::warn!(target: "menu", "{e}");
         }
 
         Self {
@@ -309,6 +316,21 @@ mod tests {
             .any(|(_, action)| *action == MenuBarAction::ImprovedTubeSettings);
         assert_eq!(has_improvedtube, cfg!(windows));
         assert_eq!(bar.toggles.len(), if cfg!(windows) { 2 } else { 0 });
+    }
+
+    #[test]
+    fn jellyfin_servers_entry_is_everywhere() {
+        let bar = MenuBar::build(MenuBarOptions {
+            improvedtube: false,
+            twitch_adblock: false,
+            filter_lists: false,
+        });
+
+        assert!(
+            bar.items
+                .iter()
+                .any(|(_, action)| *action == MenuBarAction::JellyfinServers)
+        );
     }
 
     #[test]

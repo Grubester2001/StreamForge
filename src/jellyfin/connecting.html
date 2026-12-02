@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connecting to Jellyfin</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+         background: #0f0f0f; color: #e8e8e8; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { width: min(34rem, 90vw); }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
+  ul { margin: .5rem 0 1rem; padding-left: 1.25rem; color: #b5b5b5;
+       font: 14px/1.6 Consolas, "DejaVu Sans Mono", monospace; }
+  a { color: #00a4dc; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Connecting to Jellyfin…</h1>
+  <p>Trying, in this order:</p>
+  <ul>{{SERVERS}}</ul>
+  <p><a href="{{SETUP_URL}}">Change servers</a></p>
+</main>
+</body>
+</html>

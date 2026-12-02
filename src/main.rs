@@ -1,6 +1,7 @@
 //! # streamforge
 //!
-//! A desktop app for watching YouTube videos and Twitch live streams,
+//! A desktop app for watching YouTube, Twitch, Kick and Rumble, and the
+//! user's own Jellyfin server,
 //! built on the architecture of `ai_youtube_music`:
 //!
 //! | Piece                                     | Module                         |
@@ -15,6 +16,7 @@
 //! | Bundled browser extensions (ImprovedTube) | [`extensions`]                 |
 //! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
 //! | Filter-list ad blocking, every site       | [`blocklist`]                  |
+//! | Jellyfin servers and the app's own pages  | [`jellyfin`]                   |
 //! | Tray icon / media keys / single instance  | [`tray`], [`media_keys`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
@@ -45,7 +47,7 @@ mod window;
 // The platform-independent core is the `streamforge` library (src/lib.rs).
 // Importing its modules here makes them reachable as `crate::config` etc.
 // from every module of the app, as if they were declared here.
-use streamforge::{config, platform, random, twitch_adblock};
+use streamforge::{config, http, jellyfin, platform, random, twitch_adblock};
 // Only the WebView2 code (app.rs) uses the filter lists.
 #[cfg(windows)]
 use streamforge::blocklist;
@@ -142,6 +144,20 @@ enum UserEvent {
     /// The filter lists finished loading on their background thread.
     #[cfg(windows)]
     FilterListsReady,
+    /// The Jellyfin connect page opened: find the first server that answers.
+    JellyfinConnect {
+        /// Reopen the last item instead of Jellyfin's start page.
+        resume: bool,
+    },
+    /// The Jellyfin setup page saved a new server list (already checked).
+    JellyfinServers(Vec<url::Url>),
+    /// The Jellyfin servers were asked; `server` is the first that answered.
+    JellyfinConnected {
+        /// The address to use, or `None` when none answered.
+        server: Option<url::Url>,
+        /// As in [`UserEvent::JellyfinConnect`].
+        resume: bool,
+    },
 }
 
 fn main() {
@@ -307,6 +323,7 @@ fn build_webview(
 ) -> wry::Result<WebView> {
     let ipc_proxy = proxy.clone();
     let title_proxy = proxy.clone();
+    let page_proxy = proxy.clone();
 
     let mut builder = with_shared_settings(
         WebViewBuilder::new_with_web_context(web_context),
@@ -349,6 +366,10 @@ fn build_webview(
         })
         .with_document_title_changed_handler(move |title| {
             let _ = title_proxy.send_event(UserEvent::TitleChanged(title));
+        })
+        // The app's own pages (Jellyfin's connect and setup pages).
+        .with_custom_protocol(jellyfin::SCHEME.to_owned(), move |_id, request| {
+            app_page(&request.uri().to_string(), &page_proxy)
         });
 
     attach(builder, window)
@@ -525,6 +546,57 @@ fn bridge_sender(sender: &wry::http::Uri) -> Option<Platform> {
     sender.host().and_then(platform::owner_of)
 }
 
+/// Answer a request for one of the app's own pages, and start whatever the
+/// page asks for (connecting to Jellyfin, saving its servers).
+///
+/// Runs inside the web view's request callback, so the work itself is only
+/// posted to the event loop.
+///
+/// # Arguments
+///
+/// * `uri` - The requested URL, `streamforge://localhost/...`.
+/// * `proxy` - Where to post the follow-up event.
+///
+/// # Returns
+///
+/// The HTTP response for the web view.
+fn app_page(
+    uri: &str,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let (status, html) = match jellyfin::page(uri) {
+        jellyfin::PageAction::Show(html) => (200, html),
+        jellyfin::PageAction::Connect { html, resume } => {
+            let _ = proxy.send_event(UserEvent::JellyfinConnect { resume });
+            (200, html)
+        }
+        jellyfin::PageAction::Save { html, servers } => {
+            let _ = proxy.send_event(UserEvent::JellyfinServers(servers));
+            (200, html)
+        }
+        jellyfin::PageAction::Forbidden => (403, "Forbidden".to_owned()),
+        jellyfin::PageAction::NotFound => (404, "Not found".to_owned()),
+    };
+    wry::http::Response::builder()
+        .status(status)
+        .header("Content-Type", "text/html; charset=utf-8")
+        // The pages have no scripts, and their form may only send to the
+        // app itself.
+        .header(
+            "Content-Security-Policy",
+            format!(
+                "default-src 'none'; style-src 'unsafe-inline'; form-action {}",
+                jellyfin::PAGES_ORIGIN
+            ),
+        )
+        .body(std::borrow::Cow::Owned(html.into_bytes()))
+        .unwrap_or_else(|_| {
+            // Only reachable with an invalid header value, which the
+            // constant ones above are not.
+            wry::http::Response::new(std::borrow::Cow::Borrowed(b"".as_slice()))
+        })
+}
+
 /// Where a link should open.
 #[derive(Debug, PartialEq, Eq)]
 enum Route {
@@ -537,6 +609,10 @@ enum Route {
 }
 
 fn route(raw: &str) -> Route {
+    // The app's own pages; on Linux they are not even http(s).
+    if raw.starts_with(jellyfin::PAGES_ORIGIN) {
+        return Route::InApp;
+    }
     let Ok(url) = url::Url::parse(raw) else {
         return Route::Block;
     };
@@ -585,6 +661,7 @@ mod tests {
         assert_eq!(route("javascript:alert(1)"), Route::Block);
         assert_eq!(route("file:///C:/Windows/win.ini"), Route::Block);
         assert_eq!(route("not a url"), Route::Block);
+        assert_eq!(route(jellyfin::SETUP_URL), Route::InApp);
     }
 
     #[test]

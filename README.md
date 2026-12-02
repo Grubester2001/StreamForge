@@ -1,7 +1,7 @@
 # StreamForge
 
 A Rust desktop app for watching **YouTube**, **Twitch**, **Kick** and
-**Rumble** videos and live streams. Built on the architecture of
+**Rumble** videos and live streams, and your own **Jellyfin** server. Built on the architecture of
 [`ai_youtube_music`](../ai_youtube_music).
 
 ```
@@ -15,7 +15,7 @@ pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 **Platforms.** Windows 10/11 is the supported platform; it needs the
 WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
-menu bar's site entries but without ImprovedTube, Twitch ad blocking, filter
+menu bar and Jellyfin but without ImprovedTube, Twitch ad blocking, filter
 lists or saving the zoom level, which use WebView2. Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev` and `libxdo-dev`.
@@ -30,11 +30,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ## Features
 
-- YouTube, Twitch, Kick and Rumble in a native window (WebView2). Sign-in,
-  subscriptions, follows, chat, quality, captions and Shorts work, because
-  they are the real sites.
-- **Switch sites** with the **YouTube | Twitch | Kick | Rumble** menu bar at
-  the top of the window, or the tray's "Open ..." entries. The app reopens
+- YouTube, Twitch, Kick, Rumble and Jellyfin in a native window (WebView2).
+  Sign-in, subscriptions, follows, chat, quality, captions and Shorts work,
+  because they are the real sites.
+- **Switch sites** with the **YouTube | Twitch | Kick | Rumble | Jellyfin** menu
+  bar at the top of the window, or the tray's "Open ..." entries. The app reopens
   the site you used last.
 - **Fullscreen video covers the screen.** The player's fullscreen button
   (or `f`) also makes the window fullscreen and hides the menu bar. Esc
@@ -65,6 +65,10 @@ attaches it to a GitHub release with that changelog section as its notes.
   appear under the player, and **Settings → ImprovedTube…** opens its
   settings (themes, player, shortcuts, playlist, channel, blocklist, ...).
   See [ImprovedTube](#improvedtube) below.
+- **Jellyfin** at home and away: enter your server's addresses once
+  (**Settings → Jellyfin servers…**), for example the home network address
+  and then the Tailscale address. Opening Jellyfin uses the first that
+  answers. See [Jellyfin](#jellyfin) below.
 - **Media keys** (Play/Pause, Next, Previous) work system-wide.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
@@ -78,11 +82,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ### What the controls do on each site
 
-| Control | YouTube | Twitch | Kick | Rumble |
-|---|---|---|---|---|
-| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) | ✓ (videos and live) |
-| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | — |
-| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title |
+| Control | YouTube | Twitch | Kick | Rumble | Jellyfin |
+|---|---|---|---|---|---|
+| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) | ✓ (videos and live) | ✓ (videos and music) |
+| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | — | next / previous in Jellyfin's queue |
+| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | series or artist - episode or track |
 
 ## Configuration
 
@@ -130,6 +134,13 @@ changes are overwritten when the app saves on exit.
   },
   "rumble": {
     "lastUrl": "https://rumble.com/v....html"         // updated automatically
+  },
+  "jellyfin": {
+    "servers": [                     // tried in this order; set on the app's Jellyfin page
+      "http://192.168.1.20:8096",    // home network
+      "http://100.64.0.7:8096"       // Tailscale
+    ],
+    "lastUrl": "..."                 // updated automatically
   },
   "filterLists": {
     "enabled": true,                 // also: menu bar → Settings
@@ -263,6 +274,27 @@ the menu bar. Changes made there apply to the YouTube page immediately.
 - **License**: ImprovedTube's own license applies to the files in
   `extensions/improvedtube` (see its `LICENSE`; contributions are under GNU
   AGPL-3.0). Keep that in mind if you distribute the app.
+
+## Jellyfin
+
+Jellyfin is your own server, so it has no fixed address. Open
+**Jellyfin** in the menu bar the first time, or **Settings → Jellyfin
+servers…** later, and enter its addresses, one per line, in order of
+preference: for example `http://192.168.1.20:8096` for the home network,
+then `http://100.64.0.7:8096` for Tailscale.
+
+Each time Jellyfin is opened, the app asks every address at once
+(`/System/Info/Public`, up to 3 seconds) and opens the first one in your
+order that answers. At home that is the home address straight away; away
+from home it is the Tailscale address once the home one has given up. If
+none answers, the setup page says so. With `resumeOnStart`, the last item
+reopens through whichever address answered.
+
+Jellyfin keeps its sign-in per address, so sign in once on each.
+
+The tray, media keys and tooltip work for videos and music. Next /
+Previous follow Jellyfin's play queue, because the app calls the same
+handlers Jellyfin gives the browser's media keys.
 
 ## How it works
 

@@ -19,6 +19,7 @@
 //!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
 //!   "kick": { "lastUrl": "..." },
 //!   "rumble": { "lastUrl": "..." },
+//!   "jellyfin": { "servers": ["http://192.168.1.20:8096"], "lastUrl": "..." },
 //!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
 //! }
 //! ```
@@ -81,6 +82,8 @@ pub struct Config {
 
     rumble: SiteConfig,
 
+    jellyfin: JellyfinConfig,
+
     #[serde(rename = "filterLists")]
     filter_lists: FilterListsConfig,
 
@@ -102,6 +105,7 @@ impl Default for Config {
             twitch: TwitchConfig::default(),
             kick: SiteConfig::default(),
             rumble: SiteConfig::default(),
+            jellyfin: JellyfinConfig::default(),
             filter_lists: FilterListsConfig::default(),
             extra: Map::new(),
         }
@@ -281,6 +285,23 @@ pub struct TwitchConfig {
 pub struct SiteConfig {
     /// URL of the last stream / video watched, used by
     /// `options.resumeOnStart`. Updated automatically.
+    pub last_url: String,
+
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `jellyfin` section: the user's own media server (src/jellyfin).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct JellyfinConfig {
+    /// The server's addresses, tried in this order each time Jellyfin is
+    /// opened (home network first, then for example Tailscale). Set on the
+    /// app's Jellyfin setup page.
+    pub servers: Vec<String>,
+
+    /// URL of the last item played, used by `options.resumeOnStart`. Opened
+    /// through whichever address answers. Updated automatically.
     pub last_url: String,
 
     #[serde(flatten)]
@@ -546,6 +567,36 @@ impl Config {
         &self.filter_lists
     }
 
+    /// The Jellyfin server addresses, in the order they are tried. Entries
+    /// that are not valid addresses (a hand edit gone wrong) are skipped.
+    pub fn jellyfin_servers(&self) -> Vec<url::Url> {
+        self.jellyfin
+            .servers
+            .iter()
+            .filter_map(|s| crate::jellyfin::parse_servers(s).ok())
+            .flatten()
+            .collect()
+    }
+
+    /// Replace the Jellyfin server addresses (setup page).
+    ///
+    /// # Arguments
+    ///
+    /// * `servers` - The addresses, in the order they are tried.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the stored list.
+    pub fn set_jellyfin_servers(&mut self, servers: &[url::Url]) -> bool {
+        let list: Vec<String> = servers
+            .iter()
+            .map(|s| s.as_str().trim_end_matches('/').to_owned())
+            .collect();
+        let changed = list != self.jellyfin.servers;
+        self.jellyfin.servers = list;
+        changed
+    }
+
     /// Switch filter-list blocking on or off (menu bar).
     ///
     /// # Arguments
@@ -596,6 +647,7 @@ impl Config {
             Platform::Twitch => &self.twitch.last_url,
             Platform::Kick => &self.kick.last_url,
             Platform::Rumble => &self.rumble.last_url,
+            Platform::Jellyfin => &self.jellyfin.last_url,
         }
     }
 
@@ -615,6 +667,7 @@ impl Config {
             Platform::Twitch => &mut self.twitch.last_url,
             Platform::Kick => &mut self.kick.last_url,
             Platform::Rumble => &mut self.rumble.last_url,
+            Platform::Jellyfin => &mut self.jellyfin.last_url,
         };
         let changed = !url.is_empty() && last != url;
         if changed {
@@ -627,6 +680,14 @@ impl Config {
     pub fn start_url(&self) -> String {
         let platform = self.platform();
         let last = self.last_url(platform);
+        // Jellyfin always starts on the app's connect page, because which
+        // address works is only known once the servers have been asked. The
+        // connect step moves the remembered page to that address.
+        if platform == Platform::Jellyfin {
+            let resume = self.options.resume_on_start && !last.is_empty();
+            let query = if resume { "?resume=1" } else { "" };
+            return format!("{}{query}", platform.home_url());
+        }
         // Only resume URLs that still belong to that platform, so a
         // hand-edited value cannot point the app at another site.
         let resumable = url::Url::parse(last)
@@ -753,6 +814,41 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{ "platform": "dailymotion" }"#).unwrap();
         assert_eq!(cfg.platform(), Platform::YouTube);
         assert_eq!(cfg.platform, "dailymotion"); // kept as-is for a newer build
+    }
+
+    #[test]
+    fn jellyfin_servers_round_trip_in_order() {
+        let mut cfg = Config::default();
+        let servers = crate::jellyfin::parse_servers("192.168.1.20:8096 100.64.0.7:8096")
+            .expect("valid list");
+
+        assert!(cfg.set_jellyfin_servers(&servers));
+        assert!(!cfg.set_jellyfin_servers(&servers));
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        let back: Config = serde_json::from_value(json.clone()).expect("deserialises");
+
+        assert_eq!(json["jellyfin"]["servers"][0], "http://192.168.1.20:8096");
+        assert_eq!(back.jellyfin_servers(), servers);
+    }
+
+    #[test]
+    fn jellyfin_starts_on_the_connect_page() {
+        let mut cfg = Config {
+            platform: "jellyfin".into(),
+            ..Config::default()
+        };
+        cfg.options.resume_on_start = true;
+        assert_eq!(cfg.start_url(), crate::jellyfin::CONNECT_URL);
+
+        cfg.set_last_url(
+            Platform::Jellyfin,
+            "http://192.168.1.20:8096/web/#/details?id=abc",
+        );
+
+        assert_eq!(
+            cfg.start_url(),
+            format!("{}?resume=1", crate::jellyfin::CONNECT_URL)
+        );
     }
 
     #[test]

@@ -17,6 +17,13 @@ All notable changes to this project are documented here. The format follows
   the same Play/Pause, tray tooltip and resume (`rumble.lastUrl`) support.
   A clicked upload starts playing by itself, as live streams do, instead of
   waiting behind Rumble's play button.
+- **Jellyfin**: your own media server as a fifth site. Enter its addresses
+  once on the app's own setup page (**Settings → Jellyfin servers…**), for
+  example the home network address and then the Tailscale address; opening
+  Jellyfin uses the first one that answers, so it works at home and away.
+  Play/Pause, Next and Previous (through Jellyfin's queue) and the tray
+  tooltip work for videos and music.
+- The menu bar's Settings menu is now on Linux too, with the Jellyfin page.
 - Linux: the window has the menu bar too, with the site entries. Its
   Settings menu stays Windows-only, since everything in it needs WebView2.
 

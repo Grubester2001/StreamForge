@@ -14,7 +14,7 @@ use crate::platform::Platform;
 use crate::player::PlayerCommand;
 use crate::tray::{Tray, TrayAction};
 use crate::{
-    RESTARTED_FLAG, UserEvent, create_webview_with_retry, extensions, forward_os_events,
+    RESTARTED_FLAG, UserEvent, create_webview_with_retry, extensions, forward_os_events, jellyfin,
     open_settings, twitch_adblock, url_from_args, window,
 };
 #[cfg(windows)]
@@ -102,6 +102,8 @@ impl App {
         instance: Option<crate::instance::Primary>,
     ) -> anyhow::Result<Self> {
         let cfg = Config::load();
+        // Before the web view exists, so its handlers know the servers' pages.
+        jellyfin::set_servers(&cfg.jellyfin_servers());
         let proxy = event_loop.create_proxy();
         forward_os_events(&proxy, instance);
 
@@ -318,6 +320,11 @@ impl App {
                     blocker.on_ready(&self.webview);
                 }
             }
+            UserEvent::JellyfinConnect { resume } => self.connect_jellyfin(resume),
+            UserEvent::JellyfinServers(servers) => self.set_jellyfin_servers(&servers),
+            UserEvent::JellyfinConnected { server, resume } => {
+                self.on_jellyfin_connected(server.as_ref(), resume);
+            }
         }
     }
 
@@ -397,6 +404,7 @@ impl App {
             MenuBarAction::ImprovedTubeSettings => self.show_improvedtube_settings(target),
             MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
             MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
+            MenuBarAction::JellyfinServers => load_url(&self.webview, jellyfin::SETUP_URL),
         }
     }
 
@@ -420,6 +428,54 @@ impl App {
                 self.exit(control_flow);
             }
         }
+    }
+
+    /// Ask every Jellyfin address at once, on a background thread, and
+    /// report the first that answers as [`UserEvent::JellyfinConnected`].
+    fn connect_jellyfin(&self, resume: bool) {
+        let servers = jellyfin::servers();
+        let proxy = self.proxy.clone();
+        let spawned = std::thread::Builder::new()
+            .name("jellyfin-connect".into())
+            .spawn(move || {
+                let client = Arc::new(crate::http::UreqClient::with_timeout(
+                    jellyfin::PROBE_TIMEOUT,
+                ));
+                let server = jellyfin::resolve(&servers, client);
+                let _ = proxy.send_event(UserEvent::JellyfinConnected { server, resume });
+            });
+        if let Err(e) = spawned {
+            log::error!(target: "jellyfin", "cannot start connecting: {e}");
+        }
+    }
+
+    /// The setup page saved a new server list: keep it, then connect.
+    fn set_jellyfin_servers(&mut self, servers: &[url::Url]) {
+        jellyfin::set_servers(servers);
+        if self.cfg.set_jellyfin_servers(servers) {
+            self.save_now();
+        }
+        self.connect_jellyfin(false);
+    }
+
+    /// Open Jellyfin at the address that answered, or go back to the setup
+    /// page with an explanation when none did.
+    fn on_jellyfin_connected(&self, server: Option<&url::Url>, resume: bool) {
+        let Some(server) = server else {
+            log::warn!(target: "jellyfin", "no server address answered");
+            load_url(
+                &self.webview,
+                &format!("{}?error=unreachable", jellyfin::SETUP_URL),
+            );
+            return;
+        };
+        log::info!(target: "jellyfin", "using {server}");
+        let last = if resume {
+            self.cfg.last_url(Platform::Jellyfin)
+        } else {
+            ""
+        };
+        load_url(&self.webview, jellyfin::rebase(last, server).as_str());
     }
 
     /// Bring the settings window forward, or open it.

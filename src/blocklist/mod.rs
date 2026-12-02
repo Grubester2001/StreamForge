@@ -244,7 +244,9 @@ impl Blocklist {
     pub fn hiding_script(&self) -> Option<String> {
         let rules: Vec<(&str, String)> = Platform::ALL
             .iter()
-            .filter_map(|p| self.hiding_css(p.home_url()).map(|css| (p.domain(), css)))
+            // Sites with a fixed domain only: the lists have no rules for
+            // a self-hosted Jellyfin server.
+            .filter_map(|p| Some((p.domain()?, self.hiding_css(p.home_url())?)))
             .collect();
         if rules.is_empty() {
             return None;

@@ -40,6 +40,7 @@ pub enum Platform {
     Twitch,
     Kick,
     Rumble,
+    Jellyfin,
 }
 
 impl Platform {
@@ -49,6 +50,7 @@ impl Platform {
         Platform::Twitch,
         Platform::Kick,
         Platform::Rumble,
+        Platform::Jellyfin,
     ];
 
     /// Stable id used in config.json (`"platform": "youtube"`).
@@ -58,6 +60,7 @@ impl Platform {
             Platform::Twitch => "twitch",
             Platform::Kick => "kick",
             Platform::Rumble => "rumble",
+            Platform::Jellyfin => "jellyfin",
         }
     }
 
@@ -68,6 +71,7 @@ impl Platform {
             Platform::Twitch => "Twitch",
             Platform::Kick => "Kick",
             Platform::Rumble => "Rumble",
+            Platform::Jellyfin => "Jellyfin",
         }
     }
 
@@ -86,20 +90,29 @@ impl Platform {
             Platform::Twitch => "https://www.twitch.tv/",
             Platform::Kick => "https://kick.com/",
             Platform::Rumble => "https://rumble.com/",
+            // The app's own page, which connects to the first server that
+            // answers (see src/jellyfin).
+            Platform::Jellyfin => crate::jellyfin::CONNECT_URL,
         }
     }
 
     /// The site's registrable domain; every host it owns is this domain or
     /// one of its subdomains (see [`Platform::owns_host`]).
-    pub fn domain(self) -> &'static str {
+    ///
+    /// # Returns
+    ///
+    /// The domain, or `None` for Jellyfin, which lives at whichever
+    /// addresses the user entered (see [`crate::jellyfin`]).
+    pub fn domain(self) -> Option<&'static str> {
         match self {
-            Platform::YouTube => "youtube.com",
+            Platform::YouTube => Some("youtube.com"),
             // www.twitch.tv, m.twitch.tv, clips.twitch.tv, and the sign-in
             // pages id.twitch.tv / passport.twitch.tv.
-            Platform::Twitch => "twitch.tv",
+            Platform::Twitch => Some("twitch.tv"),
             // kick.com, and its player and sign-in pages on the same host.
-            Platform::Kick => "kick.com",
-            Platform::Rumble => "rumble.com",
+            Platform::Kick => Some("kick.com"),
+            Platform::Rumble => Some("rumble.com"),
+            Platform::Jellyfin => None,
         }
     }
 
@@ -107,7 +120,10 @@ impl Platform {
     /// messages can be trusted. Deliberately narrow: other sites' sign-in
     /// pages and ads are excluded.
     pub fn owns_host(self, host: &str) -> bool {
-        is_domain_or_subdomain(host, self.domain())
+        match self.domain() {
+            Some(domain) => is_domain_or_subdomain(host, domain),
+            None => crate::jellyfin::is_server_host(host),
+        }
     }
 
     /// True if a top-level navigation to `host` should stay inside the app.
@@ -123,7 +139,7 @@ impl Platform {
             // country domain such as www.google.co.uk.
             Platform::YouTube => is_domain_or_subdomain(host, "youtu.be") || is_google_domain(host),
             // These sign in on their own domain (covered above).
-            Platform::Twitch | Platform::Kick | Platform::Rumble => false,
+            Platform::Twitch | Platform::Kick | Platform::Rumble | Platform::Jellyfin => false,
         }
     }
 
@@ -149,6 +165,7 @@ impl Platform {
             ],
             Platform::Kick => vec![include_str!("kick/bridge.js").to_owned()],
             Platform::Rumble => vec![include_str!("rumble/bridge.js").to_owned()],
+            Platform::Jellyfin => vec![include_str!("jellyfin/bridge.js").to_owned()],
         }
     }
 }
