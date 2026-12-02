@@ -334,12 +334,8 @@ fn build_webview(
         builder = builder.with_url(url);
     }
 
-    // Scripts of *every* platform: each one checks the page's host first, so
-    // only the right one activates, and switching site needs no rebuild.
-    for platform in Platform::ALL {
-        for script in platform.init_scripts(cfg) {
-            builder = builder.with_initialization_script(script);
-        }
+    for script in platform::page_scripts(cfg) {
+        builder = builder.with_initialization_script(script);
     }
 
     builder = builder

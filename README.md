@@ -41,6 +41,10 @@ attaches it to a GitHub release with that changelog section as its notes.
   the site you used last.
 - **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
   unchecked sites leave the menu bar and the tray after **Restart to apply**.
+- **Playback speed on every site**, with the keys of the VideoSpeed Controller
+  extension: `S` / `D` slower / faster, `R` reset, `G` preferred speed (1.8),
+  `Z` / `X` back / forward 10 s, `V` show or hide the overlay. See
+  [Playback speed](#playback-speed).
 - **Fullscreen video covers the screen.** The player's fullscreen button
   (or `f`) also makes the window fullscreen and hides the menu bar. Esc
   exits both.
@@ -114,7 +118,8 @@ changes are overwritten when the app saves on exit.
     "overrideUserAgent": false,      // try this if Google sign-in refuses the app
     "customWindowTitle": "My Player",// optional; default follows the page title
     "zoomFactor": 1.0,
-    "hiddenSites": ["kick"]          // left out of the menu bar and tray (Settings → Sites)
+    "hiddenSites": ["kick"],         // left out of the menu bar and tray (Settings → Sites)
+    "speedController": true          // playback-speed keys and overlay (applied at restart)
   },
   "shortcuts": { "mediaKeys": true },
   "youtube": {
@@ -283,6 +288,31 @@ the menu bar. Changes made there apply to the YouTube page immediately.
 - **License**: ImprovedTube's own license applies to the files in
   `extensions/improvedtube` (see its `LICENSE`; contributions are under GNU
   AGPL-3.0). Keep that in mind if you distribute the app.
+
+## Playback speed
+
+Every site's videos get a speed controller modelled on the
+[VideoSpeed Controller](https://github.com/igrigorik/videospeed) extension
+([src/platform/speed_controller.js](src/platform/speed_controller.js)). It is
+a page script rather than the extension itself, so it works on Linux too,
+where WebKitGTK cannot load extensions.
+
+| Key | Does |
+|---|---|
+| `S` / `D` | 0.1x slower / faster |
+| `R` | back to 1.0x, or from 1.0x to the last other speed |
+| `G` | the preferred speed, 1.8x, or back to 1.0x |
+| `Z` / `X` | 10 seconds back / forward |
+| `V` | show or hide the overlay |
+
+- The overlay in the video's top-left corner shows the speed; hover it for
+  `-` and `+` buttons, and click the number to reset.
+- The keys act on the largest video on the page, and are ignored while you
+  type and while Ctrl, Alt, Shift or the Windows key is held.
+- The speed is remembered per site and given to each newly loaded video
+  once, so a speed chosen in the site's own menu is left alone.
+- Live streams are left at 1.0x and get no overlay.
+- To turn it off, set `"speedController": false` in `options` and restart.
 
 ## Jellyfin
 

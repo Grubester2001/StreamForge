@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Playback speed on every site**: the keys of the VideoSpeed Controller
+  extension (`S`/`D` slower/faster, `R` reset, `G` 1.8x, `Z`/`X` 10 s back
+  and forward, `V` overlay) and a small speed overlay on each video. The
+  speed is remembered per site; live streams are left alone. A page script,
+  so it works on Linux too. Off with `options.speedController: false`.
 - **Settings → Sites**: a checkbox per site. Unchecked sites leave the menu
   bar and the tray once the app restarts (**Restart to apply** is in the
   same menu); the last visible site cannot be hidden. Saved as

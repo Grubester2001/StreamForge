@@ -201,6 +201,10 @@ pub struct Options {
     /// `"kick"`), set under Settings → Sites. Applied at the next start.
     pub hidden_sites: Vec<String>,
 
+    /// Playback-speed keys and overlay on every site's videos (see
+    /// src/platform/speed_controller.js). Applied at the next start.
+    pub speed_controller: bool,
+
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -220,6 +224,7 @@ impl Default for Options {
             custom_window_title: None,
             zoom_factor: 1.0,
             hidden_sites: Vec::new(),
+            speed_controller: true,
             extra: Map::new(),
         }
     }

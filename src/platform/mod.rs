@@ -199,6 +199,29 @@ impl Platform {
     }
 }
 
+/// Every script a site web view runs on each page, in order: the scripts
+/// of all platforms (each returns early on hosts that are not its own, so
+/// switching site needs no web view rebuild), then the speed controller
+/// when `options.speedController` is on.
+///
+/// # Arguments
+///
+/// * `cfg` - Decides which optional scripts are included.
+///
+/// # Returns
+///
+/// The scripts' source code.
+pub fn page_scripts(cfg: &Config) -> Vec<String> {
+    let mut scripts: Vec<String> = Platform::ALL
+        .iter()
+        .flat_map(|platform| platform.init_scripts(cfg))
+        .collect();
+    if cfg.options().speed_controller {
+        scripts.push(include_str!("speed_controller.js").to_owned());
+    }
+    scripts
+}
+
 /// The platform whose bridge runs on `host`, if any.
 pub fn owner_of(host: &str) -> Option<Platform> {
     Platform::ALL.iter().copied().find(|p| p.owns_host(host))
@@ -298,6 +321,20 @@ mod tests {
         }
         assert_eq!(owner_of("www.pandora.com"), Some(Platform::Pandora));
         assert_eq!(owner_of("www.iheart.com"), Some(Platform::IHeartRadio));
+    }
+
+    #[test]
+    fn speed_controller_follows_its_option() {
+        let has_speed_controller = |cfg: &Config| {
+            page_scripts(cfg)
+                .iter()
+                .any(|s| s.contains("__speedController"))
+        };
+        let off: Config = serde_json::from_str(r#"{ "options": { "speedController": false } }"#)
+            .expect("valid config");
+
+        assert!(has_speed_controller(&Config::default()));
+        assert!(!has_speed_controller(&off));
     }
 
     #[test]
