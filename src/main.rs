@@ -1,7 +1,7 @@
 //! # streamforge
 //!
-//! A desktop app for watching YouTube, Twitch, Kick and Rumble, and the
-//! user's own Jellyfin server,
+//! A desktop app for watching YouTube, Twitch, Kick and Rumble, the user's
+//! own Jellyfin server, and listening to Pandora and iHeartRadio,
 //! built on the architecture of `ai_youtube_music`:
 //!
 //! | Piece                                     | Module                         |

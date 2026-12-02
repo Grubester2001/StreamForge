@@ -41,6 +41,8 @@ pub enum Platform {
     Kick,
     Rumble,
     Jellyfin,
+    Pandora,
+    IHeartRadio,
 }
 
 impl Platform {
@@ -51,9 +53,12 @@ impl Platform {
         Platform::Kick,
         Platform::Rumble,
         Platform::Jellyfin,
+        Platform::Pandora,
+        Platform::IHeartRadio,
     ];
 
-    /// Stable id used in config.json (`"platform": "youtube"`).
+    /// Stable id used in config.json (`"platform": "youtube"`). The music
+    /// sites' ids are also their keys in platform/music/bridge.js.
     pub fn id(self) -> &'static str {
         match self {
             Platform::YouTube => "youtube",
@@ -61,6 +66,8 @@ impl Platform {
             Platform::Kick => "kick",
             Platform::Rumble => "rumble",
             Platform::Jellyfin => "jellyfin",
+            Platform::Pandora => "pandora",
+            Platform::IHeartRadio => "iheartradio",
         }
     }
 
@@ -72,6 +79,8 @@ impl Platform {
             Platform::Kick => "Kick",
             Platform::Rumble => "Rumble",
             Platform::Jellyfin => "Jellyfin",
+            Platform::Pandora => "Pandora",
+            Platform::IHeartRadio => "iHeartRadio",
         }
     }
 
@@ -93,6 +102,8 @@ impl Platform {
             // The app's own page, which connects to the first server that
             // answers (see src/jellyfin).
             Platform::Jellyfin => crate::jellyfin::CONNECT_URL,
+            Platform::Pandora => "https://www.pandora.com/",
+            Platform::IHeartRadio => "https://www.iheart.com/",
         }
     }
 
@@ -113,6 +124,8 @@ impl Platform {
             Platform::Kick => Some("kick.com"),
             Platform::Rumble => Some("rumble.com"),
             Platform::Jellyfin => None,
+            Platform::Pandora => Some("pandora.com"),
+            Platform::IHeartRadio => Some("iheart.com"),
         }
     }
 
@@ -139,7 +152,12 @@ impl Platform {
             // country domain such as www.google.co.uk.
             Platform::YouTube => is_domain_or_subdomain(host, "youtu.be") || is_google_domain(host),
             // These sign in on their own domain (covered above).
-            Platform::Twitch | Platform::Kick | Platform::Rumble | Platform::Jellyfin => false,
+            Platform::Twitch
+            | Platform::Kick
+            | Platform::Rumble
+            | Platform::Jellyfin
+            | Platform::Pandora
+            | Platform::IHeartRadio => false,
         }
     }
 
@@ -166,6 +184,10 @@ impl Platform {
             Platform::Kick => vec![include_str!("kick/bridge.js").to_owned()],
             Platform::Rumble => vec![include_str!("rumble/bridge.js").to_owned()],
             Platform::Jellyfin => vec![include_str!("jellyfin/bridge.js").to_owned()],
+            // One shared script, told which site's selectors to use.
+            Platform::Pandora | Platform::IHeartRadio => {
+                vec![include_str!("music/bridge.js").replacen("__SITE_ID__", self.id(), 1)]
+            }
         }
     }
 }
@@ -254,6 +276,21 @@ mod tests {
         assert!(!rumble.owns_host("notrumble.com"));
         assert!(!rumble.owns_host("rumble.com.evil.net"));
         assert_eq!(owner_of("rumble.com"), Some(Platform::Rumble));
+    }
+
+    #[test]
+    fn music_sites_share_one_script_with_their_own_key() {
+        let cfg = Config::default();
+
+        for platform in [Platform::Pandora, Platform::IHeartRadio] {
+            let scripts = platform.init_scripts(&cfg);
+
+            assert_eq!(scripts.len(), 1);
+            assert!(scripts[0].contains(&format!("SITES['{}']", platform.id())));
+            assert!(!scripts[0].contains("__SITE_ID__"));
+        }
+        assert_eq!(owner_of("www.pandora.com"), Some(Platform::Pandora));
+        assert_eq!(owner_of("www.iheart.com"), Some(Platform::IHeartRadio));
     }
 
     #[test]

@@ -42,7 +42,9 @@
   if (!/^https?:$/.test(location.protocol)) return;
   // The other sites have their own bridges, and the app's own pages none.
   const host = location.hostname;
-  const OTHER_SITES = ['youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'rumble.com'];
+  const OTHER_SITES = [
+    'youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'rumble.com', 'pandora.com', 'iheart.com',
+  ];
   if (host === 'streamforge.localhost') return;
   if (OTHER_SITES.some((d) => host === d || host.endsWith(`.${d}`))) return;
   if (window.__appJellyfinHooks) return; // already installed for this document

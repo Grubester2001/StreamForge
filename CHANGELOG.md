@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
   Jellyfin uses the first one that answers, so it works at home and away.
   Play/Pause, Next and Previous (through Jellyfin's queue) and the tray
   tooltip work for videos and music.
+- **Pandora** and **iHeartRadio**: two music and radio sites, sharing one
+  page script that reads their player bar. Play/Pause from the tray and the
+  media keys, Next/Previous on Pandora (skip and replay), and the artist and
+  track in the tray tooltip. Sign in to Pandora in the app to listen.
 - The menu bar's Settings menu is now on Linux too, with the Jellyfin page.
 - Linux: the window has the menu bar too, with the site entries. Its
   Settings menu stays Windows-only, since everything in it needs WebView2.

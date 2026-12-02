@@ -19,6 +19,7 @@
 //!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
 //!   "kick": { "lastUrl": "..." },
 //!   "rumble": { "lastUrl": "..." },
+//!   "pandora": { "lastUrl": "..." }, "iheartradio": { "lastUrl": "..." },
 //!   "jellyfin": { "servers": ["http://192.168.1.20:8096"], "lastUrl": "..." },
 //!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
 //! }
@@ -82,6 +83,10 @@ pub struct Config {
 
     rumble: SiteConfig,
 
+    pandora: SiteConfig,
+
+    iheartradio: SiteConfig,
+
     jellyfin: JellyfinConfig,
 
     #[serde(rename = "filterLists")]
@@ -105,6 +110,8 @@ impl Default for Config {
             twitch: TwitchConfig::default(),
             kick: SiteConfig::default(),
             rumble: SiteConfig::default(),
+            pandora: SiteConfig::default(),
+            iheartradio: SiteConfig::default(),
             jellyfin: JellyfinConfig::default(),
             filter_lists: FilterListsConfig::default(),
             extra: Map::new(),
@@ -279,7 +286,8 @@ pub struct TwitchConfig {
     pub extra: Map<String, Value>,
 }
 
-/// A site section with nothing to set but its resume URL: `kick`, `rumble`.
+/// A site section with nothing to set but its resume URL: `kick`, `rumble`,
+/// `pandora`, `iheartradio`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SiteConfig {
@@ -647,6 +655,8 @@ impl Config {
             Platform::Twitch => &self.twitch.last_url,
             Platform::Kick => &self.kick.last_url,
             Platform::Rumble => &self.rumble.last_url,
+            Platform::Pandora => &self.pandora.last_url,
+            Platform::IHeartRadio => &self.iheartradio.last_url,
             Platform::Jellyfin => &self.jellyfin.last_url,
         }
     }
@@ -667,6 +677,8 @@ impl Config {
             Platform::Twitch => &mut self.twitch.last_url,
             Platform::Kick => &mut self.kick.last_url,
             Platform::Rumble => &mut self.rumble.last_url,
+            Platform::Pandora => &mut self.pandora.last_url,
+            Platform::IHeartRadio => &mut self.iheartradio.last_url,
             Platform::Jellyfin => &mut self.jellyfin.last_url,
         };
         let changed = !url.is_empty() && last != url;
@@ -855,6 +867,14 @@ mod tests {
     fn site_sections_resume_only_their_own_urls() {
         let cases = [
             (Platform::Kick, "https://kick.com/somechannel"),
+            (
+                Platform::Pandora,
+                "https://www.pandora.com/station/play/123",
+            ),
+            (
+                Platform::IHeartRadio,
+                "https://www.iheart.com/live/z100-1469/",
+            ),
             (
                 Platform::Rumble,
                 "https://rumble.com/v7abc12-some-video.html",

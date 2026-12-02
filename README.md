@@ -1,7 +1,8 @@
 # StreamForge
 
 A Rust desktop app for watching **YouTube**, **Twitch**, **Kick** and
-**Rumble** videos and live streams, and your own **Jellyfin** server. Built on the architecture of
+**Rumble** videos and live streams, your own **Jellyfin** server, and
+listening to **Pandora** and **iHeartRadio**. Built on the architecture of
 [`ai_youtube_music`](../ai_youtube_music).
 
 ```
@@ -30,11 +31,12 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ## Features
 
-- YouTube, Twitch, Kick, Rumble and Jellyfin in a native window (WebView2).
+- YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora and iHeartRadio in a
+  native window (WebView2).
   Sign-in, subscriptions, follows, chat, quality, captions and Shorts work,
   because they are the real sites.
-- **Switch sites** with the **YouTube | Twitch | Kick | Rumble | Jellyfin** menu
-  bar at the top of the window, or the tray's "Open ..." entries. The app reopens
+- **Switch sites** with the menu bar (one entry per site) at the top of
+  the window, or the tray's "Open ..." entries. The app reopens
   the site you used last.
 - **Fullscreen video covers the screen.** The player's fullscreen button
   (or `f`) also makes the window fullscreen and hides the menu bar. Esc
@@ -82,11 +84,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ### What the controls do on each site
 
-| Control | YouTube | Twitch | Kick | Rumble | Jellyfin |
-|---|---|---|---|---|---|
-| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) | ✓ (videos and live) | ✓ (videos and music) |
-| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | — | next / previous in Jellyfin's queue |
-| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | series or artist - episode or track |
+| Control | YouTube | Twitch | Kick | Rumble | Jellyfin | Pandora, iHeartRadio |
+|---|---|---|---|---|---|---|
+| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) | ✓ (videos and live) | ✓ (videos and music) | ✓ |
+| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | — | next / previous in Jellyfin's queue | Pandora: skip / replay; iHeartRadio: — |
+| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | series or artist - episode or track | artist - track (or station) |
 
 ## Configuration
 
@@ -135,6 +137,8 @@ changes are overwritten when the app saves on exit.
   "rumble": {
     "lastUrl": "https://rumble.com/v....html"         // updated automatically
   },
+  "pandora": { "lastUrl": "..." },      // updated automatically
+  "iheartradio": { "lastUrl": "..." },  // updated automatically
   "jellyfin": {
     "servers": [                     // tried in this order; set on the app's Jellyfin page
       "http://192.168.1.20:8096",    // home network
