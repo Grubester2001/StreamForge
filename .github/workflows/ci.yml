@@ -60,10 +60,8 @@ jobs:
       - run: cargo check --all-targets --locked
 
   linux:
-    # Linux is not supported yet (see the improvements roadmap). This job
-    # reports whether the crate builds there without failing the run.
-    name: Linux ${{ matrix.arch }} (not yet supported)
-    continue-on-error: true
+    # Linux runs without the WebView2-only features (see README.md).
+    name: Linux ${{ matrix.arch }} (clippy, test)
     strategy:
       fail-fast: false
       matrix:

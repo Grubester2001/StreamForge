@@ -9,7 +9,7 @@
 use crate::bridge::{BridgeMessage, MediaInfo};
 use crate::config::Config;
 use crate::media_keys::MediaKeys;
-use crate::menu_bar::{MenuBar, MenuBarAction};
+use crate::menu_bar::{MenuBar, MenuBarAction, MenuBarOptions};
 use crate::platform::Platform;
 use crate::player::PlayerCommand;
 use crate::tray::{Tray, TrayAction};
@@ -110,9 +110,11 @@ impl App {
         // Before the web view, so the view is laid out below the bar.
         let menu_bar = MenuBar::new(
             &window,
-            cfg.youtube().improved_tube,
-            cfg.twitch().adblock.enabled,
-            cfg.filter_lists().enabled,
+            MenuBarOptions {
+                improvedtube: cfg.youtube().improved_tube,
+                twitch_adblock: cfg.twitch().adblock.enabled,
+                filter_lists: cfg.filter_lists().enabled,
+            },
         );
 
         // A URL on the command line (e.g. from a shortcut) wins over the config.
@@ -346,7 +348,7 @@ impl App {
             self.window
                 .set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
             if let Some(bar) = &self.menu_bar {
-                bar.set_visible(!on);
+                bar.set_visible(&self.window, !on);
             }
         }
     }

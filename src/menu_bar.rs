@@ -18,8 +18,9 @@
 //! the same `MenuEvent` handler as the tray menu (see `UserEvent::Menu` in
 //! main.rs). The bar is hidden while a video is fullscreen.
 //!
-//! Windows only for now: on other systems `MenuBar::new` returns `None` and
-//! the tray menu is the way to switch.
+//! On Linux the bar is a GTK menu bar at the top of the window's GTK box.
+//! It has only the site entries: ImprovedTube and both ad blockers need
+//! WebView2, so a Settings menu there would hold nothing that works.
 
 use crate::platform::Platform;
 use tao::window::Window;
@@ -27,7 +28,6 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId};
 
 /// What a menu-bar entry asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum MenuBarAction {
     Open(Platform),
     ImprovedTubeSettings,
@@ -43,12 +43,20 @@ pub enum MenuBarAction {
 /// such a function.)
 type Toggle = (CheckMenuItem, fn(bool) -> MenuBarAction);
 
+/// Which entries the bar offers, and the switches' initial states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MenuBarOptions {
+    /// Offer ImprovedTube's settings window.
+    pub improvedtube: bool,
+    /// Initial state of "Block Twitch ads".
+    pub twitch_adblock: bool,
+    /// Initial state of "Block ads with filter lists".
+    pub filter_lists: bool,
+}
+
 pub struct MenuBar {
     /// Kept alive for as long as the window shows it.
-    #[cfg_attr(not(windows), allow(dead_code))]
     menu: Menu,
-    #[cfg_attr(not(windows), allow(dead_code))]
-    hwnd: isize,
     items: Vec<(MenuId, MenuBarAction)>,
     toggles: Vec<Toggle>,
 }
@@ -59,22 +67,26 @@ impl MenuBar {
     /// # Arguments
     ///
     /// * `window` - The main window.
-    /// * `improvedtube` - Offer ImprovedTube's settings window.
-    /// * `twitch_adblock` - Initial state of "Block Twitch ads".
-    /// * `filter_lists` - Initial state of "Block ads with filter lists".
+    /// * `options` - Which entries to offer, and the switches' states.
     ///
     /// # Returns
     ///
-    /// The bar, or `None` if Windows refused it (logged).
-    #[cfg(windows)]
-    pub fn new(
-        window: &Window,
-        improvedtube: bool,
-        twitch_adblock: bool,
-        filter_lists: bool,
-    ) -> Option<Self> {
-        use tao::platform::windows::WindowExtWindows;
-        use tray_icon::menu::{MenuItem, MenuTheme, PredefinedMenuItem, Submenu};
+    /// The bar, or `None` if the system refused it (logged).
+    pub fn new(window: &Window, options: MenuBarOptions) -> Option<Self> {
+        let bar = Self::build(options);
+        if let Err(e) = attach(&bar.menu, window) {
+            log::warn!(target: "menu", "could not attach the menu bar: {e}");
+            return None;
+        }
+        Some(bar)
+    }
+
+    /// Build the menu without showing it anywhere.
+    ///
+    /// Entries this system cannot act on (everything that needs WebView2)
+    /// are left out, and so is Settings when nothing is left in it.
+    fn build(options: MenuBarOptions) -> Self {
+        use tray_icon::menu::{MenuItem, PredefinedMenuItem, Submenu};
 
         let menu = Menu::new();
         let mut items = Vec::new();
@@ -86,59 +98,53 @@ impl MenuBar {
             }
         }
 
-        let settings = Submenu::new("Settings", true);
-        if improvedtube {
-            // The "…" says it opens a window.
-            let item = MenuItem::new("ImprovedTube…", true, None);
-            items.push((item.id().clone(), MenuBarAction::ImprovedTubeSettings));
-            let _ = settings.append(&item);
-            let _ = settings.append(&PredefinedMenuItem::separator());
-        }
+        // `cfg!(windows)` is a plain `bool` constant, unlike `#[cfg(windows)]`
+        // the code behind it is still compiled (and checked) everywhere.
+        let improvedtube = options.improvedtube && cfg!(windows);
         // muda flips the check mark itself on click; `action_for` reads it.
-        let toggles: Vec<Toggle> = vec![
-            (
-                CheckMenuItem::new("Block Twitch ads", true, twitch_adblock, None),
-                MenuBarAction::TwitchAdblock,
-            ),
-            (
-                CheckMenuItem::new("Block ads with filter lists", true, filter_lists, None),
-                MenuBarAction::FilterLists,
-            ),
-        ];
-        for (item, _) in &toggles {
-            let _ = settings.append(item);
-        }
-        // Last: `right_justify_last` moves it to the right edge.
-        if let Err(e) = menu.append(&settings) {
-            log::warn!(target: "menu", "{e}");
+        let toggles: Vec<Toggle> = if cfg!(windows) {
+            vec![
+                (
+                    CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
+                    MenuBarAction::TwitchAdblock,
+                ),
+                (
+                    CheckMenuItem::new(
+                        "Block ads with filter lists",
+                        true,
+                        options.filter_lists,
+                        None,
+                    ),
+                    MenuBarAction::FilterLists,
+                ),
+            ]
+        } else {
+            Vec::new()
+        };
+
+        if improvedtube || !toggles.is_empty() {
+            let settings = Submenu::new("Settings", true);
+            if improvedtube {
+                // The "…" says it opens a window.
+                let item = MenuItem::new("ImprovedTube…", true, None);
+                items.push((item.id().clone(), MenuBarAction::ImprovedTubeSettings));
+                let _ = settings.append(&item);
+                let _ = settings.append(&PredefinedMenuItem::separator());
+            }
+            for (item, _) in &toggles {
+                let _ = settings.append(item);
+            }
+            // Last: on Windows `right_justify_last` moves it to the right edge.
+            if let Err(e) = menu.append(&settings) {
+                log::warn!(target: "menu", "{e}");
+            }
         }
 
-        let hwnd = window.hwnd();
-        // Dark, to match both sites' dark themes.
-        // SAFETY: `hwnd` is the live main window, and we are on its UI thread.
-        if let Err(e) = unsafe { menu.init_for_hwnd_with_theme(hwnd, MenuTheme::Dark) } {
-            log::warn!(target: "menu", "could not attach the menu bar: {e}");
-            return None;
-        }
-        // SAFETY: as above; muda has just attached its menu to this window.
-        unsafe { right_justify_last(hwnd) };
-        Some(Self {
+        Self {
             menu,
-            hwnd,
             items,
             toggles,
-        })
-    }
-
-    /// Other systems have no menu bar yet.
-    #[cfg(not(windows))]
-    pub fn new(
-        _window: &Window,
-        _improvedtube: bool,
-        _twitch_adblock: bool,
-        _filter_lists: bool,
-    ) -> Option<Self> {
-        None
+        }
     }
 
     /// What a menu event asks for (None if it is not one of ours).
@@ -153,24 +159,79 @@ impl MenuBar {
     }
 
     /// Hide the bar for fullscreen video, show it again afterwards.
-    pub fn set_visible(&self, visible: bool) {
-        #[cfg(windows)]
-        {
-            // SAFETY: same window and thread as in `new`.
-            let result = unsafe {
-                if visible {
-                    self.menu.show_for_hwnd(self.hwnd)
-                } else {
-                    self.menu.hide_for_hwnd(self.hwnd)
-                }
-            };
-            if let Err(e) = result {
-                log::warn!(target: "menu", "could not change menu bar visibility: {e}");
-            }
+    ///
+    /// # Arguments
+    ///
+    /// * `window` - The window the bar was attached to in [`MenuBar::new`].
+    /// * `visible` - Show (`true`) or hide (`false`) the bar.
+    pub fn set_visible(&self, window: &Window, visible: bool) {
+        if let Err(e) = set_visible(&self.menu, window, visible) {
+            log::warn!(target: "menu", "could not change menu bar visibility: {e}");
         }
-        #[cfg(not(windows))]
-        let _ = visible;
     }
+}
+
+/// Show `menu` as `window`'s bar, dark to match both sites' dark themes.
+#[cfg(windows)]
+fn attach(menu: &Menu, window: &Window) -> tray_icon::menu::Result<()> {
+    use tao::platform::windows::WindowExtWindows;
+    use tray_icon::menu::MenuTheme;
+
+    let hwnd = window.hwnd();
+    // SAFETY: `hwnd` is the live main window, and we are on its UI thread.
+    unsafe { menu.init_for_hwnd_with_theme(hwnd, MenuTheme::Dark)? };
+    // SAFETY: as above; muda has just attached its menu to this window.
+    unsafe { right_justify_last(hwnd) };
+    Ok(())
+}
+
+/// Show `menu` as `window`'s bar, above the web view in the window's box.
+#[cfg(target_os = "linux")]
+fn attach(menu: &Menu, window: &Window) -> tray_icon::menu::Result<()> {
+    // Rust only allows calling a trait's methods once the trait is imported;
+    // this one adds `gtk_window` and `default_vbox` to tao's window.
+    use tao::platform::unix::WindowExtUnix;
+    // muda puts the bar first in the box, so it sits above the web view
+    // whichever is added first.
+    menu.init_for_gtk_window(window.gtk_window(), window.default_vbox())
+}
+
+/// Other systems (macOS) get no window menu bar; the tray menu switches
+/// sites there.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn attach(_menu: &Menu, _window: &Window) -> tray_icon::menu::Result<()> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn set_visible(menu: &Menu, window: &Window, visible: bool) -> tray_icon::menu::Result<()> {
+    use tao::platform::windows::WindowExtWindows;
+
+    let hwnd = window.hwnd();
+    // SAFETY: the same window and UI thread as in `attach`.
+    unsafe {
+        if visible {
+            menu.show_for_hwnd(hwnd)
+        } else {
+            menu.hide_for_hwnd(hwnd)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn set_visible(menu: &Menu, window: &Window, visible: bool) -> tray_icon::menu::Result<()> {
+    use tao::platform::unix::WindowExtUnix;
+
+    if visible {
+        menu.show_for_gtk_window(window.gtk_window())
+    } else {
+        menu.hide_for_gtk_window(window.gtk_window())
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn set_visible(_menu: &Menu, _window: &Window, _visible: bool) -> tray_icon::menu::Result<()> {
+    Ok(())
 }
 
 /// Put the bar's last entry (Settings) at the right edge of the window.
@@ -210,5 +271,68 @@ unsafe fn right_justify_last(hwnd: isize) {
             return;
         }
         let _ = DrawMenuBar(hwnd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL_ON: MenuBarOptions = MenuBarOptions {
+        improvedtube: true,
+        twitch_adblock: true,
+        filter_lists: true,
+    };
+
+    #[test]
+    fn every_platform_has_an_entry() {
+        let bar = MenuBar::build(ALL_ON);
+
+        for &platform in Platform::ALL {
+            let (id, _) = bar
+                .items
+                .iter()
+                .find(|(_, action)| *action == MenuBarAction::Open(platform))
+                .expect("one entry per platform");
+            let event = MenuEvent { id: id.clone() };
+            assert_eq!(bar.action_for(&event), Some(MenuBarAction::Open(platform)));
+        }
+    }
+
+    #[test]
+    fn settings_only_where_webview2_backs_them() {
+        let bar = MenuBar::build(ALL_ON);
+
+        let has_improvedtube = bar
+            .items
+            .iter()
+            .any(|(_, action)| *action == MenuBarAction::ImprovedTubeSettings);
+        assert_eq!(has_improvedtube, cfg!(windows));
+        assert_eq!(bar.toggles.len(), if cfg!(windows) { 2 } else { 0 });
+    }
+
+    #[test]
+    fn toggles_report_their_check_state() {
+        let bar = MenuBar::build(MenuBarOptions {
+            twitch_adblock: false,
+            ..ALL_ON
+        });
+
+        for (item, action) in &bar.toggles {
+            let event = MenuEvent {
+                id: item.id().clone(),
+            };
+            assert_eq!(bar.action_for(&event), Some(action(item.is_checked())));
+        }
+    }
+
+    #[test]
+    fn foreign_events_are_ignored() {
+        let bar = MenuBar::build(ALL_ON);
+
+        let event = MenuEvent {
+            id: MenuId::new("not-ours"),
+        };
+        assert_eq!(bar.action_for(&event), None);
     }
 }

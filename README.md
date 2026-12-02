@@ -12,10 +12,11 @@ pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 ```
 
 **Platforms.** Windows 10/11 is the supported platform; it needs the
-WebView2 Runtime (preinstalled on Windows 11). Linux x86-64 builds and runs
-with WebKitGTK (checked on Ubuntu in WSL), but without the menu bar,
-ImprovedTube, Twitch ad blocking, filter lists or saving the zoom level,
-which use WebView2. Building there needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
+WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
+(checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
+menu bar's site entries but without ImprovedTube, Twitch ad blocking, filter
+lists or saving the zoom level, which use WebView2. Building there needs
+`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev` and `libxdo-dev`.
 
 The finished program is `target\release\streamforge.exe` (about 10 MB,

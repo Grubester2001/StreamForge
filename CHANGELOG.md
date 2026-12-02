@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Linux: the window has the menu bar too, with the YouTube and Twitch
+  entries. Its Settings menu stays Windows-only, since everything in it
+  needs WebView2.
+
+### Changed
+
+- CI: the Linux x86-64 and ARM64 jobs now fail the run when Linux stops
+  building or a test fails there.
+
 ## [1.5.0] - 2026-12-01
 
 ### Changed
