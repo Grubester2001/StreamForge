@@ -197,7 +197,7 @@ impl App {
             None
         };
         let media_keys = if cfg.shortcuts().media_keys {
-            MediaKeys::register()
+            MediaKeys::register(&proxy)
                 .map_err(|e| log::warn!(target: "media-keys", "{e}"))
                 .ok()
         } else {
@@ -309,10 +309,9 @@ impl App {
             } => self.on_bridge(view, platform, &raw),
             UserEvent::TrayIcon(event) => self.on_tray_icon(&event),
             UserEvent::Menu(event) => self.on_menu(&event, target, control_flow),
-            UserEvent::HotKey(event) => {
-                if let Some(cmd) = self.media_keys.as_ref().and_then(|m| m.command_for(&event)) {
-                    self.run_command(&cmd);
-                }
+            UserEvent::MediaKey(cmd) => {
+                log::debug!(target: "media-keys", "{cmd:?}");
+                self.run_command(&cmd);
             }
             UserEvent::SecondInstance(args) => self.on_second_instance(&args),
             UserEvent::LoadUrl(url) => self.open_url(&url),
@@ -413,7 +412,7 @@ impl App {
                 old.now.platform.display_name()
             );
         }
-        self.update_tray();
+        self.show_now_playing();
         if on_screen && let Some(on) = fullscreen {
             // Borderless on the window's current monitor, without the menu bar.
             self.window
@@ -424,11 +423,15 @@ impl App {
         }
     }
 
-    /// Show what the controlled view plays in the tray.
-    fn update_tray(&mut self) {
+    /// Show what the controlled view plays in the tray, and (Linux) in the
+    /// desktop's media widget.
+    fn show_now_playing(&mut self) {
         let now = self.controlled().now.clone();
         if let Some(tray) = &mut self.tray {
             tray.update(now.platform, now.media.as_ref(), now.paused);
+        }
+        if let Some(keys) = &mut self.media_keys {
+            keys.show(&now);
         }
     }
 
@@ -505,7 +508,7 @@ impl App {
         if self.cfg.set_platform(platform) {
             self.saver.request_save();
         }
-        self.update_tray();
+        self.show_now_playing();
     }
 
     /// Load `url`, a page of `platform`, in the view on screen.
@@ -635,7 +638,7 @@ impl App {
                 "keeping sites switched off; closing {} in the background",
                 old.now.platform.display_name()
             );
-            self.update_tray();
+            self.show_now_playing();
         }
     }
 

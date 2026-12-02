@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Media keys on Linux**: the app is an MPRIS player
+  (`org.mpris.MediaPlayer2.streamforge`), so Play/Pause, Next and Previous
+  reach it through the desktop, as they do for other players. The desktop's
+  media widget shows the site, channel and title, and its buttons work.
+  Grabbing the keys as global hotkeys, as on Windows, did not work under
+  X11 (Play/Pause never registered).
 - **Playback carries on across sites**: switching to another site while a
   video or song plays keeps it playing in a hidden view of its own. Opening
   its site again brings it back without reloading, and it is closed once

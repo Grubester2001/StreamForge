@@ -19,8 +19,6 @@ tao = "0.37.1"
 wry = "0.57.0"
 # System tray icon + its context menu.
 tray-icon = "0.26.1" # re-exports `muda` as `tray_icon::menu`
-# System-wide hotkeys for the media keys.
-global-hotkey = "0.9.0"
 # Config file.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -56,10 +54,18 @@ adblock = { version = "0.13.6", default-features = false, features = ["embedded-
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# System-wide hotkeys for the media keys (src/media_keys.rs). Linux uses
+# MPRIS instead, which is how its desktops hand the keys to players.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+global-hotkey = "0.9.0"
+
 # GTK, for styling the Linux menu bar (src/menu_bar.rs). Same version tao,
 # wry and muda use, so it adds nothing to the build.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
+# MPRIS over D-Bus: the desktop's media keys and "now playing" widget
+# (src/media_keys.rs). zbus instead of libdbus, so no extra system library.
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
 
 # Smaller, optimised release binary.
 [profile.release]

@@ -17,7 +17,8 @@ pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 **Platforms.** Windows 10/11 is the supported platform; it needs the
 WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
-menu bar and Jellyfin but without ImprovedTube, Twitch ad blocking, filter
+menu bar, Jellyfin and the media keys (through MPRIS, which needs a D-Bus
+session bus, as every desktop session has) but without ImprovedTube, Twitch ad blocking, filter
 lists or saving the zoom level, which use WebView2. Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev` and `libxdo-dev`.
@@ -85,7 +86,10 @@ attaches it to a GitHub release with that changelog section as its notes.
   (**Settings → Jellyfin servers…**), for example the home network address
   and then the Tailscale address. Opening Jellyfin uses the first that
   answers. See [Jellyfin](#jellyfin) below.
-- **Media keys** (Play/Pause, Next, Previous) work system-wide.
+- **Media keys** (Play/Pause, Next, Previous) work system-wide. On Linux the
+  app is an MPRIS player, so the keys come through the desktop, and its
+  media widget (GNOME, KDE, ...) shows the site, channel and title and has
+  working buttons.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
 - **Open a video or stream from the command line**:

@@ -56,7 +56,6 @@ use streamforge::blocklist;
 
 use app::App;
 use config::Config;
-use global_hotkey::GlobalHotKeyEvent;
 use platform::Platform;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -136,8 +135,9 @@ enum UserEvent {
     TrayIcon(TrayIconEvent),
     /// Tray or menu-bar item chosen.
     Menu(MenuEvent),
-    /// A global media key was pressed.
-    HotKey(GlobalHotKeyEvent),
+    /// A media key was pressed (or, on Linux, the desktop's media widget
+    /// was used): run this command. See src/media_keys.rs.
+    MediaKey(player::PlayerCommand),
     /// Another copy of the app was launched with these arguments.
     SecondInstance(Vec<String>),
     /// Navigate the web view (a link that asked for a new window).
@@ -258,9 +258,10 @@ fn show_error_box(message: &str) {
 #[cfg(not(windows))]
 fn show_error_box(_message: &str) {}
 
-/// Forward the callbacks of tray-icon, muda, global-hotkey and the
+/// Forward the callbacks of tray-icon, muda and the
 /// single-instance listener to the event loop, so all handling happens in
-/// one place ([`App::handle`]).
+/// one place ([`App::handle`]). The media keys forward their own (see
+/// src/media_keys.rs).
 fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance: Option<instance::Primary>) {
     let p = proxy.clone();
     TrayIconEvent::set_event_handler(Some(move |e| {
@@ -269,10 +270,6 @@ fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance: Option<instanc
     let p = proxy.clone();
     MenuEvent::set_event_handler(Some(move |e| {
         let _ = p.send_event(UserEvent::Menu(e));
-    }));
-    let p = proxy.clone();
-    GlobalHotKeyEvent::set_event_handler(Some(move |e| {
-        let _ = p.send_event(UserEvent::HotKey(e));
     }));
     if let Some(primary) = instance {
         let p = proxy.clone();
