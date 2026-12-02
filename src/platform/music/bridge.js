@@ -1,7 +1,7 @@
 // =============================================================================
 // platform/music/bridge.js — injected into every page the web view loads.
 //
-// Connects a music or radio site (Pandora, iHeartRadio) to the Rust app over
+// Connects a music or radio site (Pandora, iHeartRadio, Seeburg 1000) to the Rust app over
 // wry's IPC, with the same contract as platform/youtube/bridge.js (see
 // src/platform/mod.rs):
 //
@@ -31,9 +31,15 @@
    *   play/pause  separate buttons (shown one at a time), or
    *   toggle      one play/pause button
    *   next / previous (optional) skip buttons
+   *   (neither)   no buttons: the <audio> element itself is played and paused
    *   media       the <audio> / <video> element, for volume and paused state
    *   resume      (optional) a link whose address reopens what is playing
-   *   live        (optional) true when the page's path matches this pattern
+   *   live        (optional) true when the page's path matches this pattern,
+   *               or always when `true`
+   *   fixedTitle  (optional, instead of `title`) what the station plays,
+   *               shown while no song name is known
+   *   centova     (optional) a Centova Cast `streaminfo.get` address; when the
+   *               stream server names the song, it is shown as the title
    */
   const SITES = {
     pandora: {
@@ -55,6 +61,13 @@
       media: 'video.jw-video, audio',
       resume: '[data-test="player-container"] [data-test="subtitle-link"]',
       live: '^/live/',
+    },
+    seeburg: {
+      domain: 'seeburg1000.com',
+      fixedTitle: 'Background music, 24/7',
+      media: 'audio',
+      live: true,
+      centova: 'https://server10.reliastream.com/rpc/seeburg/streaminfo.get',
     },
   };
 
@@ -92,12 +105,16 @@
   const play = () => {
     if (!isPaused()) return;
     if (SITE.play) click(SITE.play);
-    else click(SITE.toggle);
+    else if (SITE.toggle) click(SITE.toggle);
+    // play() returns a promise that rejects when autoplay is refused;
+    // there is nothing to do about it here.
+    else media()?.play()?.catch(() => {});
   };
   const pause = () => {
     if (isPaused()) return;
     if (SITE.pause) click(SITE.pause);
-    else click(SITE.toggle);
+    else if (SITE.toggle) click(SITE.toggle);
+    else media()?.pause();
   };
 
   const commands = {
@@ -136,10 +153,35 @@
   // What is playing. Checked once a second; a message is only sent when
   // something changed.
   // ---------------------------------------------------------------------------
+  // The song the stream server reports, if it names one ({ title, artist }).
+  let streamSong = null;
+  const CENTOVA_EVERY_MS = 30000;
+  const fetchStreamSong = async () => {
+    try {
+      const reply = await fetch(SITE.centova, { cache: 'no-store' });
+      const track = (await reply.json())?.data?.[0]?.track;
+      streamSong = track?.title ? { title: track.title, artist: track.artist || '' } : null;
+    } catch (err) {
+      streamSong = null; // the fixed title is shown instead
+    }
+  };
+  if (SITE.centova) {
+    fetchStreamSong();
+    setInterval(fetchStreamSong, CENTOVA_EVERY_MS);
+  }
+
+  /** `[title, channel]`: from the player bar, or the stream / fixed title. */
+  const titleAndChannel = () => {
+    if (SITE.title) return [text(SITE.title), text(SITE.artist) || text(SITE.station)];
+    // A fixed-title station counts as playing media once its player exists.
+    if (!SITE.fixedTitle || !media()) return ['', ''];
+    if (streamSong) return [streamSong.title, streamSong.artist];
+    return [SITE.fixedTitle, ''];
+  };
+
   const currentMedia = () => {
-    const title = text(SITE.title);
+    const [title, channel] = titleAndChannel();
     if (!title) return null;
-    const channel = text(SITE.artist) || text(SITE.station);
     // The station's address when the site shows one, so resuming reopens
     // the station rather than a page about one song.
     const link = find(SITE.resume)?.href;
@@ -149,7 +191,8 @@
       channel,
       url: link || location.href,
       durationSeconds: null,
-      isLive: SITE.live ? new RegExp(SITE.live).test(location.pathname) : false,
+      isLive:
+        SITE.live === true || (!!SITE.live && new RegExp(SITE.live).test(location.pathname)),
     };
   };
 

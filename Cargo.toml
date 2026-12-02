@@ -4,7 +4,7 @@ version = "1.5.0"
 edition = "2024"
 # Oldest Rust that builds this crate (tray-icon and muda need 1.90). CI checks it.
 rust-version = "1.90"
-description = "Desktop player for YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora and iHeartRadio, built on the ai_youtube_music architecture"
+description = "Desktop player for YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora, iHeartRadio and Seeburg 1000, built on the ai_youtube_music architecture"
 authors = ["Brandon Graeber"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/BrandonG2001/StreamForge"

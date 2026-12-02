@@ -43,6 +43,7 @@ pub enum Platform {
     Jellyfin,
     Pandora,
     IHeartRadio,
+    Seeburg,
 }
 
 impl Platform {
@@ -55,6 +56,7 @@ impl Platform {
         Platform::Jellyfin,
         Platform::Pandora,
         Platform::IHeartRadio,
+        Platform::Seeburg,
     ];
 
     /// Stable id used in config.json (`"platform": "youtube"`). The music
@@ -68,6 +70,7 @@ impl Platform {
             Platform::Jellyfin => "jellyfin",
             Platform::Pandora => "pandora",
             Platform::IHeartRadio => "iheartradio",
+            Platform::Seeburg => "seeburg",
         }
     }
 
@@ -81,6 +84,7 @@ impl Platform {
             Platform::Jellyfin => "Jellyfin",
             Platform::Pandora => "Pandora",
             Platform::IHeartRadio => "iHeartRadio",
+            Platform::Seeburg => "Seeburg 1000",
         }
     }
 
@@ -104,6 +108,7 @@ impl Platform {
             Platform::Jellyfin => crate::jellyfin::CONNECT_URL,
             Platform::Pandora => "https://www.pandora.com/",
             Platform::IHeartRadio => "https://www.iheart.com/",
+            Platform::Seeburg => "https://seeburg1000.com/player/",
         }
     }
 
@@ -126,6 +131,7 @@ impl Platform {
             Platform::Jellyfin => None,
             Platform::Pandora => Some("pandora.com"),
             Platform::IHeartRadio => Some("iheart.com"),
+            Platform::Seeburg => Some("seeburg1000.com"),
         }
     }
 
@@ -157,7 +163,8 @@ impl Platform {
             | Platform::Rumble
             | Platform::Jellyfin
             | Platform::Pandora
-            | Platform::IHeartRadio => false,
+            | Platform::IHeartRadio
+            | Platform::Seeburg => false,
         }
     }
 
@@ -185,7 +192,7 @@ impl Platform {
             Platform::Rumble => vec![include_str!("rumble/bridge.js").to_owned()],
             Platform::Jellyfin => vec![include_str!("jellyfin/bridge.js").to_owned()],
             // One shared script, told which site's selectors to use.
-            Platform::Pandora | Platform::IHeartRadio => {
+            Platform::Pandora | Platform::IHeartRadio | Platform::Seeburg => {
                 vec![include_str!("music/bridge.js").replacen("__SITE_ID__", self.id(), 1)]
             }
         }
@@ -282,7 +289,7 @@ mod tests {
     fn music_sites_share_one_script_with_their_own_key() {
         let cfg = Config::default();
 
-        for platform in [Platform::Pandora, Platform::IHeartRadio] {
+        for platform in [Platform::Pandora, Platform::IHeartRadio, Platform::Seeburg] {
             let scripts = platform.init_scripts(&cfg);
 
             assert_eq!(scripts.len(), 1);

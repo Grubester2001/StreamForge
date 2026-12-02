@@ -2,7 +2,8 @@
 
 A Rust desktop app for watching **YouTube**, **Twitch**, **Kick** and
 **Rumble** videos and live streams, your own **Jellyfin** server, and
-listening to **Pandora** and **iHeartRadio**. Built on the architecture of
+listening to **Pandora**, **iHeartRadio** and **Seeburg 1000**. Built on
+the architecture of
 [`ai_youtube_music`](../ai_youtube_music).
 
 ```
@@ -31,8 +32,8 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ## Features
 
-- YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora and iHeartRadio in a
-  native window (WebView2).
+- YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora, iHeartRadio and
+  Seeburg 1000 in a native window (WebView2).
   Sign-in, subscriptions, follows, chat, quality, captions and Shorts work,
   because they are the real sites.
 - **Switch sites** with the menu bar (one entry per site) at the top of
@@ -84,11 +85,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ### What the controls do on each site
 
-| Control | YouTube | Twitch | Kick | Rumble | Jellyfin | Pandora, iHeartRadio |
+| Control | YouTube | Twitch | Kick | Rumble | Jellyfin | Pandora, iHeartRadio, Seeburg 1000 |
 |---|---|---|---|---|---|---|
 | Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) | ✓ (videos and live) | ✓ (videos and music) | ✓ |
 | Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | — | next / previous in Jellyfin's queue | Pandora: skip / replay; iHeartRadio: — |
-| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | series or artist - episode or track | artist - track (or station) |
+| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | series or artist - episode or track | artist - track (or station); Seeburg: "Background music, 24/7" |
 
 ## Configuration
 
@@ -139,6 +140,7 @@ changes are overwritten when the app saves on exit.
   },
   "pandora": { "lastUrl": "..." },      // updated automatically
   "iheartradio": { "lastUrl": "..." },  // updated automatically
+  "seeburg": { "lastUrl": "..." },      // updated automatically
   "jellyfin": {
     "servers": [                     // tried in this order; set on the app's Jellyfin page
       "http://192.168.1.20:8096",    // home network

@@ -27,6 +27,10 @@ All notable changes to this project are documented here. The format follows
   page script that reads their player bar. Play/Pause from the tray and the
   media keys, Next/Previous on Pandora (skip and replay), and the artist and
   track in the tray tooltip. Sign in to Pandora in the app to listen.
+- **Seeburg 1000**: the background-music internet radio station, through the
+  same script. It starts playing when opened; Play/Pause works from the tray
+  and media keys, and the tooltip names the song whenever the stream server
+  reports one.
 - The menu bar's Settings menu is now on Linux too, with the Jellyfin page.
 - Linux: the window has the menu bar too, with the site entries. Its
   Settings menu stays Windows-only, since everything in it needs WebView2.
