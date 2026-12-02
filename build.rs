@@ -35,7 +35,7 @@ fn main() {
     res.set_icon("assets/icon.ico")
         .set(
             "FileDescription",
-            "StreamForge: YouTube, Twitch and Kick player",
+            "StreamForge: YouTube, Twitch, Kick and Rumble player",
         )
         .set("ProductName", "StreamForge")
         .set("OriginalFilename", "streamforge.exe");

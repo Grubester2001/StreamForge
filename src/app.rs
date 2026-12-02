@@ -657,7 +657,10 @@ fn apply_bridge_message(
             state.now.media = media;
         }
 
-        BridgeMessage::PlayState { paused } => state.now.paused = paused,
+        BridgeMessage::PlayState { paused } => {
+            log::debug!(target: "media", "{}", if paused { "paused" } else { "playing" });
+            state.now.paused = paused;
+        }
 
         BridgeMessage::Fullscreen { on } => return Some(on),
 

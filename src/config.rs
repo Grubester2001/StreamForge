@@ -18,6 +18,7 @@
 //!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true },
 //!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
 //!   "kick": { "lastUrl": "..." },
+//!   "rumble": { "lastUrl": "..." },
 //!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
 //! }
 //! ```
@@ -76,7 +77,9 @@ pub struct Config {
 
     twitch: TwitchConfig,
 
-    kick: KickConfig,
+    kick: SiteConfig,
+
+    rumble: SiteConfig,
 
     #[serde(rename = "filterLists")]
     filter_lists: FilterListsConfig,
@@ -97,7 +100,8 @@ impl Default for Config {
             shortcuts: ShortcutsConfig::default(),
             youtube: YouTubeConfig::default(),
             twitch: TwitchConfig::default(),
-            kick: KickConfig::default(),
+            kick: SiteConfig::default(),
+            rumble: SiteConfig::default(),
             filter_lists: FilterListsConfig::default(),
             extra: Map::new(),
         }
@@ -271,10 +275,10 @@ pub struct TwitchConfig {
     pub extra: Map<String, Value>,
 }
 
-/// `kick` section.
+/// A site section with nothing to set but its resume URL: `kick`, `rumble`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct KickConfig {
+pub struct SiteConfig {
     /// URL of the last stream / video watched, used by
     /// `options.resumeOnStart`. Updated automatically.
     pub last_url: String,
@@ -591,6 +595,7 @@ impl Config {
             Platform::YouTube => &self.youtube.last_url,
             Platform::Twitch => &self.twitch.last_url,
             Platform::Kick => &self.kick.last_url,
+            Platform::Rumble => &self.rumble.last_url,
         }
     }
 
@@ -609,6 +614,7 @@ impl Config {
             Platform::YouTube => &mut self.youtube.last_url,
             Platform::Twitch => &mut self.twitch.last_url,
             Platform::Kick => &mut self.kick.last_url,
+            Platform::Rumble => &mut self.rumble.last_url,
         };
         let changed = !url.is_empty() && last != url;
         if changed {
@@ -744,26 +750,35 @@ mod tests {
 
     #[test]
     fn unknown_platform_falls_back() {
-        let cfg: Config = serde_json::from_str(r#"{ "platform": "rumble" }"#).unwrap();
+        let cfg: Config = serde_json::from_str(r#"{ "platform": "dailymotion" }"#).unwrap();
         assert_eq!(cfg.platform(), Platform::YouTube);
-        assert_eq!(cfg.platform, "rumble"); // kept as-is for a newer build
+        assert_eq!(cfg.platform, "dailymotion"); // kept as-is for a newer build
     }
 
     #[test]
-    fn kick_resumes_only_kick_urls() {
-        let mut cfg = Config {
-            platform: "kick".into(),
-            ..Config::default()
-        };
-        cfg.options.resume_on_start = true;
-        assert_eq!(cfg.start_url(), "https://kick.com/");
+    fn site_sections_resume_only_their_own_urls() {
+        let cases = [
+            (Platform::Kick, "https://kick.com/somechannel"),
+            (
+                Platform::Rumble,
+                "https://rumble.com/v7abc12-some-video.html",
+            ),
+        ];
+        for (platform, own_url) in cases {
+            let mut cfg = Config {
+                platform: platform.id().into(),
+                ..Config::default()
+            };
+            cfg.options.resume_on_start = true;
+            assert_eq!(cfg.start_url(), platform.home_url());
 
-        cfg.set_last_url(Platform::Kick, "https://kick.com/somechannel");
-        assert_eq!(cfg.start_url(), "https://kick.com/somechannel");
-        assert_eq!(cfg.last_url(Platform::Twitch), "");
+            cfg.set_last_url(platform, own_url);
+            assert_eq!(cfg.start_url(), own_url);
+            assert_eq!(cfg.last_url(Platform::Twitch), "");
 
-        cfg.set_last_url(Platform::Kick, "https://www.twitch.tv/somechannel");
-        assert_eq!(cfg.start_url(), "https://kick.com/");
+            cfg.set_last_url(platform, "https://www.twitch.tv/somechannel");
+            assert_eq!(cfg.start_url(), platform.home_url());
+        }
     }
 
     #[test]

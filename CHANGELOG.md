@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   streamer and stream title, for live streams and past broadcasts.
   The app reopens the last Kick stream with `resumeOnStart` (`kick.lastUrl`).
   The filter lists also block Kick's ad and tracker scripts.
+- **Rumble** (rumble.com): a fourth site, for uploads and live streams, with
+  the same Play/Pause, tray tooltip and resume (`rumble.lastUrl`) support.
+  A clicked upload starts playing by itself, as live streams do, instead of
+  waiting behind Rumble's play button.
 - Linux: the window has the menu bar too, with the site entries. Its
   Settings menu stays Windows-only, since everything in it needs WebView2.
 

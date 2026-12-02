@@ -39,11 +39,17 @@ pub enum Platform {
     YouTube,
     Twitch,
     Kick,
+    Rumble,
 }
 
 impl Platform {
     /// Every supported platform, in menu order.
-    pub const ALL: &[Platform] = &[Platform::YouTube, Platform::Twitch, Platform::Kick];
+    pub const ALL: &[Platform] = &[
+        Platform::YouTube,
+        Platform::Twitch,
+        Platform::Kick,
+        Platform::Rumble,
+    ];
 
     /// Stable id used in config.json (`"platform": "youtube"`).
     pub fn id(self) -> &'static str {
@@ -51,6 +57,7 @@ impl Platform {
             Platform::YouTube => "youtube",
             Platform::Twitch => "twitch",
             Platform::Kick => "kick",
+            Platform::Rumble => "rumble",
         }
     }
 
@@ -60,6 +67,7 @@ impl Platform {
             Platform::YouTube => "YouTube",
             Platform::Twitch => "Twitch",
             Platform::Kick => "Kick",
+            Platform::Rumble => "Rumble",
         }
     }
 
@@ -77,6 +85,7 @@ impl Platform {
             Platform::YouTube => "https://www.youtube.com/",
             Platform::Twitch => "https://www.twitch.tv/",
             Platform::Kick => "https://kick.com/",
+            Platform::Rumble => "https://rumble.com/",
         }
     }
 
@@ -90,6 +99,7 @@ impl Platform {
             Platform::Twitch => "twitch.tv",
             // kick.com, and its player and sign-in pages on the same host.
             Platform::Kick => "kick.com",
+            Platform::Rumble => "rumble.com",
         }
     }
 
@@ -112,8 +122,8 @@ impl Platform {
             // accounts.google.com, accounts.youtube.com and sometimes a
             // country domain such as www.google.co.uk.
             Platform::YouTube => is_domain_or_subdomain(host, "youtu.be") || is_google_domain(host),
-            // Both sign in on their own domain (covered above).
-            Platform::Twitch | Platform::Kick => false,
+            // These sign in on their own domain (covered above).
+            Platform::Twitch | Platform::Kick | Platform::Rumble => false,
         }
     }
 
@@ -138,6 +148,7 @@ impl Platform {
                 include_str!("twitch/bridge.js").to_owned(),
             ],
             Platform::Kick => vec![include_str!("kick/bridge.js").to_owned()],
+            Platform::Rumble => vec![include_str!("rumble/bridge.js").to_owned()],
         }
     }
 }
@@ -216,6 +227,16 @@ mod tests {
         assert!(!kick.owns_host("kick.com.evil.net"));
         assert_eq!(owner_of("kick.com"), Some(Platform::Kick));
         assert_eq!(allowing("kick.com"), Some(Platform::Kick));
+    }
+
+    #[test]
+    fn rumble_hosts() {
+        let rumble = Platform::Rumble;
+        assert!(rumble.owns_host("rumble.com"));
+        assert!(rumble.owns_host("auth.rumble.com"));
+        assert!(!rumble.owns_host("notrumble.com"));
+        assert!(!rumble.owns_host("rumble.com.evil.net"));
+        assert_eq!(owner_of("rumble.com"), Some(Platform::Rumble));
     }
 
     #[test]
