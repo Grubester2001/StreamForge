@@ -33,7 +33,10 @@ fn main() {
 
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/icon.ico")
-        .set("FileDescription", "StreamForge: YouTube and Twitch player")
+        .set(
+            "FileDescription",
+            "StreamForge: YouTube, Twitch and Kick player",
+        )
         .set("ProductName", "StreamForge")
         .set("OriginalFilename", "streamforge.exe");
     // A broken resource should fail the build loudly rather than silently

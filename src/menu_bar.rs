@@ -1,7 +1,7 @@
 //! The window's menu bar:
 //!
 //! ```text
-//! YouTube  Twitch                                         Settings ▾
+//! YouTube  Twitch  Kick                                   Settings ▾
 //!                                          ┌───────────────────────────────┐
 //!                                          │ ImprovedTube…                 │
 //!                                          │───────────────────────────────│

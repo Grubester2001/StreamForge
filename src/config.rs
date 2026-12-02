@@ -17,6 +17,7 @@
 //!   "shortcuts": { "mediaKeys": true },
 //!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true },
 //!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
+//!   "kick": { "lastUrl": "..." },
 //!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
 //! }
 //! ```
@@ -75,6 +76,8 @@ pub struct Config {
 
     twitch: TwitchConfig,
 
+    kick: KickConfig,
+
     #[serde(rename = "filterLists")]
     filter_lists: FilterListsConfig,
 
@@ -94,6 +97,7 @@ impl Default for Config {
             shortcuts: ShortcutsConfig::default(),
             youtube: YouTubeConfig::default(),
             twitch: TwitchConfig::default(),
+            kick: KickConfig::default(),
             filter_lists: FilterListsConfig::default(),
             extra: Map::new(),
         }
@@ -262,6 +266,18 @@ pub struct TwitchConfig {
 
     /// The ad blocker (src/twitch_adblock), with all of its tunables.
     pub adblock: crate::twitch_adblock::Options,
+
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `kick` section.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct KickConfig {
+    /// URL of the last stream / video watched, used by
+    /// `options.resumeOnStart`. Updated automatically.
+    pub last_url: String,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -574,6 +590,7 @@ impl Config {
         match platform {
             Platform::YouTube => &self.youtube.last_url,
             Platform::Twitch => &self.twitch.last_url,
+            Platform::Kick => &self.kick.last_url,
         }
     }
 
@@ -591,6 +608,7 @@ impl Config {
         let last = match platform {
             Platform::YouTube => &mut self.youtube.last_url,
             Platform::Twitch => &mut self.twitch.last_url,
+            Platform::Kick => &mut self.kick.last_url,
         };
         let changed = !url.is_empty() && last != url;
         if changed {
@@ -726,9 +744,26 @@ mod tests {
 
     #[test]
     fn unknown_platform_falls_back() {
-        let cfg: Config = serde_json::from_str(r#"{ "platform": "kick" }"#).unwrap();
+        let cfg: Config = serde_json::from_str(r#"{ "platform": "rumble" }"#).unwrap();
         assert_eq!(cfg.platform(), Platform::YouTube);
-        assert_eq!(cfg.platform, "kick"); // kept as-is for a newer build
+        assert_eq!(cfg.platform, "rumble"); // kept as-is for a newer build
+    }
+
+    #[test]
+    fn kick_resumes_only_kick_urls() {
+        let mut cfg = Config {
+            platform: "kick".into(),
+            ..Config::default()
+        };
+        cfg.options.resume_on_start = true;
+        assert_eq!(cfg.start_url(), "https://kick.com/");
+
+        cfg.set_last_url(Platform::Kick, "https://kick.com/somechannel");
+        assert_eq!(cfg.start_url(), "https://kick.com/somechannel");
+        assert_eq!(cfg.last_url(Platform::Twitch), "");
+
+        cfg.set_last_url(Platform::Kick, "https://www.twitch.tv/somechannel");
+        assert_eq!(cfg.start_url(), "https://kick.com/");
     }
 
     #[test]

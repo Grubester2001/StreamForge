@@ -1,7 +1,8 @@
 # StreamForge
 
-A Rust desktop app for watching **YouTube** videos and **Twitch** live
-streams. Built on the architecture of [`ai_youtube_music`](../ai_youtube_music).
+A Rust desktop app for watching **YouTube** videos and **Twitch** and
+**Kick** live streams. Built on the architecture of
+[`ai_youtube_music`](../ai_youtube_music).
 
 ```
 cargo run            # debug build, logs to the console and the log file, devtools enabled
@@ -29,17 +30,17 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ## Features
 
-- YouTube and Twitch in a native window (WebView2). Sign-in, subscriptions,
+- YouTube, Twitch and Kick in a native window (WebView2). Sign-in, subscriptions,
   follows, chat, quality, captions and Shorts work, because they are the real sites.
-- **Switch sites** with the **YouTube | Twitch** menu bar at the top of the
-  window, or the tray's "Open YouTube" / "Open Twitch". The app reopens the
-  site you used last.
+- **Switch sites** with the **YouTube | Twitch | Kick** menu bar at the top
+  of the window, or the tray's "Open YouTube" / "Open Twitch" / "Open Kick".
+  The app reopens the site you used last.
 - **Fullscreen video covers the screen.** The player's fullscreen button
   (or `f`) also makes the window fullscreen and hides the menu bar. Esc
   exits both.
 - **Tray icon**: left-click shows/hides the window. The right-click menu has
-  Play/Pause, Next, Previous, Open YouTube, Open Twitch, Show, Restart and
-  Quit. The tooltip shows "YouTube: Channel - Title" or "Twitch: Streamer -
+  Play/Pause, Next, Previous, Open YouTube, Open Twitch, Open Kick, Show,
+  Restart and Quit. The tooltip shows "YouTube: Channel - Title" or "Twitch: Streamer -
   Stream title", and the icon turns grey when paused. Closing the window
   quits the app. Set `closeToTray` to make the X button hide the window
   instead, with **audio still playing**; then use the tray's Quit to exit.
@@ -75,11 +76,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ### What the controls do on each site
 
-| Control | YouTube | Twitch |
-|---|---|---|
-| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) |
-| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) |
-| Tray tooltip | channel - video title | streamer - stream or video title |
+| Control | YouTube | Twitch | Kick |
+|---|---|---|---|
+| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) |
+| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) |
+| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title |
 
 ## Configuration
 
@@ -121,6 +122,9 @@ changes are overwritten when the app saves on exit.
       "playerBufferingFix": true
       // ...and the rest of the script's settings, see below
     }
+  },
+  "kick": {
+    "lastUrl": "https://kick.com/somechannel"         // updated automatically
   },
   "filterLists": {
     "enabled": true,                 // also: menu bar → Settings
@@ -291,7 +295,7 @@ config code never need to know which site is open.
 | [src/player.rs](src/player.rs) | Rust → page commands (`play`, `togglePlay`, `next`, `seekBy`, ...) |
 | [src/config.rs](src/config.rs) | settings file |
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
-| [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: YouTube, Twitch, and Settings on the right |
+| [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: YouTube, Twitch, Kick, and Settings on the right |
 | [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled ImprovedTube extension |
 | [src/twitch_adblock/](src/twitch_adblock) | Twitch ad blocking (see [above](#twitch-ad-blocking)) |
 | [src/blocklist/](src/blocklist) | filter-list ad blocking on every site (see [above](#filter-lists)) |

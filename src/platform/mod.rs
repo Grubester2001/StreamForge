@@ -38,17 +38,19 @@ use crate::config::Config;
 pub enum Platform {
     YouTube,
     Twitch,
+    Kick,
 }
 
 impl Platform {
     /// Every supported platform, in menu order.
-    pub const ALL: &[Platform] = &[Platform::YouTube, Platform::Twitch];
+    pub const ALL: &[Platform] = &[Platform::YouTube, Platform::Twitch, Platform::Kick];
 
     /// Stable id used in config.json (`"platform": "youtube"`).
     pub fn id(self) -> &'static str {
         match self {
             Platform::YouTube => "youtube",
             Platform::Twitch => "twitch",
+            Platform::Kick => "kick",
         }
     }
 
@@ -57,6 +59,7 @@ impl Platform {
         match self {
             Platform::YouTube => "YouTube",
             Platform::Twitch => "Twitch",
+            Platform::Kick => "Kick",
         }
     }
 
@@ -73,6 +76,7 @@ impl Platform {
         match self {
             Platform::YouTube => "https://www.youtube.com/",
             Platform::Twitch => "https://www.twitch.tv/",
+            Platform::Kick => "https://kick.com/",
         }
     }
 
@@ -84,6 +88,8 @@ impl Platform {
             // www.twitch.tv, m.twitch.tv, clips.twitch.tv, and the sign-in
             // pages id.twitch.tv / passport.twitch.tv.
             Platform::Twitch => "twitch.tv",
+            // kick.com, and its player and sign-in pages on the same host.
+            Platform::Kick => "kick.com",
         }
     }
 
@@ -106,8 +112,8 @@ impl Platform {
             // accounts.google.com, accounts.youtube.com and sometimes a
             // country domain such as www.google.co.uk.
             Platform::YouTube => is_domain_or_subdomain(host, "youtu.be") || is_google_domain(host),
-            // Twitch signs in on its own subdomains (covered above).
-            Platform::Twitch => false,
+            // Both sign in on their own domain (covered above).
+            Platform::Twitch | Platform::Kick => false,
         }
     }
 
@@ -131,6 +137,7 @@ impl Platform {
                 crate::twitch_adblock::page_script(&cfg.twitch().adblock),
                 include_str!("twitch/bridge.js").to_owned(),
             ],
+            Platform::Kick => vec![include_str!("kick/bridge.js").to_owned()],
         }
     }
 }
@@ -198,6 +205,17 @@ mod tests {
         assert!(!tw.owns_host("www.youtube.com"));
         assert_eq!(owner_of("www.twitch.tv"), Some(Platform::Twitch));
         assert_eq!(owner_of("www.youtube.com"), Some(Platform::YouTube));
+    }
+
+    #[test]
+    fn kick_hosts() {
+        let kick = Platform::Kick;
+        assert!(kick.owns_host("kick.com"));
+        assert!(kick.owns_host("www.kick.com"));
+        assert!(!kick.owns_host("notkick.com"));
+        assert!(!kick.owns_host("kick.com.evil.net"));
+        assert_eq!(owner_of("kick.com"), Some(Platform::Kick));
+        assert_eq!(allowing("kick.com"), Some(Platform::Kick));
     }
 
     #[test]

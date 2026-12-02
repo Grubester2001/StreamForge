@@ -8,9 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- Linux: the window has the menu bar too, with the YouTube and Twitch
-  entries. Its Settings menu stays Windows-only, since everything in it
-  needs WebView2.
+- **Kick** (kick.com): a third site in the menu bar and the tray. Play/Pause
+  works from the tray and the media keys, and the tray tooltip shows the
+  streamer and stream title, for live streams and past broadcasts.
+  The app reopens the last Kick stream with `resumeOnStart` (`kick.lastUrl`).
+  The filter lists also block Kick's ad and tracker scripts.
+- Linux: the window has the menu bar too, with the site entries. Its
+  Settings menu stays Windows-only, since everything in it needs WebView2.
 
 ### Changed
 
