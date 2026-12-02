@@ -1,6 +1,6 @@
 [package]
 name = "streamforge"
-version = "1.5.0"
+version = "1.9.0"
 edition = "2024"
 # Oldest Rust that builds this crate (tray-icon and muda need 1.90). CI checks it.
 rust-version = "1.90"

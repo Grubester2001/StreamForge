@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-02
+
 ### Added
 
 - **Media keys on Linux**: the app is an MPRIS player
@@ -53,9 +55,10 @@ All notable changes to this project are documented here. The format follows
   same script. It starts playing when opened; Play/Pause works from the tray
   and media keys, and the tooltip names the song whenever the stream server
   reports one.
-- The menu bar's Settings menu is now on Linux too, with the Jellyfin page.
-- Linux: the window has the menu bar too, with the site entries. Its
-  Settings menu stays Windows-only, since everything in it needs WebView2.
+- Linux: the window has the menu bar too, with the site entries and a
+  Settings menu (Jellyfin servers, the playback switches and Sites). Only
+  ImprovedTube and the two ad-blocking switches are left out, since they
+  need WebView2.
 
 ### Changed
 
@@ -218,7 +221,8 @@ All notable changes to this project are documented here. The format follows
 - Twitch ad blocking, a Rust port of TwitchAdSolutions' `vaft` script
   (version 37.0.0), toggled from Settings in the menu bar.
 
-[Unreleased]: https://github.com/BrandonG2001/StreamForge/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/BrandonG2001/StreamForge/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.5.0...v1.9.0
 [1.5.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.1.0...v1.5.0
 [1.1.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/BrandonG2001/StreamForge/compare/v1.0.0...v1.0.1
