@@ -39,6 +39,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 - **Switch sites** with the menu bar (one entry per site) at the top of
   the window, or the tray's "Open ..." entries. The app reopens
   the site you used last.
+- **Keep listening while you browse another site**: switching site while a
+  video or song plays keeps it playing, hidden. Opening that site again
+  shows it where it is; once something starts playing on the site you are
+  on, the hidden one is closed. Play/Pause, Next and Previous (tray, media
+  keys) go to the hidden one until then.
 - **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
   unchecked sites leave the menu bar and the tray after **Restart to apply**.
 - **Playback speed on every site**, with the keys of the VideoSpeed Controller
@@ -371,6 +376,7 @@ config code never need to know which site is open.
 | [src/player.rs](src/player.rs) | Rust → page commands (`play`, `togglePlay`, `next`, `seekBy`, ...) |
 | [src/config.rs](src/config.rs) | settings file |
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
+| [src/views.rs](src/views.rs) | the site views: which one is shown, kept playing or closed |
 | [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: one entry per site, and Settings on the right |
 | [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled ImprovedTube extension |
 | [src/twitch_adblock/](src/twitch_adblock) | Twitch ad blocking (see [above](#twitch-ad-blocking)) |
@@ -400,6 +406,8 @@ up automatically.
 - A filter list can occasionally break part of a site. Switch **Settings →
   Block ads with filter lists** off to check; if that fixes it, remove the
   list responsible from `filterLists.lists`.
+- While a site plays in the background, the app runs a second web view,
+  which uses as much memory as another browser tab (a few hundred MB).
 - Hard-killing the app can leave the WebView2 profile locked
   (`0x800700AA`). Startup retries for 10 s.
 

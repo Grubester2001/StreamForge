@@ -1,21 +1,24 @@
 //! The running app: everything the `tao` event loop works with
 //! ([`App`]), and what it does for each event.
 //!
-//! [`App::new`] builds the window, the web view and the optional features
-//! once at startup; [`App::handle`] is then called for every event until
-//! the app quits. Bridge messages are applied by [`apply_bridge_message`],
-//! which needs no window, so it is unit tested.
+//! [`App::new`] builds the window, the first site view and the optional
+//! features once at startup; [`App::handle`] is then called for every event
+//! until the app quits. Bridge messages are applied by
+//! [`apply_bridge_message`], which needs no window, so it is unit tested.
+//! Which site view is shown, kept or closed is decided in src/views.rs.
 
-use crate::bridge::{BridgeMessage, MediaInfo};
+use crate::bridge::BridgeMessage;
 use crate::config::Config;
 use crate::media_keys::MediaKeys;
 use crate::menu_bar::{MenuBar, MenuBarAction, MenuBarOptions};
 use crate::platform::Platform;
 use crate::player::PlayerCommand;
 use crate::tray::{Tray, TrayAction};
+use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, plan_open};
 use crate::{
-    RESTARTED_FLAG, UserEvent, create_webview_with_retry, extensions, forward_os_events, jellyfin,
-    open_settings, twitch_adblock, url_from_args, window,
+    RESTARTED_FLAG, SiteViewSpec, UserEvent, build_webview, create_webview_with_retry, extensions,
+    forward_os_events, jellyfin, open_settings, platform_for_url, twitch_adblock, url_from_args,
+    window,
 };
 #[cfg(windows)]
 use crate::{blocklist, config};
@@ -34,29 +37,25 @@ use wry::{WebContext, WebView};
 /// installed (so their scripts run on it) before loading anyway.
 const EXTENSION_WAIT: Duration = Duration::from_secs(5);
 
-/// What is playing, as last reported by the page.
-#[derive(Debug, Clone, PartialEq)]
-struct NowPlaying {
-    platform: Platform,
-    media: Option<MediaInfo>,
-    paused: bool,
-}
-
 /// Everything the event loop works with. It lives on the main thread for
 /// the whole run, and each [`UserEvent`] has a method below.
 ///
 /// Rust drops fields in the order they are declared, so the web views come
-/// before the windows that host them.
+/// before the profile and the windows that host them.
 pub struct App {
     /// ImprovedTube's settings window, while it is open.
     settings: Option<(Window, WebView)>,
-    #[cfg(windows)]
-    twitch_interceptor: Option<twitch_adblock::webview::Interceptor>,
+    /// The site view on screen.
+    active: SiteView,
+    /// A site view kept playing, hidden, while another site is shown.
+    background: Option<SiteView>,
+    /// The id the next site view gets.
+    next_view: ViewId,
     /// Filter-list blocking, once it was first switched on.
     #[cfg(windows)]
-    filter_lists: Option<blocklist::webview::FilterBlocker>,
-    webview: WebView,
-    /// WebView2's profile folder (sign-ins, cache, installed extensions).
+    filter_lists: Option<blocklist::webview::FilterLists>,
+    /// WebView2's profile folder (sign-ins, cache, installed extensions),
+    /// shared by every web view.
     web_context: WebContext,
     menu_bar: Option<MenuBar>,
     window: Window,
@@ -66,7 +65,6 @@ pub struct App {
     proxy: EventLoopProxy<UserEvent>,
     cfg: Config,
     saver: window::GeometrySaver,
-    now: NowPlaying,
     /// The start page, while it waits for extensions (until the deadline).
     pending_start: Option<(String, Instant)>,
     /// ImprovedTube's extension id, once installed.
@@ -77,7 +75,7 @@ pub struct App {
 }
 
 impl App {
-    /// Create the window, the web view and the optional features.
+    /// Create the window, the first site view and the optional features.
     ///
     /// # Arguments
     ///
@@ -138,39 +136,30 @@ impl App {
         // With an extension to install, the first page waits for it (see
         // `pending_start`), so its content scripts run on that page too.
         let defer_start = improvedtube.is_some();
-        let first_url = (!defer_start).then_some(start_url.as_str());
-        let webview = create_webview_with_retry(&window, &cfg, first_url, &proxy, &mut web_context)
-            .context(WEBVIEW_FAILED)?;
-        restore_zoom(&webview, &cfg);
+        let first = ViewId::FIRST;
+        let spec = SiteViewSpec {
+            window: &window,
+            cfg: &cfg,
+            url: (!defer_start).then_some(start_url.as_str()),
+            proxy: &proxy,
+            id: first,
+        };
+        let webview = create_webview_with_retry(&spec, &mut web_context).context(WEBVIEW_FAILED)?;
 
-        // Twitch ad blocking: the engine decides, the interceptor feeds it
-        // Twitch's video requests and answers them. Without the engine (its
-        // threads could not start) Twitch simply plays with ads.
+        // Twitch ad blocking: the engine decides, each view's interceptor
+        // feeds it Twitch's video requests and answers them. Without the
+        // engine (its threads could not start) Twitch simply plays with ads.
         let twitch_adblock = twitch_adblock::Engine::new(cfg.twitch().adblock.clone())
             .map(Arc::new)
             .map_err(|e| log::error!(target: "twitch-adblock", "could not start: {e}"))
             .ok();
-        #[cfg(windows)]
-        let twitch_interceptor = twitch_adblock.as_ref().and_then(|engine| {
-            let p = proxy.clone();
-            twitch_adblock::webview::Interceptor::install(
-                &webview,
-                Arc::clone(engine),
-                move |done| {
-                    let _ = p.send_event(UserEvent::TwitchAdblock(done));
-                },
-            )
-            .map_err(|e| log::error!(target: "twitch-adblock", "could not intercept requests: {e}"))
-            .ok()
-        });
-        // Filter lists: hooked now, so the first page is already filtered
+        // Filter lists: loaded now, so the first page is already filtered
         // once the engine is ready (seconds on a first run, instant later).
         #[cfg(windows)]
-        let filter_lists = if cfg.filter_lists().enabled {
-            start_filter_lists(&webview, &cfg, app_data, &proxy)
-        } else {
-            None
-        };
+        let filter_lists = cfg
+            .filter_lists()
+            .enabled
+            .then(|| start_filter_lists(&cfg, app_data, &proxy));
         #[cfg(not(windows))]
         if cfg.filter_lists().enabled {
             log::info!(target: "filter-lists", "not available on this system yet (needs WebView2)");
@@ -179,6 +168,20 @@ impl App {
         extensions::sync(&webview, improvedtube.as_ref(), move |result| {
             let _ = p.send_event(UserEvent::ExtensionsReady(result));
         });
+        let active = into_site_view(
+            webview,
+            first,
+            cfg.platform(),
+            &ViewHooks {
+                cfg: &cfg,
+                #[cfg(windows)]
+                proxy: &proxy,
+                #[cfg(windows)]
+                twitch_adblock: twitch_adblock.as_ref(),
+                #[cfg(windows)]
+                filter_lists: filter_lists.as_ref(),
+            },
+        );
 
         if cfg.options().app_visible {
             window.set_visible(true);
@@ -199,18 +202,13 @@ impl App {
             None
         };
 
-        let now = NowPlaying {
-            platform: cfg.platform(),
-            media: None,
-            paused: true,
-        };
         Ok(Self {
             settings: None,
-            #[cfg(windows)]
-            twitch_interceptor,
+            active,
+            background: None,
+            next_view: first.next(),
             #[cfg(windows)]
             filter_lists,
-            webview,
             web_context,
             menu_bar,
             window,
@@ -220,7 +218,6 @@ impl App {
             proxy,
             cfg,
             saver: window::GeometrySaver::default(),
-            now,
             pending_start: defer_start.then(|| (start_url, Instant::now() + EXTENSION_WAIT)),
             improvedtube_id: None,
             quitting: false,
@@ -277,9 +274,21 @@ impl App {
                 }
             }
             WindowEvent::Moved(_) => self.saver.on_moved(&self.window),
-            WindowEvent::Resized(_) if self.saver.on_resized(&self.window, &mut self.cfg) => {
-                self.save_now();
+            // `_size` is only read on Windows; the underscore keeps Linux
+            // builds free of an "unused" warning.
+            WindowEvent::Resized(_size) => {
+                #[cfg(not(target_os = "linux"))]
+                for view in self.views() {
+                    crate::fill_window(&view.webview, *_size);
+                }
+                if self.saver.on_resized(&self.window, &mut self.cfg) {
+                    self.save_now();
+                }
             }
+            // Child views do not take the keyboard focus by themselves when
+            // the window gets it back (Alt+Tab, a click on the title bar).
+            #[cfg(not(target_os = "linux"))]
+            WindowEvent::Focused(true) => focus(&self.active.webview),
             _ => {}
         }
     }
@@ -291,36 +300,39 @@ impl App {
         control_flow: &mut ControlFlow,
     ) {
         match event {
-            UserEvent::Bridge { platform, raw } => self.on_bridge(platform, &raw),
+            UserEvent::Bridge {
+                view,
+                platform,
+                raw,
+            } => self.on_bridge(view, platform, &raw),
             UserEvent::TrayIcon(event) => self.on_tray_icon(&event),
             UserEvent::Menu(event) => self.on_menu(&event, target, control_flow),
             UserEvent::HotKey(event) => {
                 if let Some(cmd) = self.media_keys.as_ref().and_then(|m| m.command_for(&event)) {
-                    run_command(&cmd, &self.webview);
+                    self.run_command(&cmd);
                 }
             }
             UserEvent::SecondInstance(args) => self.on_second_instance(&args),
-            UserEvent::LoadUrl(url) => load_url(&self.webview, &url),
-            UserEvent::TitleChanged(title) => {
-                // The window follows the page title unless
-                // `options.customWindowTitle` is set.
-                if self.cfg.options().custom_window_title.is_none() {
-                    self.window.set_title(&title);
-                }
-            }
+            UserEvent::LoadUrl(url) => self.open_url(&url),
+            UserEvent::TitleChanged(view, title) => self.on_title_changed(view, title),
             UserEvent::ExtensionsReady(result) => self.on_extensions_ready(result),
             #[cfg(windows)]
-            UserEvent::TwitchAdblock(done) => {
-                if let Some(interceptor) = &self.twitch_interceptor {
+            UserEvent::TwitchAdblock(view, done) => {
+                let site = self.views().find(|v| v.id == view);
+                if let Some(site) = site
+                    && let Some(interceptor) = &site.twitch_interceptor
+                {
                     for action in interceptor.complete(done) {
-                        run_script(&self.webview, &action.to_js());
+                        run_script(&site.webview, &action.to_js());
                     }
                 }
             }
             #[cfg(windows)]
             UserEvent::FilterListsReady => {
-                if let Some(blocker) = &self.filter_lists {
-                    blocker.on_ready(&self.webview);
+                for view in self.views() {
+                    if let Some(hook) = &view.filter_hook {
+                        hook.show(&view.webview);
+                    }
                 }
             }
             UserEvent::JellyfinConnect { resume } => self.connect_jellyfin(resume),
@@ -331,8 +343,34 @@ impl App {
         }
     }
 
-    /// A message from a platform's bridge.js.
-    fn on_bridge(&mut self, platform: Platform, raw: &str) {
+    /// Both site views, the one on screen first.
+    fn views(&self) -> impl Iterator<Item = &SiteView> {
+        std::iter::once(&self.active).chain(self.background.as_ref())
+    }
+
+    /// The site view with id `view`, if it is still open.
+    fn view_mut(&mut self, view: ViewId) -> Option<&mut SiteView> {
+        std::iter::once(&mut self.active)
+            .chain(self.background.as_mut())
+            .find(|v| v.id == view)
+    }
+
+    /// The view that play/pause, next and previous go to, and that the tray
+    /// describes: see [`controls_background`].
+    fn controlled(&self) -> &SiteView {
+        self.background
+            .as_ref()
+            .filter(|bg| controls_background(&self.active.now, Some(&bg.now)))
+            .unwrap_or(&self.active)
+    }
+
+    /// Perform a player command in the controlled view.
+    fn run_command(&self, cmd: &PlayerCommand) {
+        run_script(&self.controlled().webview, &cmd.to_js());
+    }
+
+    /// A message from a platform's bridge.js in site view `view`.
+    fn on_bridge(&mut self, view: ViewId, platform: Platform, raw: &str) {
         let msg = match BridgeMessage::parse(raw) {
             Ok(m) => m,
             Err(e) => {
@@ -340,20 +378,41 @@ impl App {
                 return;
             }
         };
+        let on_screen = view == self.active.id;
+        // Fields borrowed one by one (not through a `&mut self` method), so
+        // the view and the config can be changed at the same time.
+        let site = if on_screen {
+            &mut self.active
+        } else if let Some(bg) = self.background.as_mut().filter(|bg| bg.id == view) {
+            bg
+        } else {
+            return; // from a view that was just closed
+        };
         let fullscreen = apply_bridge_message(
             msg,
             platform,
             &mut BridgeState {
-                now: &mut self.now,
+                now: &mut site.now,
                 cfg: &mut self.cfg,
                 saver: &mut self.saver,
                 twitch_adblock: self.twitch_adblock.as_deref(),
+                on_screen,
             },
         );
-        if let Some(tray) = &mut self.tray {
-            tray.update(self.now.platform, self.now.media.as_ref(), self.now.paused);
+        // The site on screen plays now: the one kept playing goes.
+        if on_screen
+            && self.active.now.is_playing()
+            && let Some(old) = self.background.take()
+        {
+            log::info!(
+                target: "views",
+                "{} plays; closing {} in the background",
+                self.active.now.platform.display_name(),
+                old.now.platform.display_name()
+            );
         }
-        if let Some(on) = fullscreen {
+        self.update_tray();
+        if on_screen && let Some(on) = fullscreen {
             // Borderless on the window's current monitor, without the menu bar.
             self.window
                 .set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
@@ -361,6 +420,143 @@ impl App {
                 bar.set_visible(&self.window, !on);
             }
         }
+    }
+
+    /// Show what the controlled view plays in the tray.
+    fn update_tray(&mut self) {
+        let now = self.controlled().now.clone();
+        if let Some(tray) = &mut self.tray {
+            tray.update(now.platform, now.media.as_ref(), now.paused);
+        }
+    }
+
+    /// A site view's page title changed. The window follows the shown
+    /// view's title unless `options.customWindowTitle` is set.
+    fn on_title_changed(&mut self, view: ViewId, title: String) {
+        if let Some(site) = self.view_mut(view) {
+            site.title = title;
+            if view == self.active.id {
+                self.show_title();
+            }
+        }
+    }
+
+    /// Put the shown view's page title on the window.
+    fn show_title(&self) {
+        if self.cfg.options().custom_window_title.is_none() && !self.active.title.is_empty() {
+            self.window.set_title(&self.active.title);
+        }
+    }
+
+    /// Open `url`: through [`App::open`] when it belongs to one of the
+    /// sites, otherwise in the view on screen.
+    fn open_url(&mut self, url: &str) {
+        match platform_for_url(url) {
+            Some(platform) => self.open(platform, Some(url)),
+            None => load_url(&self.active.webview, url),
+        }
+    }
+
+    /// Open `platform` at `url`, or at its home page, keeping a site that
+    /// plays (see [`plan_open`]).
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site to show.
+    /// * `url` - A page of that site; `None` opens its home page, or shows
+    ///   the kept view of that site as it is.
+    fn open(&mut self, platform: Platform, url: Option<&str>) {
+        let background = self.background.as_ref().map(|bg| &bg.now);
+        match plan_open(platform, &self.active.now, background) {
+            OpenPlan::Navigate => self.navigate(platform, url.unwrap_or(platform.home_url())),
+            OpenPlan::SwapIn => {
+                let Some(kept) = self.background.take() else {
+                    return; // the plan is only SwapIn with a background view
+                };
+                let previous = std::mem::replace(&mut self.active, kept);
+                // `then_some` moves `previous` in; when it is not playing,
+                // the `None` result means it is dropped (closed) right here.
+                self.background = previous.now.is_playing().then_some(previous);
+                if let Some(url) = url {
+                    load_url(&self.active.webview, url);
+                }
+                self.show_active();
+            }
+            OpenPlan::NewView => {
+                let url = url.unwrap_or(platform.home_url());
+                match self.create_view(platform, url) {
+                    Some(view) => {
+                        log::info!(
+                            target: "views",
+                            "keeping {} playing in the background",
+                            self.active.now.platform.display_name()
+                        );
+                        // Replaces (closes) an older background view.
+                        self.background = Some(std::mem::replace(&mut self.active, view));
+                        self.show_active();
+                    }
+                    None => self.navigate(platform, url),
+                }
+            }
+        }
+        if self.cfg.set_platform(platform) {
+            self.saver.request_save();
+        }
+        self.update_tray();
+    }
+
+    /// Load `url`, a page of `platform`, in the view on screen.
+    fn navigate(&mut self, platform: Platform, url: &str) {
+        load_url(&self.active.webview, url);
+        // What played there is gone; the new page reports itself.
+        self.active.now = NowPlaying::idle(platform);
+    }
+
+    /// A new site view for `platform`, opening `url`, or `None` if it could
+    /// not be created (logged).
+    fn create_view(&mut self, platform: Platform, url: &str) -> Option<SiteView> {
+        // The new view starts at the zoom the shown one has now.
+        capture_zoom(&self.active.webview, &mut self.cfg);
+        let id = self.next_view;
+        self.next_view = id.next();
+        let spec = SiteViewSpec {
+            window: &self.window,
+            cfg: &self.cfg,
+            url: Some(url),
+            proxy: &self.proxy,
+            id,
+        };
+        let webview = build_webview(&spec, &mut self.web_context)
+            .map_err(|e| log::error!(target: "views", "could not open another view: {e}"))
+            .ok()?;
+        Some(into_site_view(
+            webview,
+            id,
+            platform,
+            &ViewHooks {
+                cfg: &self.cfg,
+                #[cfg(windows)]
+                proxy: &self.proxy,
+                #[cfg(windows)]
+                twitch_adblock: self.twitch_adblock.as_ref(),
+                #[cfg(windows)]
+                filter_lists: self.filter_lists.as_ref(),
+            },
+        ))
+    }
+
+    /// Show the active view and hide the background one.
+    fn show_active(&self) {
+        if let Some(bg) = &self.background
+            && let Err(e) = bg.webview.set_visible(false)
+        {
+            log::warn!(target: "views", "could not hide a view: {e}");
+        }
+        if let Err(e) = self.active.webview.set_visible(true) {
+            log::warn!(target: "views", "could not show a view: {e}");
+        }
+        focus(&self.active.webview);
+        self.show_title();
     }
 
     /// A left click on the tray icon: play/pause, or show/hide the window.
@@ -374,7 +570,7 @@ impl App {
             return;
         };
         if self.cfg.options().tray_click_play_pause {
-            run_command(&PlayerCommand::PlayPause, &self.webview);
+            self.run_command(&PlayerCommand::PlayPause);
         } else if self.window.is_visible() {
             self.window.set_visible(false);
         } else {
@@ -404,11 +600,13 @@ impl App {
         control_flow: &mut ControlFlow,
     ) {
         match action {
-            MenuBarAction::Open(platform) => load_url(&self.webview, platform.home_url()),
+            MenuBarAction::Open(platform) => self.open(platform, None),
             MenuBarAction::ImprovedTubeSettings => self.show_improvedtube_settings(target),
             MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
             MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
-            MenuBarAction::JellyfinServers => load_url(&self.webview, jellyfin::SETUP_URL),
+            MenuBarAction::JellyfinServers => {
+                self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
+            }
             MenuBarAction::SiteVisible(platform, visible) => {
                 self.set_site_visible(platform, visible);
             }
@@ -435,11 +633,11 @@ impl App {
 
     fn on_tray_action(&mut self, action: TrayAction, control_flow: &mut ControlFlow) {
         match action {
-            TrayAction::PlayPause => run_command(&PlayerCommand::PlayPause, &self.webview),
-            TrayAction::Next => run_command(&PlayerCommand::Next, &self.webview),
-            TrayAction::Previous => run_command(&PlayerCommand::Previous, &self.webview),
+            TrayAction::PlayPause => self.run_command(&PlayerCommand::PlayPause),
+            TrayAction::Next => self.run_command(&PlayerCommand::Next),
+            TrayAction::Previous => self.run_command(&PlayerCommand::Previous),
             TrayAction::Open(platform) => {
-                load_url(&self.webview, platform.home_url());
+                self.open(platform, None);
                 show_window(&self.window);
             }
             TrayAction::Show => show_window(&self.window),
@@ -480,12 +678,16 @@ impl App {
     }
 
     /// Open Jellyfin at the address that answered, or go back to the setup
-    /// page with an explanation when none did.
+    /// page with an explanation when none did. Only in a view that still
+    /// shows Jellyfin; one the user has left meanwhile is not touched.
     fn on_jellyfin_connected(&self, server: Option<&url::Url>, resume: bool) {
+        let Some(view) = self.views().find(|v| v.now.platform == Platform::Jellyfin) else {
+            return;
+        };
         let Some(server) = server else {
             log::warn!(target: "jellyfin", "no server address answered");
             load_url(
-                &self.webview,
+                &view.webview,
                 &format!("{}?error=unreachable", jellyfin::SETUP_URL),
             );
             return;
@@ -496,7 +698,7 @@ impl App {
         } else {
             ""
         };
-        load_url(&self.webview, jellyfin::rebase(last, server).as_str());
+        load_url(&view.webview, jellyfin::rebase(last, server).as_str());
     }
 
     /// Bring the settings window forward, or open it.
@@ -523,11 +725,14 @@ impl App {
         }
         self.cfg.set_twitch_adblock_enabled(on);
         self.saver.request_save();
-        run_script(&self.webview, &twitch_adblock::set_enabled_js(on));
+        let js = twitch_adblock::set_enabled_js(on);
+        for view in self.views() {
+            run_script(&view.webview, &js);
+        }
     }
 
     /// Settings → Block ads with filter lists. The first time it is switched
-    /// on, the lists are loaded.
+    /// on, the lists are loaded and every site view is hooked up to them.
     fn set_filter_lists(&mut self, on: bool) {
         log::info!(
             target: "filter-lists",
@@ -538,19 +743,34 @@ impl App {
         self.saver.request_save();
         #[cfg(windows)]
         match &self.filter_lists {
-            Some(blocker) => blocker.set_enabled(on, &self.webview),
+            Some(lists) if lists.set_enabled(on) => {
+                for view in self.views() {
+                    if let Some(hook) = &view.filter_hook {
+                        if on {
+                            hook.show(&view.webview);
+                        } else {
+                            hook.hide(&view.webview);
+                        }
+                    }
+                }
+            }
+            Some(_) => {}
             None if on => {
-                self.filter_lists =
-                    start_filter_lists(&self.webview, &self.cfg, &config::data_dir(), &self.proxy);
+                let lists = start_filter_lists(&self.cfg, &config::data_dir(), &self.proxy);
+                let views = std::iter::once(&mut self.active).chain(self.background.as_mut());
+                for view in views {
+                    view.filter_hook = hook_filter_lists(&lists, &view.webview);
+                }
+                self.filter_lists = Some(lists);
             }
             None => {}
         }
     }
 
     /// A second launch: open its URL, if any, and bring the window forward.
-    fn on_second_instance(&self, args: &[String]) {
+    fn on_second_instance(&mut self, args: &[String]) {
         if let Some(url) = url_from_args(args) {
-            load_url(&self.webview, &url);
+            self.open_url(&url);
         }
         show_window(&self.window);
     }
@@ -561,7 +781,7 @@ impl App {
             self.improvedtube_id = Some(id);
         }
         if let Some((url, _)) = self.pending_start.take() {
-            load_url(&self.webview, &url);
+            load_url(&self.active.webview, &url);
         }
     }
 
@@ -583,7 +803,7 @@ impl App {
                 target: "extensions",
                 "not ready after {EXTENSION_WAIT:?}; loading the page anyway"
             );
-            load_url(&self.webview, &url);
+            load_url(&self.active.webview, &url);
         }
         if *control_flow != ControlFlow::Exit {
             let deadline = [
@@ -610,45 +830,103 @@ impl App {
     /// position and the current zoom into the config, then write it.
     fn save_now(&mut self) {
         self.saver.commit(&self.window, &mut self.cfg);
-        capture_zoom(&self.webview, &mut self.cfg);
+        capture_zoom(&self.active.webview, &mut self.cfg);
         if let Err(e) = self.cfg.save() {
             log::error!(target: "config", "failed to save {}: {e}", Config::path().display());
         }
     }
 }
 
-/// Hook filter-list blocking into `webview` and load the lists in the
-/// background; [`UserEvent::FilterListsReady`] arrives when they are ready.
+/// What a new site view is hooked up to. Borrowed from [`App`] (or from
+/// its parts, before it exists).
+struct ViewHooks<'a> {
+    /// Supplies the zoom.
+    cfg: &'a Config,
+    /// Wakes the event loop with the view's finished Twitch requests.
+    #[cfg(windows)]
+    proxy: &'a EventLoopProxy<UserEvent>,
+    #[cfg(windows)]
+    twitch_adblock: Option<&'a Arc<twitch_adblock::Engine>>,
+    #[cfg(windows)]
+    filter_lists: Option<&'a blocklist::webview::FilterLists>,
+}
+
+/// Give a freshly built web view the saved zoom and the ad blockers, and
+/// wrap it as site view `id`, showing `platform`.
+fn into_site_view(
+    webview: WebView,
+    id: ViewId,
+    platform: Platform,
+    hooks: &ViewHooks<'_>,
+) -> SiteView {
+    restore_zoom(&webview, hooks.cfg);
+    #[cfg(windows)]
+    let twitch_interceptor = hooks.twitch_adblock.and_then(|engine| {
+        let proxy = hooks.proxy.clone();
+        twitch_adblock::webview::Interceptor::install(&webview, Arc::clone(engine), move |done| {
+            let _ = proxy.send_event(UserEvent::TwitchAdblock(id, done));
+        })
+        .map_err(|e| log::error!(target: "twitch-adblock", "could not intercept requests: {e}"))
+        .ok()
+    });
+    #[cfg(windows)]
+    let filter_hook = hooks
+        .filter_lists
+        .and_then(|lists| hook_filter_lists(lists, &webview));
+    SiteView {
+        #[cfg(windows)]
+        twitch_interceptor,
+        #[cfg(windows)]
+        filter_hook,
+        webview,
+        id,
+        now: NowPlaying::idle(platform),
+        title: String::new(),
+    }
+}
+
+/// Load the filter lists in the background; [`UserEvent::FilterListsReady`]
+/// arrives when they are ready.
 ///
 /// # Arguments
 ///
-/// * `webview` - The main web view.
 /// * `cfg` - Supplies the list URLs.
 /// * `app_data` - The app's data folder, where the engine is saved.
 /// * `proxy` - Wakes the event loop once the lists are ready.
-///
-/// # Returns
-///
-/// The blocker, or `None` if WebView2 refused the hook (logged); the app
-/// then runs without filter lists.
 #[cfg(windows)]
 fn start_filter_lists(
-    webview: &WebView,
     cfg: &Config,
     app_data: &Path,
     proxy: &EventLoopProxy<UserEvent>,
-) -> Option<blocklist::webview::FilterBlocker> {
+) -> blocklist::webview::FilterLists {
     let p = proxy.clone();
-    blocklist::webview::FilterBlocker::start(
-        webview,
-        cfg.filter_lists().lists.clone(),
-        app_data,
-        move || {
-            let _ = p.send_event(UserEvent::FilterListsReady);
-        },
-    )
-    .map_err(|e| log::error!(target: "filter-lists", "could not intercept requests: {e}"))
-    .ok()
+    blocklist::webview::FilterLists::start(cfg.filter_lists().lists.clone(), app_data, move || {
+        let _ = p.send_event(UserEvent::FilterListsReady);
+    })
+}
+
+/// Block `webview`'s requests with `lists`.
+///
+/// # Returns
+///
+/// The view's hook, or `None` if WebView2 refused it (logged); that view
+/// then runs without filter lists.
+#[cfg(windows)]
+fn hook_filter_lists(
+    lists: &blocklist::webview::FilterLists,
+    webview: &WebView,
+) -> Option<blocklist::webview::FilterHook> {
+    lists
+        .hook(webview)
+        .map_err(|e| log::error!(target: "filter-lists", "could not intercept requests: {e}"))
+        .ok()
+}
+
+/// Give `webview` the keyboard focus, logging a failure.
+fn focus(webview: &WebView) {
+    if let Err(e) = webview.focus() {
+        log::warn!(target: "views", "could not focus a view: {e}");
+    }
 }
 
 /// Why startup stops when the web view cannot be created.
@@ -671,11 +949,6 @@ fn run_script(webview: &WebView, js: &str) {
     }
 }
 
-/// Perform a player command in the page.
-fn run_command(cmd: &PlayerCommand, webview: &WebView) {
-    run_script(webview, &cmd.to_js());
-}
-
 /// Show, un-minimize and focus the window.
 fn show_window(window: &Window) {
     window.set_visible(true);
@@ -690,6 +963,8 @@ struct BridgeState<'a> {
     cfg: &'a mut Config,
     saver: &'a mut window::GeometrySaver,
     twitch_adblock: Option<&'a twitch_adblock::Engine>,
+    /// The message comes from the view on screen, not a background one.
+    on_screen: bool,
 }
 
 /// Apply one message from a platform's bridge.js.
@@ -713,10 +988,11 @@ fn apply_bridge_message(
         BridgeMessage::Ready => {
             log::info!(target: "bridge", "{} bridge ready", platform.display_name());
             if state.now.platform != platform {
-                // The user moved to another platform's site.
+                // The user moved to another platform's site. The next start
+                // opens the site on screen.
                 state.now.platform = platform;
                 state.now.media = None;
-                if state.cfg.set_platform(platform) {
+                if state.on_screen && state.cfg.set_platform(platform) {
                     state.saver.request_save();
                 }
             }
@@ -820,17 +1096,18 @@ mod tests {
     impl BridgeFixture {
         fn new() -> Self {
             Self {
-                now: NowPlaying {
-                    platform: Platform::YouTube,
-                    media: None,
-                    paused: true,
-                },
+                now: NowPlaying::idle(Platform::YouTube),
                 cfg: Config::default(),
                 saver: window::GeometrySaver::default(),
             }
         }
 
+        /// Apply a message from the view on screen.
         fn apply(&mut self, platform: Platform, raw: &str) -> Option<bool> {
+            self.apply_from(true, platform, raw)
+        }
+
+        fn apply_from(&mut self, on_screen: bool, platform: Platform, raw: &str) -> Option<bool> {
             let msg = BridgeMessage::parse(raw).expect("valid message");
             apply_bridge_message(
                 msg,
@@ -840,6 +1117,7 @@ mod tests {
                     cfg: &mut self.cfg,
                     saver: &mut self.saver,
                     twitch_adblock: None,
+                    on_screen,
                 },
             )
         }
@@ -855,6 +1133,17 @@ mod tests {
         assert_eq!(fixture.now.platform, Platform::Twitch);
         assert_eq!(fixture.cfg.platform(), Platform::Twitch);
         assert!(fixture.saver.deadline().is_some());
+    }
+
+    #[test]
+    fn a_background_view_does_not_change_the_start_site() {
+        let mut fixture = BridgeFixture::new();
+
+        fixture.apply_from(false, Platform::Twitch, r#"{"type":"ready"}"#);
+
+        assert_eq!(fixture.now.platform, Platform::Twitch);
+        assert_eq!(fixture.cfg.platform(), Platform::YouTube);
+        assert!(fixture.saver.deadline().is_none());
     }
 
     #[test]

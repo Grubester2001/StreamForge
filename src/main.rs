@@ -7,6 +7,7 @@
 //! | Piece                                     | Module                         |
 //! |-------------------------------------------|--------------------------------|
 //! | Event loop state and event handling       | [`app`]                        |
+//! | Site views kept playing across sites      | [`views`]                      |
 //! | `tao` window + `wry` web view (WebView2)  | [`window`], `build_webview` below |
 //! | Which sites exist and what differs        | [`platform`]                   |
 //! | Page → Rust messages                      | [`bridge`] + `platform/*/bridge.js` |
@@ -42,6 +43,7 @@ mod media_keys;
 mod menu_bar;
 mod player;
 mod tray;
+mod views;
 mod window;
 
 // The platform-independent core is the `streamforge` library (src/lib.rs).
@@ -62,6 +64,7 @@ use tao::event_loop::{EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget};
 use tao::window::Window;
 use tray_icon::TrayIconEvent;
 use tray_icon::menu::MenuEvent;
+use views::ViewId;
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 /// Command-line flag the app passes to itself when restarting (see
@@ -122,8 +125,13 @@ fn chrome_user_agent(platform: &str, webview_version: Option<&str>) -> String {
 /// Everything that can wake up the main event loop besides window events.
 #[derive(Debug)]
 enum UserEvent {
-    /// Raw JSON message from a bridge.js, on a page owned by `platform`.
-    Bridge { platform: Platform, raw: String },
+    /// Raw JSON message from a bridge.js, on a page owned by `platform`,
+    /// in the site view `view`.
+    Bridge {
+        view: ViewId,
+        platform: Platform,
+        raw: String,
+    },
     /// Tray icon clicked.
     TrayIcon(TrayIconEvent),
     /// Tray or menu-bar item chosen.
@@ -134,13 +142,14 @@ enum UserEvent {
     SecondInstance(Vec<String>),
     /// Navigate the web view (a link that asked for a new window).
     LoadUrl(String),
-    /// The page title changed.
-    TitleChanged(String),
+    /// The page title of a site view changed.
+    TitleChanged(ViewId, String),
     /// WebView2 finished installing (or removing) the bundled extensions.
     ExtensionsReady(extensions::SyncResult),
-    /// The Twitch ad blocker finished a request on a background thread.
+    /// The Twitch ad blocker finished a request of a site view on a
+    /// background thread.
     #[cfg(windows)]
-    TwitchAdblock(twitch_adblock::webview::Completion),
+    TwitchAdblock(ViewId, twitch_adblock::webview::Completion),
     /// The filter lists finished loading on their background thread.
     #[cfg(windows)]
     FilterListsReady,
@@ -276,8 +285,20 @@ fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance: Option<instanc
     }
 }
 
-/// Create the web view, retrying for a while if WebView2's data folder is
-/// still locked.
+/// What a new site web view needs to know.
+struct SiteViewSpec<'a> {
+    /// The main window, which hosts every site view.
+    window: &'a Window,
+    cfg: &'a Config,
+    /// The page to open; `None` leaves the view blank until `load_url`.
+    url: Option<&'a str>,
+    proxy: &'a EventLoopProxy<UserEvent>,
+    /// Sent along with the view's bridge messages and title changes.
+    id: ViewId,
+}
+
+/// Create a site web view, retrying for a while if WebView2's data folder
+/// is still locked.
 ///
 /// WHY: WebView2 runs helper processes (`msedgewebview2.exe`) that keep the
 /// data folder locked for a moment after the previous copy of the app exits.
@@ -285,21 +306,23 @@ fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance: Option<instanc
 /// fail with `0x800700AA` ("The requested resource is in use"). Waiting a
 /// few seconds lets those helpers finish shutting down.
 ///
+/// # Arguments
+///
+/// * `spec` - The view to create.
+/// * `web_context` - The shared browser profile.
+///
 /// # Errors
 ///
 /// Returns wry's error from the last attempt if every attempt failed.
 fn create_webview_with_retry(
-    window: &Window,
-    cfg: &Config,
-    start_url: Option<&str>,
-    proxy: &EventLoopProxy<UserEvent>,
+    spec: &SiteViewSpec<'_>,
     web_context: &mut WebContext,
 ) -> wry::Result<WebView> {
     const ATTEMPTS: u32 = 20;
     const DELAY: Duration = Duration::from_millis(500);
     let mut attempt = 1;
     loop {
-        match build_webview(window, cfg, start_url, proxy, web_context) {
+        match build_webview(spec, web_context) {
             Err(e) if attempt < ATTEMPTS => {
                 log::warn!(
                     target: "webview", "creation failed (attempt {attempt}/{ATTEMPTS}): {e}; retrying"
@@ -312,29 +335,23 @@ fn create_webview_with_retry(
     }
 }
 
-/// Create the main web view inside `window`. Without a `start_url` it
-/// stays blank until something calls `load_url`.
-fn build_webview(
-    window: &Window,
-    cfg: &Config,
-    start_url: Option<&str>,
-    proxy: &EventLoopProxy<UserEvent>,
-    web_context: &mut WebContext,
-) -> wry::Result<WebView> {
+/// Create a site web view inside the main window.
+fn build_webview(spec: &SiteViewSpec<'_>, web_context: &mut WebContext) -> wry::Result<WebView> {
+    let (view, proxy) = (spec.id, spec.proxy);
     let ipc_proxy = proxy.clone();
     let title_proxy = proxy.clone();
     let page_proxy = proxy.clone();
 
     let mut builder = with_shared_settings(
         WebViewBuilder::new_with_web_context(web_context),
-        cfg,
+        spec.cfg,
         proxy,
     );
-    if let Some(url) = start_url {
+    if let Some(url) = spec.url {
         builder = builder.with_url(url);
     }
 
-    for script in platform::page_scripts(cfg) {
+    for script in platform::page_scripts(spec.cfg) {
         builder = builder.with_initialization_script(script);
     }
 
@@ -346,6 +363,7 @@ fn build_webview(
         .with_ipc_handler(move |req| {
             if let Some(platform) = bridge_sender(req.uri()) {
                 let _ = ipc_proxy.send_event(UserEvent::Bridge {
+                    view,
                     platform,
                     raw: req.into_body(),
                 });
@@ -361,14 +379,69 @@ fn build_webview(
             Route::Block => false,
         })
         .with_document_title_changed_handler(move |title| {
-            let _ = title_proxy.send_event(UserEvent::TitleChanged(title));
+            let _ = title_proxy.send_event(UserEvent::TitleChanged(view, title));
         })
         // The app's own pages (Jellyfin's connect and setup pages).
         .with_custom_protocol(jellyfin::SCHEME.to_owned(), move |_id, request| {
             app_page(&request.uri().to_string(), &page_proxy)
         });
 
+    attach_site_view(builder, spec.window)
+}
+
+/// Create the site web view `builder` describes, filling `window`.
+///
+/// Several site views share the main window (see src/views.rs), so on
+/// Windows each is a child view the app sizes itself ([`fill_window`]):
+/// wry's full-window views would each take over the window's resizing.
+///
+/// # Errors
+///
+/// Returns wry's error if the web view cannot be created.
+#[cfg(not(target_os = "linux"))]
+fn attach_site_view(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
+    builder
+        .with_bounds(window_bounds(window.inner_size()))
+        .build_as_child(window)
+}
+
+/// Create the site web view `builder` describes, filling `window`. GTK
+/// lays out the views in the window's box itself, and gives the space of
+/// a hidden one to the others.
+///
+/// # Errors
+///
+/// Returns wry's error if the web view cannot be created.
+#[cfg(target_os = "linux")]
+fn attach_site_view<'a>(builder: WebViewBuilder<'a>, window: &'a Window) -> wry::Result<WebView> {
     attach(builder, window)
+}
+
+/// The bounds that make a child view fill a window client area of `size`.
+#[cfg(not(target_os = "linux"))]
+fn window_bounds(size: tao::dpi::PhysicalSize<u32>) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::PhysicalPosition::new(0, 0).into(),
+        size: wry::dpi::PhysicalSize::new(size.width, size.height).into(),
+    }
+}
+
+/// Make a site view fill the window's new client area `size`. (Not on
+/// Linux, where GTK resizes the views by itself.) A minimized window reports zero, which is
+/// skipped so the page keeps its layout.
+///
+/// # Arguments
+///
+/// * `webview` - A site view.
+/// * `size` - The window's client area, from `WindowEvent::Resized`.
+#[cfg(not(target_os = "linux"))]
+fn fill_window(webview: &WebView, size: tao::dpi::PhysicalSize<u32>) {
+    if size.width > 0
+        && size.height > 0
+        && let Err(e) = webview.set_bounds(window_bounds(size))
+    {
+        log::warn!(target: "webview", "could not resize: {e}");
+    }
 }
 
 /// Create the web view `builder` describes, filling `window`.
@@ -625,6 +698,27 @@ fn route(raw: &str) -> Route {
     }
 }
 
+/// The site a link opens in the app, which decides the site view it goes
+/// to (see src/views.rs).
+///
+/// # Arguments
+///
+/// * `raw` - The link.
+///
+/// # Returns
+///
+/// Jellyfin for the app's own pages, otherwise the site whose pages may
+/// show the link's host; `None` for anything else.
+fn platform_for_url(raw: &str) -> Option<Platform> {
+    if raw.starts_with(jellyfin::PAGES_ORIGIN) {
+        return Some(Platform::Jellyfin);
+    }
+    url::Url::parse(raw)
+        .ok()?
+        .host_str()
+        .and_then(platform::allowing)
+}
+
 /// Open a link in the default browser / mail app.
 fn open_external(url: &str) {
     if let Err(e) = open::that_detached(url) {
@@ -694,6 +788,24 @@ mod tests {
         assert!(chrome_user_agent(UA_PLATFORM, None).contains(&fallback));
         assert!(chrome_user_agent(UA_PLATFORM, Some("garbage")).contains(&fallback));
         assert!(chrome_user_agent(UA_PLATFORM, Some("")).contains(&fallback));
+    }
+
+    #[test]
+    fn links_name_their_site() {
+        assert_eq!(
+            platform_for_url("https://youtu.be/abc"),
+            Some(Platform::YouTube)
+        );
+        assert_eq!(
+            platform_for_url("https://www.twitch.tv/somechannel"),
+            Some(Platform::Twitch)
+        );
+        assert_eq!(
+            platform_for_url(jellyfin::SETUP_URL),
+            Some(Platform::Jellyfin)
+        );
+        assert_eq!(platform_for_url("https://github.com/"), None);
+        assert_eq!(platform_for_url("about:blank"), None);
     }
 
     #[test]

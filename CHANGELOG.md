@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Playback carries on across sites**: switching to another site while a
+  video or song plays keeps it playing in a hidden view of its own. Opening
+  its site again brings it back without reloading, and it is closed once
+  something starts playing on the site on screen. Until then the tray and
+  the media keys control it.
 - **Playback speed on every site**: the keys of the VideoSpeed Controller
   extension (`S`/`D` slower/faster, `R` reset, `G` 1.8x, `Z`/`X` 10 s back
   and forward, `V` overlay) and a small speed overlay on each video. The

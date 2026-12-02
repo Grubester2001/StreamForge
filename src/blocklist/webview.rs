@@ -7,8 +7,9 @@
 //! neither are Twitch's video requests, which [`crate::twitch_adblock`]
 //! handles.
 //!
-//! The engine is built on a background thread ([`FilterBlocker::start`]).
-//! Until it is ready, and while blocking is switched off, requests pass.
+//! [`FilterLists`] loads the engine once, on a background thread, for the
+//! whole app; each web view gets a [`FilterHook`] from it. Until the engine
+//! is ready, and while blocking is switched off, requests pass.
 
 use super::{Blocklist, CACHE_FILE, DOWNLOAD_TIMEOUT, REMOVE_HIDING_JS, ResourceKind};
 use crate::http::UreqClient;
@@ -35,7 +36,7 @@ use webview2_com::{
 };
 use windows::core::{HSTRING, Interface};
 
-/// What the request handler (UI thread) and the loading thread share.
+/// What the request handlers (UI thread) and the loading thread share.
 #[derive(Debug, Default)]
 struct State {
     /// Filled once, by the loading thread. (`OnceLock` is a slot that can
@@ -58,51 +59,34 @@ impl State {
     }
 }
 
-/// Blocks requests with the filter lists. Lives on the UI thread (it holds
-/// WebView2 objects, which may only be used there).
-pub struct FilterBlocker {
+/// The filter engine, shared by every web view of the app.
+pub struct FilterLists {
     state: Arc<State>,
-    webview: ICoreWebView2,
-    /// The id WebView2 gave the hiding script, so it can be taken out again.
-    hiding_script: Rc<RefCell<Option<String>>>,
 }
 
-impl FilterBlocker {
-    /// Start blocking: hook the web view's requests now, and load the engine
-    /// on a background thread.
+impl FilterLists {
+    /// Start loading the engine on a background thread, switched on.
     ///
     /// # Arguments
     ///
-    /// * `webview` - The main web view.
     /// * `lists` - Filter list URLs (config.json `filterLists.lists`).
     /// * `data_dir` - The app's data folder; the engine is saved there.
     /// * `ready` - Called from the loading thread once the engine is in
-    ///   place; then call [`FilterBlocker::on_ready`] on the UI thread.
+    ///   place; then call [`FilterHook::show`] for each web view on the UI
+    ///   thread. A failed load is logged, and nothing is blocked.
     ///
     /// # Returns
     ///
-    /// The blocker, switched on.
-    ///
-    /// # Errors
-    ///
-    /// Returns the COM error if WebView2 refuses the request subscription.
-    /// A failed engine load is not an error: it is logged, and nothing is
-    /// blocked.
+    /// The lists; give each web view a [`FilterLists::hook`].
     pub fn start(
-        webview: &wry::WebView,
         lists: Vec<String>,
         data_dir: &Path,
         ready: impl FnOnce() + Send + 'static,
-    ) -> windows::core::Result<Self> {
-        use wry::WebViewExtWindows;
-
+    ) -> Self {
         let state = Arc::new(State {
             engine: OnceLock::new(),
             enabled: AtomicBool::new(true),
         });
-        let webview = webview.webview();
-        hook_requests(&webview, Arc::clone(&state))?;
-
         let (loaded, cache_file) = (Arc::clone(&state), data_dir.join(CACHE_FILE));
         let spawned = std::thread::Builder::new()
             .name("filter-lists".into())
@@ -125,46 +109,75 @@ impl FilterBlocker {
         if let Err(e) = spawned {
             log::error!(target: "filter-lists", "could not start loading the lists: {e}");
         }
-        Ok(Self {
-            state,
-            webview,
-            hiding_script: Rc::default(),
-        })
+        Self { state }
     }
 
-    /// The engine finished loading: hide elements, if blocking is still on.
+    /// Block `webview`'s requests with the lists, and hide elements on its
+    /// pages once the engine is ready.
     ///
     /// # Arguments
     ///
-    /// * `webview` - The main web view, to update the page already open.
-    pub fn on_ready(&self, webview: &wry::WebView) {
-        if self.state.active().is_some() {
-            self.add_hiding(webview);
-        }
+    /// * `webview` - A site web view.
+    ///
+    /// # Returns
+    ///
+    /// The view's hook; keep it as long as the view.
+    ///
+    /// # Errors
+    ///
+    /// Returns the COM error if WebView2 refuses the request subscription.
+    pub fn hook(&self, webview: &wry::WebView) -> windows::core::Result<FilterHook> {
+        use wry::WebViewExtWindows;
+
+        let core = webview.webview();
+        hook_requests(&core, Arc::clone(&self.state))?;
+        let hook = FilterHook {
+            state: Arc::clone(&self.state),
+            webview: core,
+            hiding_script: Rc::default(),
+        };
+        hook.show(webview);
+        Ok(hook)
     }
 
-    /// The menu switch: block and hide, or let everything through.
+    /// The menu switch.
     ///
     /// # Arguments
     ///
     /// * `on` - The new state.
-    /// * `webview` - The main web view, to update the page already open.
-    pub fn set_enabled(&self, on: bool, webview: &wry::WebView) {
-        if self.state.enabled.swap(on, Ordering::Relaxed) == on {
-            return;
-        }
-        if on {
-            self.on_ready(webview);
-        } else {
-            self.remove_hiding(webview);
-        }
+    ///
+    /// # Returns
+    ///
+    /// `true` if it changed; then call [`FilterHook::show`] (on) or
+    /// [`FilterHook::hide`] (off) for each web view.
+    pub fn set_enabled(&self, on: bool) -> bool {
+        self.state.enabled.swap(on, Ordering::Relaxed) != on
     }
+}
 
-    /// Add the hiding CSS to the open page and to every page loaded later.
-    fn add_hiding(&self, webview: &wry::WebView) {
-        let Some(script) = self.state.engine.get().and_then(Blocklist::hiding_script) else {
+/// One web view's link to the [`FilterLists`]. Lives on the UI thread (it
+/// holds WebView2 objects, which may only be used there).
+pub struct FilterHook {
+    state: Arc<State>,
+    webview: ICoreWebView2,
+    /// The id WebView2 gave the hiding script, so it can be taken out again.
+    hiding_script: Rc<RefCell<Option<String>>>,
+}
+
+impl FilterHook {
+    /// Add the hiding CSS to the open page and to every page loaded later,
+    /// if the engine is ready and blocking is on (otherwise nothing).
+    ///
+    /// # Arguments
+    ///
+    /// * `webview` - The web view this hook belongs to.
+    pub fn show(&self, webview: &wry::WebView) {
+        let Some(script) = self.state.active().and_then(Blocklist::hiding_script) else {
             return;
         };
+        if self.hiding_script.borrow().is_some() {
+            return; // already added
+        }
         run_script(webview, &script);
 
         let (slot, state, core) = (
@@ -200,7 +213,11 @@ impl FilterBlocker {
     }
 
     /// Take the hiding CSS out of the open page and stop adding it.
-    fn remove_hiding(&self, webview: &wry::WebView) {
+    ///
+    /// # Arguments
+    ///
+    /// * `webview` - The web view this hook belongs to.
+    pub fn hide(&self, webview: &wry::WebView) {
         if let Some(id) = self.hiding_script.take() {
             // SAFETY: UI thread, live web view.
             let removed = unsafe {
