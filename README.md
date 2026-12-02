@@ -39,6 +39,8 @@ attaches it to a GitHub release with that changelog section as its notes.
 - **Switch sites** with the menu bar (one entry per site) at the top of
   the window, or the tray's "Open ..." entries. The app reopens
   the site you used last.
+- **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
+  unchecked sites leave the menu bar and the tray after **Restart to apply**.
 - **Fullscreen video covers the screen.** The player's fullscreen button
   (or `f`) also makes the window fullscreen and hides the menu bar. Esc
   exits both.
@@ -111,7 +113,8 @@ changes are overwritten when the app saves on exit.
     "proxy": "",                     // e.g. "socks5://127.0.0.1:1080"
     "overrideUserAgent": false,      // try this if Google sign-in refuses the app
     "customWindowTitle": "My Player",// optional; default follows the page title
-    "zoomFactor": 1.0
+    "zoomFactor": 1.0,
+    "hiddenSites": ["kick"]          // left out of the menu bar and tray (Settings → Sites)
   },
   "shortcuts": { "mediaKeys": true },
   "youtube": {

@@ -90,7 +90,15 @@ impl Tray {
     ///
     /// Must be called on the main thread after the event loop exists (a
     /// Windows tray icon is tied to the thread that created it).
-    pub fn new() -> Result<Self, tray_icon::Error> {
+    ///
+    /// # Arguments
+    ///
+    /// * `sites` - The sites to offer "Open …" entries for, in menu order.
+    ///
+    /// # Errors
+    ///
+    /// Returns tray-icon's error if the system refused the icon.
+    pub fn new(sites: &[Platform]) -> Result<Self, tray_icon::Error> {
         let playing_icon = icon_from_png(PLAYING_ICON_PNG);
         let paused_icon = icon_from_png(PAUSED_ICON_PNG);
 
@@ -99,7 +107,7 @@ impl Tray {
             ("Next".to_owned(), TrayAction::Next),
             ("Previous".to_owned(), TrayAction::Previous),
         ];
-        for &platform in Platform::ALL {
+        for &platform in sites {
             entries.push((
                 format!("Open {}", platform.display_name()),
                 TrayAction::Open(platform),
@@ -114,7 +122,9 @@ impl Tray {
         let mut items = Vec::new();
         for (label, action) in entries {
             // Separators before the site list, "Restart" and "Quit".
-            let first_site = action == TrayAction::Open(Platform::ALL[0]);
+            let first_site = sites
+                .first()
+                .is_some_and(|&p| action == TrayAction::Open(p));
             if first_site || matches!(action, TrayAction::Restart | TrayAction::Quit) {
                 let _ = menu.append(&PredefinedMenuItem::separator());
             }

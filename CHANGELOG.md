@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Settings → Sites**: a checkbox per site. Unchecked sites leave the menu
+  bar and the tray once the app restarts (**Restart to apply** is in the
+  same menu); the last visible site cannot be hidden. Saved as
+  `options.hiddenSites`.
 - **Kick** (kick.com): a third site in the menu bar and the tray. Play/Pause
   works from the tray and the media keys, and the tray tooltip shows the
   streamer and stream title, for live streams and past broadcasts.
@@ -37,6 +41,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The menu bar is roomier: each entry has more space around its name, on
+  Windows and on Linux, so the row of sites is easier to read and click.
 - CI: the Linux x86-64 and ARM64 jobs now fail the run when Linux stops
   building or a test fails there.
 

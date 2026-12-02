@@ -2459,6 +2459,7 @@ dependencies = [
  "crossbeam-channel",
  "dirs",
  "global-hotkey",
+ "gtk",
  "humantime",
  "image",
  "log",

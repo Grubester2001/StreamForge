@@ -56,6 +56,11 @@ adblock = { version = "0.13.6", default-features = false, features = ["embedded-
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
+# GTK, for styling the Linux menu bar (src/menu_bar.rs). Same version tao,
+# wry and muda use, so it adds nothing to the build.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18.2"
+
 # Smaller, optimised release binary.
 [profile.release]
 strip = true

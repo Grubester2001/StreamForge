@@ -109,6 +109,8 @@ impl App {
 
         let window =
             window::create(event_loop, &cfg).context("could not create the main window")?;
+        // Settings → Sites; read once, as the change applies at the next start.
+        let sites = cfg.visible_sites();
         // Before the web view, so the view is laid out below the bar.
         let menu_bar = MenuBar::new(
             &window,
@@ -116,6 +118,7 @@ impl App {
                 improvedtube: cfg.youtube().improved_tube,
                 twitch_adblock: cfg.twitch().adblock.enabled,
                 filter_lists: cfg.filter_lists().enabled,
+                visible_sites: &sites,
             },
         );
 
@@ -182,7 +185,7 @@ impl App {
         }
 
         let tray = if cfg.options().tray {
-            Tray::new()
+            Tray::new(&sites)
                 .map_err(|e| log::warn!(target: "tray", "{e}"))
                 .ok()
         } else {
@@ -388,7 +391,7 @@ impl App {
     ) {
         // Menu bar entries first; otherwise it is a tray entry.
         if let Some(action) = self.menu_bar.as_ref().and_then(|b| b.action_for(event)) {
-            self.on_menu_bar_action(action, target);
+            self.on_menu_bar_action(action, target, control_flow);
         } else if let Some(action) = self.tray.as_ref().and_then(|t| t.action_for_menu(event)) {
             self.on_tray_action(action, control_flow);
         }
@@ -398,6 +401,7 @@ impl App {
         &mut self,
         action: MenuBarAction,
         target: &EventLoopWindowTarget<UserEvent>,
+        control_flow: &mut ControlFlow,
     ) {
         match action {
             MenuBarAction::Open(platform) => load_url(&self.webview, platform.home_url()),
@@ -405,7 +409,28 @@ impl App {
             MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
             MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
             MenuBarAction::JellyfinServers => load_url(&self.webview, jellyfin::SETUP_URL),
+            MenuBarAction::SiteVisible(platform, visible) => {
+                self.set_site_visible(platform, visible);
+            }
+            MenuBarAction::Restart => self.restart_app(control_flow),
         }
+    }
+
+    /// Settings → Sites: remember the choice for the next start. Hiding the
+    /// last visible site is refused, and its checkmark put back.
+    fn set_site_visible(&mut self, platform: Platform, visible: bool) {
+        if self.cfg.set_site_visible(platform, visible) {
+            self.save_now();
+        } else if !visible && let Some(bar) = &self.menu_bar {
+            bar.set_site_checked(platform, true);
+        }
+    }
+
+    /// Save, then start a new copy of the app and quit this one.
+    fn restart_app(&mut self, control_flow: &mut ControlFlow) {
+        // Saved first, so the new copy starts from the current state.
+        self.exit(control_flow);
+        restart();
     }
 
     fn on_tray_action(&mut self, action: TrayAction, control_flow: &mut ControlFlow) {
@@ -418,11 +443,7 @@ impl App {
                 show_window(&self.window);
             }
             TrayAction::Show => show_window(&self.window),
-            TrayAction::Restart => {
-                // Saved first, so the new copy starts from the current state.
-                self.exit(control_flow);
-                restart();
-            }
+            TrayAction::Restart => self.restart_app(control_flow),
             TrayAction::Quit => {
                 self.quitting = true;
                 self.exit(control_flow);

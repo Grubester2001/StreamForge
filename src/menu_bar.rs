@@ -39,23 +39,50 @@ pub enum MenuBarAction {
     FilterLists(bool),
     /// Open the page for changing the Jellyfin server addresses.
     JellyfinServers,
+    /// A site's checkbox under Settings → Sites now reads `visible`.
+    SiteVisible(Platform, bool),
+    /// Restart the app (to apply Settings → Sites).
+    Restart,
 }
 
-/// A checkbox of the Settings menu, and the action it reports with its new
-/// state. (`fn(bool) -> MenuBarAction` is a plain function pointer; an enum
-/// variant that holds one value, like `MenuBarAction::TwitchAdblock`, is
-/// such a function.)
-type Toggle = (CheckMenuItem, fn(bool) -> MenuBarAction);
+/// What a checkbox of the Settings menu switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Switch {
+    TwitchAdblock,
+    FilterLists,
+    /// Whether this site is in the menu bar and the tray.
+    Site(Platform),
+}
+
+impl Switch {
+    /// The action to report once the checkbox reads `on`.
+    fn action(self, on: bool) -> MenuBarAction {
+        match self {
+            Switch::TwitchAdblock => MenuBarAction::TwitchAdblock(on),
+            Switch::FilterLists => MenuBarAction::FilterLists(on),
+            Switch::Site(platform) => MenuBarAction::SiteVisible(platform, on),
+        }
+    }
+}
+
+/// A checkbox of the Settings menu, and what it switches.
+type Toggle = (CheckMenuItem, Switch);
 
 /// Which entries the bar offers, and the switches' initial states.
+///
+/// (`'a` is a lifetime: the options borrow the list of sites, so they can be
+/// built without copying it.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MenuBarOptions {
+pub struct MenuBarOptions<'a> {
     /// Offer ImprovedTube's settings window.
     pub improvedtube: bool,
     /// Initial state of "Block Twitch ads".
     pub twitch_adblock: bool,
     /// Initial state of "Block ads with filter lists".
     pub filter_lists: bool,
+    /// The sites to show, in menu order; the others are only listed, unchecked,
+    /// under Settings → Sites.
+    pub visible_sites: &'a [Platform],
 }
 
 pub struct MenuBar {
@@ -76,7 +103,7 @@ impl MenuBar {
     /// # Returns
     ///
     /// The bar, or `None` if the system refused it (logged).
-    pub fn new(window: &Window, options: MenuBarOptions) -> Option<Self> {
+    pub fn new(window: &Window, options: MenuBarOptions<'_>) -> Option<Self> {
         let bar = Self::build(options);
         if let Err(e) = attach(&bar.menu, window) {
             log::warn!(target: "menu", "could not attach the menu bar: {e}");
@@ -89,12 +116,12 @@ impl MenuBar {
     ///
     /// Entries this system cannot act on (everything that needs WebView2)
     /// are left out.
-    fn build(options: MenuBarOptions) -> Self {
+    fn build(options: MenuBarOptions<'_>) -> Self {
         use tray_icon::menu::{MenuItem, PredefinedMenuItem, Submenu};
 
         let menu = Menu::new();
         let mut items = Vec::new();
-        for &platform in Platform::ALL {
+        for &platform in options.visible_sites {
             let item = MenuItem::new(platform.display_name(), true, None);
             items.push((item.id().clone(), MenuBarAction::Open(platform)));
             if let Err(e) = menu.append(&item) {
@@ -106,25 +133,22 @@ impl MenuBar {
         // the code behind it is still compiled (and checked) everywhere.
         let improvedtube = options.improvedtube && cfg!(windows);
         // muda flips the check mark itself on click; `action_for` reads it.
-        let toggles: Vec<Toggle> = if cfg!(windows) {
-            vec![
-                (
-                    CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
-                    MenuBarAction::TwitchAdblock,
+        let mut toggles: Vec<Toggle> = Vec::new();
+        if cfg!(windows) {
+            toggles.push((
+                CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
+                Switch::TwitchAdblock,
+            ));
+            toggles.push((
+                CheckMenuItem::new(
+                    "Block ads with filter lists",
+                    true,
+                    options.filter_lists,
+                    None,
                 ),
-                (
-                    CheckMenuItem::new(
-                        "Block ads with filter lists",
-                        true,
-                        options.filter_lists,
-                        None,
-                    ),
-                    MenuBarAction::FilterLists,
-                ),
-            ]
-        } else {
-            Vec::new()
-        };
+                Switch::FilterLists,
+            ));
+        }
 
         let settings = Submenu::new("Settings", true);
         // The "…" says it opens a page or window.
@@ -138,10 +162,16 @@ impl MenuBar {
         }
         if !toggles.is_empty() {
             let _ = settings.append(&PredefinedMenuItem::separator());
+            for (item, _) in &toggles {
+                let _ = settings.append(item);
+            }
         }
-        for (item, _) in &toggles {
-            let _ = settings.append(item);
-        }
+        let _ = settings.append(&PredefinedMenuItem::separator());
+        let _ = settings.append(&sites_submenu(
+            options.visible_sites,
+            &mut items,
+            &mut toggles,
+        ));
         // Last: on Windows `right_justify_last` moves it to the right edge.
         if let Err(e) = menu.append(&settings) {
             log::warn!(target: "menu", "{e}");
@@ -156,13 +186,30 @@ impl MenuBar {
 
     /// What a menu event asks for (None if it is not one of ours).
     pub fn action_for(&self, event: &MenuEvent) -> Option<MenuBarAction> {
-        if let Some((item, action)) = self.toggles.iter().find(|(item, _)| event.id == *item.id()) {
-            return Some(action(item.is_checked()));
+        if let Some((item, switch)) = self.toggles.iter().find(|(item, _)| event.id == *item.id()) {
+            return Some(switch.action(item.is_checked()));
         }
         self.items
             .iter()
             .find(|(id, _)| *id == event.id)
             .map(|(_, a)| *a)
+    }
+
+    /// Set a site's checkbox under Settings → Sites (to undo a refused
+    /// click).
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - Whose checkbox.
+    /// * `checked` - The state to show.
+    pub fn set_site_checked(&self, platform: Platform, checked: bool) {
+        if let Some((item, _)) = self
+            .toggles
+            .iter()
+            .find(|(_, switch)| *switch == Switch::Site(platform))
+        {
+            item.set_checked(checked);
+        }
     }
 
     /// Hide the bar for fullscreen video, show it again afterwards.
@@ -178,6 +225,43 @@ impl MenuBar {
     }
 }
 
+/// Settings → Sites: a checkbox per site (checked = in the menu bar and the
+/// tray), and a restart entry, since the change applies at the next start.
+///
+/// # Arguments
+///
+/// * `visible` - The sites shown now.
+/// * `items` - Gets the restart entry's id and action.
+/// * `toggles` - Gets each site's checkbox.
+///
+/// # Returns
+///
+/// The submenu, to be added to Settings.
+fn sites_submenu(
+    visible: &[Platform],
+    items: &mut Vec<(MenuId, MenuBarAction)>,
+    toggles: &mut Vec<Toggle>,
+) -> tray_icon::menu::Submenu {
+    use tray_icon::menu::{MenuItem, PredefinedMenuItem, Submenu};
+
+    let sites = Submenu::new("Sites", true);
+    for &platform in Platform::ALL {
+        let item = CheckMenuItem::new(
+            platform.display_name(),
+            true,
+            visible.contains(&platform),
+            None,
+        );
+        let _ = sites.append(&item);
+        toggles.push((item, Switch::Site(platform)));
+    }
+    let _ = sites.append(&PredefinedMenuItem::separator());
+    let restart = MenuItem::new("Restart to apply", true, None);
+    items.push((restart.id().clone(), MenuBarAction::Restart));
+    let _ = sites.append(&restart);
+    sites
+}
+
 /// Show `menu` as `window`'s bar, dark to match both sites' dark themes.
 #[cfg(windows)]
 fn attach(menu: &Menu, window: &Window) -> tray_icon::menu::Result<()> {
@@ -185,11 +269,138 @@ fn attach(menu: &Menu, window: &Window) -> tray_icon::menu::Result<()> {
     use tray_icon::menu::MenuTheme;
 
     let hwnd = window.hwnd();
+    // Before the menu is attached, so its first layout is already roomy.
+    // Logical pixels scaled to the monitor, like the rest of the window.
+    let scale = window.scale_factor();
+    let padding = roomy::Padding {
+        width: (ITEM_PADDING_WIDTH * scale).round() as u16,
+        height: (ITEM_PADDING_HEIGHT * scale).round() as u16,
+    };
     // SAFETY: `hwnd` is the live main window, and we are on its UI thread.
+    unsafe { roomy::install(hwnd, padding) };
+    // SAFETY: as above.
     unsafe { menu.init_for_hwnd_with_theme(hwnd, MenuTheme::Dark)? };
     // SAFETY: as above; muda has just attached its menu to this window.
     unsafe { right_justify_last(hwnd) };
     Ok(())
+}
+
+/// Extra width of each menu-bar entry, in logical pixels, so the entries
+/// are easier to hit than Windows' tight default.
+#[cfg(windows)]
+const ITEM_PADDING_WIDTH: f64 = 18.0;
+/// Extra height of the menu bar, in logical pixels.
+#[cfg(windows)]
+const ITEM_PADDING_HEIGHT: f64 = 10.0;
+
+/// A roomier menu bar on Windows.
+///
+/// Windows sizes menu-bar entries itself; the only hook is the undocumented
+/// `WM_UAHMEASUREMENUITEM` message, which it sends to the window for each
+/// entry of a themed menu bar, and which the window may answer with a bigger
+/// size (the technique of the "win32 custom menubar aero theme" samples).
+/// muda's dark theme draws each entry's text centred in whatever rectangle
+/// results, so the entries simply get more room around their text.
+#[cfg(windows)]
+mod roomy {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+
+    /// Undocumented (uxtheme.dll), stable since Windows Vista.
+    const WM_UAHMEASUREMENUITEM: u32 = 0x0094;
+    /// Our subclass's id on the window ("SFMB"); muda uses its own.
+    const SUBCLASS_ID: usize = 0x5346_4D42;
+
+    /// How much to add to each entry, in physical pixels.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Padding {
+        pub width: u16,
+        pub height: u16,
+    }
+
+    impl Padding {
+        /// Both values in one `usize`, the subclass's reference data.
+        fn pack(self) -> usize {
+            (usize::from(self.width) << 16) | usize::from(self.height)
+        }
+
+        fn unpack(data: usize) -> Self {
+            // `as u16` keeps the low 16 bits: exactly what `pack` stored.
+            Self {
+                width: (data >> 16) as u16,
+                height: data as u16,
+            }
+        }
+    }
+
+    /// The start of the message's `UAHMEASUREMENUITEM` structure: a Win32
+    /// `MEASUREITEMSTRUCT` (the rest of the structure is not needed).
+    /// `#[repr(C)]` lays the fields out exactly as C does.
+    #[repr(C)]
+    struct MeasureItem {
+        ctl_type: u32,
+        ctl_id: u32,
+        item_id: u32,
+        item_width: u32,
+        item_height: u32,
+        item_data: usize,
+    }
+
+    /// Add `padding` to every menu-bar entry of `hwnd` from now on.
+    ///
+    /// # Safety
+    ///
+    /// `hwnd` must be a live window owned by the calling (UI) thread.
+    pub unsafe fn install(hwnd: isize, padding: Padding) {
+        let hwnd = HWND(hwnd as *mut _);
+        // SAFETY: the caller guarantees a live window on this thread, and
+        // `measure` matches the SUBCLASSPROC signature.
+        let ok = unsafe { SetWindowSubclass(hwnd, Some(measure), SUBCLASS_ID, padding.pack()) };
+        if !ok.as_bool() {
+            log::warn!(target: "menu", "could not enlarge the menu bar");
+        }
+    }
+
+    /// The subclass procedure: Windows (and muda) measure the entry first,
+    /// then the padding is added to their answer.
+    unsafe extern "system" fn measure(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        data: usize,
+    ) -> LRESULT {
+        // SAFETY: forwarding the message unchanged to the next procedure.
+        let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        if msg == WM_UAHMEASUREMENUITEM && lparam.0 != 0 {
+            let padding = Padding::unpack(data);
+            let item = lparam.0 as *mut MeasureItem;
+            // SAFETY: for this message `lparam` points to a
+            // UAHMEASUREMENUITEM, which starts with a MEASUREITEMSTRUCT that
+            // Windows reads back after the call returns.
+            unsafe {
+                (*item).item_width += u32::from(padding.width);
+                (*item).item_height += u32::from(padding.height);
+            }
+        }
+        result
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn padding_survives_the_reference_data() {
+            let padding = Padding {
+                width: 27,
+                height: 15,
+            };
+
+            assert_eq!(Padding::unpack(padding.pack()), padding);
+        }
+    }
 }
 
 /// Show `menu` as `window`'s bar, above the web view in the window's box.
@@ -198,9 +409,33 @@ fn attach(menu: &Menu, window: &Window) -> tray_icon::menu::Result<()> {
     // Rust only allows calling a trait's methods once the trait is imported;
     // this one adds `gtk_window` and `default_vbox` to tao's window.
     use tao::platform::unix::WindowExtUnix;
+    roomy_gtk_menu_bar();
     // muda puts the bar first in the box, so it sits above the web view
     // whichever is added first.
     menu.init_for_gtk_window(window.gtk_window(), window.default_vbox())
+}
+
+/// Give the GTK menu bar's entries more room, like on Windows, with a CSS
+/// rule for the app's whole screen (the app has only this one menu bar).
+#[cfg(target_os = "linux")]
+fn roomy_gtk_menu_bar() {
+    // `prelude::*` brings in the traits that add GTK's methods
+    // (`load_from_data`, ...), the usual way GTK's Rust bindings are used.
+    use gtk::prelude::*;
+
+    const CSS: &[u8] = b"menubar > menuitem { padding: 6px 12px; }";
+    let provider = gtk::CssProvider::new();
+    if let Err(e) = provider.load_from_data(CSS) {
+        log::warn!(target: "menu", "could not style the menu bar: {e}");
+        return;
+    }
+    if let Some(screen) = gtk::gdk::Screen::default() {
+        gtk::StyleContext::add_provider_for_screen(
+            &screen,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    }
 }
 
 /// Other systems (macOS) get no window menu bar; the tray menu switches
@@ -285,11 +520,20 @@ unsafe fn right_justify_last(hwnd: isize) {
 mod tests {
     use super::*;
 
-    const ALL_ON: MenuBarOptions = MenuBarOptions {
+    const ALL_ON: MenuBarOptions<'static> = MenuBarOptions {
         improvedtube: true,
         twitch_adblock: true,
         filter_lists: true,
+        visible_sites: Platform::ALL,
     };
+
+    /// The checkboxes that switch a blocker (not a site).
+    fn blocker_switches(bar: &MenuBar) -> usize {
+        bar.toggles
+            .iter()
+            .filter(|(_, switch)| !matches!(switch, Switch::Site(_)))
+            .count()
+    }
 
     #[test]
     fn every_platform_has_an_entry() {
@@ -315,7 +559,36 @@ mod tests {
             .iter()
             .any(|(_, action)| *action == MenuBarAction::ImprovedTubeSettings);
         assert_eq!(has_improvedtube, cfg!(windows));
-        assert_eq!(bar.toggles.len(), if cfg!(windows) { 2 } else { 0 });
+        assert_eq!(blocker_switches(&bar), if cfg!(windows) { 2 } else { 0 });
+    }
+
+    #[test]
+    fn hidden_sites_get_no_entry_but_keep_their_checkbox() {
+        let visible = [Platform::YouTube, Platform::Jellyfin];
+        let bar = MenuBar::build(MenuBarOptions {
+            visible_sites: &visible,
+            ..ALL_ON
+        });
+
+        let opened: Vec<Platform> = bar
+            .items
+            .iter()
+            .filter_map(|(_, action)| match action {
+                MenuBarAction::Open(platform) => Some(*platform),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, visible);
+        for (item, switch) in &bar.toggles {
+            if let Switch::Site(platform) = switch {
+                assert_eq!(item.is_checked(), visible.contains(platform));
+            }
+        }
+        assert_eq!(
+            bar.toggles.len() - blocker_switches(&bar),
+            Platform::ALL.len()
+        );
+        assert!(bar.items.iter().any(|(_, a)| *a == MenuBarAction::Restart));
     }
 
     #[test]
@@ -324,6 +597,7 @@ mod tests {
             improvedtube: false,
             twitch_adblock: false,
             filter_lists: false,
+            visible_sites: Platform::ALL,
         });
 
         assert!(
@@ -340,11 +614,14 @@ mod tests {
             ..ALL_ON
         });
 
-        for (item, action) in &bar.toggles {
+        for (item, switch) in &bar.toggles {
             let event = MenuEvent {
                 id: item.id().clone(),
             };
-            assert_eq!(bar.action_for(&event), Some(action(item.is_checked())));
+            assert_eq!(
+                bar.action_for(&event),
+                Some(switch.action(item.is_checked()))
+            );
         }
     }
 

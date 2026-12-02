@@ -197,6 +197,10 @@ pub struct Options {
     /// here. Clamped to [`ZOOM_RANGE`] on load.
     pub zoom_factor: f64,
 
+    /// Sites left out of the menu bar and the tray (their ids, e.g.
+    /// `"kick"`), set under Settings → Sites. Applied at the next start.
+    pub hidden_sites: Vec<String>,
+
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -215,6 +219,7 @@ impl Default for Options {
             override_user_agent: false,
             custom_window_title: None,
             zoom_factor: 1.0,
+            hidden_sites: Vec::new(),
             extra: Map::new(),
         }
     }
@@ -478,15 +483,77 @@ impl Config {
         fs::rename(&tmp, path)
     }
 
-    /// The platform to start on. Unknown ids fall back to YouTube.
+    /// The platform to start on. An unknown or hidden one falls back to the
+    /// first site shown in the menu bar.
     pub fn platform(&self) -> Platform {
-        Platform::from_id(&self.platform).unwrap_or_else(|| {
-            log::warn!(
-                target: "config", "unknown platform {:?}; using YouTube",
-                self.platform
-            );
-            Platform::YouTube
-        })
+        match Platform::from_id(&self.platform) {
+            Some(platform) if self.is_site_visible(platform) => platform,
+            found => {
+                let first = self.visible_sites()[0];
+                if found.is_none() {
+                    log::warn!(
+                        target: "config", "unknown platform {:?}; using {}",
+                        self.platform, first.display_name()
+                    );
+                }
+                first
+            }
+        }
+    }
+
+    /// True unless `platform` is hidden under Settings → Sites.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site to ask about.
+    pub fn is_site_visible(&self, platform: Platform) -> bool {
+        !self
+            .options
+            .hidden_sites
+            .iter()
+            .any(|id| id.eq_ignore_ascii_case(platform.id()))
+    }
+
+    /// The sites shown in the menu bar and the tray, in menu order. Never
+    /// empty: when every site is hidden (a hand edit), all are shown.
+    pub fn visible_sites(&self) -> Vec<Platform> {
+        let visible: Vec<Platform> = Platform::ALL
+            .iter()
+            .copied()
+            .filter(|&p| self.is_site_visible(p))
+            .collect();
+        if visible.is_empty() {
+            Platform::ALL.to_vec()
+        } else {
+            visible
+        }
+    }
+
+    /// Show or hide a site in the menu bar and the tray (from the next
+    /// start). Hiding the last visible site is refused.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site.
+    /// * `visible` - Show (`true`) or hide (`false`) it.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the setting.
+    pub fn set_site_visible(&mut self, platform: Platform, visible: bool) -> bool {
+        if visible == self.is_site_visible(platform) {
+            return false;
+        }
+        let hidden = &mut self.options.hidden_sites;
+        if visible {
+            hidden.retain(|id| !id.eq_ignore_ascii_case(platform.id()));
+            return true;
+        }
+        if self.visible_sites().len() <= 1 {
+            return false;
+        }
+        self.options.hidden_sites.push(platform.id().to_owned());
+        true
     }
 
     /// Last non-maximized window size, in logical pixels.
@@ -832,6 +899,47 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{ "platform": "dailymotion" }"#).unwrap();
         assert_eq!(cfg.platform(), Platform::YouTube);
         assert_eq!(cfg.platform, "dailymotion"); // kept as-is for a newer build
+    }
+
+    #[test]
+    fn hidden_sites_leave_the_menus() {
+        let mut cfg = Config::default();
+
+        assert!(cfg.set_site_visible(Platform::Kick, false));
+        assert!(!cfg.set_site_visible(Platform::Kick, false));
+
+        assert!(!cfg.is_site_visible(Platform::Kick));
+        assert!(!cfg.visible_sites().contains(&Platform::Kick));
+        assert_eq!(cfg.visible_sites().len(), Platform::ALL.len() - 1);
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["options"]["hiddenSites"][0], "kick");
+
+        assert!(cfg.set_site_visible(Platform::Kick, true));
+        assert_eq!(cfg.visible_sites(), Platform::ALL);
+    }
+
+    #[test]
+    fn the_last_visible_site_cannot_be_hidden() {
+        let mut cfg = Config::default();
+        let (last, others) = Platform::ALL.split_last().expect("sites exist");
+        for &platform in others {
+            assert!(cfg.set_site_visible(platform, false));
+        }
+
+        assert!(!cfg.set_site_visible(*last, false));
+        assert_eq!(cfg.visible_sites(), [*last]);
+    }
+
+    #[test]
+    fn a_hidden_start_site_falls_back_to_the_first_shown() {
+        let mut cfg = Config {
+            platform: "youtube".into(),
+            ..Config::default()
+        };
+        cfg.set_site_visible(Platform::YouTube, false);
+
+        assert_eq!(cfg.platform(), Platform::Twitch);
+        assert_eq!(cfg.start_url(), Platform::Twitch.home_url());
     }
 
     #[test]
