@@ -22,6 +22,10 @@ All notable changes to this project are documented here. The format follows
   in the browser's steps (25 % to 500 %), and the level is saved and
   restored, as on Windows. WebKitGTK reports the level itself, which wry
   cannot.
+- **More YouTube switches** under **Settings → YouTube**: hide the
+  comments, the end-screen cards (with the info cards' teaser and button),
+  and the chat replay beside a past live stream (a live stream keeps its
+  chat). All off by default.
 
 ### Changed
 

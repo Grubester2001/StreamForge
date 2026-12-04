@@ -3,8 +3,8 @@
 //
 // YouTube's tweaks (src/youtube_tweaks.rs): the preferred video quality, a
 // dark or black theme, and hiding Shorts, Playables, the AI features,
-// promotions, the voice search button, ambient mode and the video's last
-// frame. The same on every system, as it is a page script rather than a
+// promotions, the voice search button, comments, end-screen cards, the chat
+// replay, ambient mode and the video's last frame. The same on every system, as it is a page script rather than a
 // browser extension.
 //
 // Rust writes the settings into `settings` below (from config.json, stamped with
@@ -62,6 +62,12 @@
       'yt-mealbar-promo-renderer',
     ],
     hideVoiceSearch: ['#voice-search-button'],
+    hideComments: ['ytd-comments#comments'],
+    // The videos and channels over the last seconds of a video, and the
+    // info cards' teaser and "i" button.
+    hideEndCards: ['.ytp-ce-element', '.ytp-cards-teaser', '.ytp-cards-button'],
+    // The chat column, only where markChatReplay found a replay.
+    hideChatReplay: ['html[app-chat-replay] #chat-container'],
     // Ambient mode: the canvases that paint the video's colours around the
     // player, and their containers (the default and theater layouts).
     hideAmbient: ['#cinematics', '#cinematics-container', '#cinematics-full-bleed-container'],
@@ -154,9 +160,19 @@
     }
   }, true);
 
+  // Whether the chat is a replay (a past stream) or live shows only in the
+  // page's data, which YouTube hands to each finished navigation (the first
+  // page's too): it is copied to <html> for the stylesheet.
+  function markChatReplay(event) {
+    const data = event.detail?.response?.response;
+    const chat = data?.contents?.twoColumnWatchNextResults?.conversationBar?.liveChatRenderer;
+    document.documentElement.toggleAttribute('app-chat-replay', chat?.isReplay === true);
+  }
+
   // YouTube rebuilds the masthead on its own navigations.
   document.addEventListener('DOMContentLoaded', applyTheme);
   document.addEventListener('yt-navigate-finish', applyTheme);
+  document.addEventListener('yt-navigate-finish', markChatReplay);
 
   window.__appYoutubeTweaks = {
     /** New settings from the menu: apply them now and to pages loaded later. */

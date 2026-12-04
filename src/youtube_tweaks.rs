@@ -1,6 +1,7 @@
 //! YouTube's tweaks: the preferred video quality, a dark or black theme, and
 //! hiding parts of the page (Shorts, Playables, the AI features, promotions,
-//! the voice search button, ambient mode, the video's last frame).
+//! the voice search button, comments, end-screen cards, the chat replay,
+//! ambient mode, the video's last frame).
 //!
 //! They replaced the bundled ImprovedTube extension in 2.0.0: a page script
 //! (src/platform/youtube/tweaks.js) does the few things the app used it
@@ -97,6 +98,13 @@ pub enum Hide {
     Promotions,
     /// The microphone button beside the search box.
     VoiceSearch,
+    /// The comments under a video.
+    Comments,
+    /// The videos and channels laid over the end of a video, and the info
+    /// cards' teaser and button.
+    EndCards,
+    /// The chat beside a past live stream (a stream that is live keeps it).
+    ChatReplay,
     /// Ambient mode: the glow of the video's colours around the player in
     /// the dark theme.
     Ambient,
@@ -106,12 +114,15 @@ pub enum Hide {
 
 impl Hide {
     /// Every part, in menu order.
-    pub const ALL: [Hide; 7] = [
+    pub const ALL: [Hide; 10] = [
         Hide::Shorts,
         Hide::Playables,
         Hide::Ai,
         Hide::Promotions,
         Hide::VoiceSearch,
+        Hide::Comments,
+        Hide::EndCards,
+        Hide::ChatReplay,
         Hide::Ambient,
         Hide::EndFrame,
     ];
@@ -124,6 +135,9 @@ impl Hide {
             Hide::Ai => "Hide AI (summary, Ask YouTube)",
             Hide::Promotions => "Hide promotions",
             Hide::VoiceSearch => "Hide voice search",
+            Hide::Comments => "Hide comments",
+            Hide::EndCards => "Hide end-screen cards",
+            Hide::ChatReplay => "Hide chat replay",
             Hide::Ambient => "Hide ambient mode",
             Hide::EndFrame => "Hide the last frame",
         }
@@ -141,6 +155,9 @@ pub struct Tweaks {
     pub hide_ai: bool,
     pub hide_promotions: bool,
     pub hide_voice_search: bool,
+    pub hide_comments: bool,
+    pub hide_end_cards: bool,
+    pub hide_chat_replay: bool,
     pub hide_ambient: bool,
     pub hide_end_frame: bool,
 }
@@ -156,6 +173,9 @@ impl Default for Tweaks {
             hide_ai: false,
             hide_promotions: true,
             hide_voice_search: false,
+            hide_comments: false,
+            hide_end_cards: false,
+            hide_chat_replay: false,
             hide_ambient: false,
             hide_end_frame: false,
         }
@@ -191,6 +211,9 @@ impl Tweaks {
             Hide::Ai => &self.hide_ai,
             Hide::Promotions => &self.hide_promotions,
             Hide::VoiceSearch => &self.hide_voice_search,
+            Hide::Comments => &self.hide_comments,
+            Hide::EndCards => &self.hide_end_cards,
+            Hide::ChatReplay => &self.hide_chat_replay,
             Hide::Ambient => &self.hide_ambient,
             Hide::EndFrame => &self.hide_end_frame,
         }
@@ -203,6 +226,9 @@ impl Tweaks {
             Hide::Ai => &mut self.hide_ai,
             Hide::Promotions => &mut self.hide_promotions,
             Hide::VoiceSearch => &mut self.hide_voice_search,
+            Hide::Comments => &mut self.hide_comments,
+            Hide::EndCards => &mut self.hide_end_cards,
+            Hide::ChatReplay => &mut self.hide_chat_replay,
             Hide::Ambient => &mut self.hide_ambient,
             Hide::EndFrame => &mut self.hide_end_frame,
         }

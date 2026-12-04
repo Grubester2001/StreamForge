@@ -112,9 +112,10 @@ downloads the pinned linuxdeploy tools it uses.
   one picked), YouTube's own dark theme or a black one, and switches that
   hide Shorts, Playables, the AI summary and "Ask YouTube", promotions
   (sponsored videos, banners, "Includes paid promotion", "View products",
-  the merch shelf, Premium pop-ups), the voice search button, ambient mode
-  (the glow around the player in the dark theme), and the video's last
-  frame when it ends. Promotions are hidden by default. They
+  the merch shelf, Premium pop-ups), the voice search button, the
+  comments, the end-screen cards (and the info cards), the chat beside a
+  past live stream, ambient mode (the glow around the player in the dark
+  theme), and the video's last frame when it ends. Promotions are hidden by default. They
   replaced the bundled ImprovedTube extension in 2.0.0; see
   [YouTube tweaks](#youtube-tweaks) below.
 - **SponsorBlock** (on by default): the
@@ -202,6 +203,9 @@ changes are overwritten when the app saves on exit.
     "hideAi": false,
     "hidePromotions": true,
     "hideVoiceSearch": false,
+    "hideComments": false,
+    "hideEndCards": false,
+    "hideChatReplay": false,
     "hideAmbient": false,
     "hideEndFrame": false
   },
@@ -369,7 +373,8 @@ written into every YouTube page with the settings from `config.json`
   turns its greys black. "YouTube's own" leaves YouTube as you set it there.
 - **Hiding**: each switch hides its part of the pages with CSS. YouTube
   changes its pages now and then; when a part comes back, its selector in
-  tweaks.js needs updating.
+  tweaks.js needs updating. Only the page's data tells a chat replay from a
+  live chat, so the script marks the page when it finds a replay there.
 
 Up to 1.x the app bundled the ImprovedTube extension for this. 2.0.0 does
 the few things it was used for itself, the same on Windows and Linux, and
