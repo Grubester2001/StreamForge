@@ -386,6 +386,12 @@ where WebKitGTK cannot load extensions.
 - To turn it off, uncheck **Settings → Speed controls on videos** and choose
   **Settings → Restart to apply** (saved as `options.speedController`).
 
+**Volume.** Kick and Pluto TV start every video at their own default
+volume, so the app remembers the volume and mute state there
+([src/platform/volume_memory.js](src/platform/volume_memory.js)) and gives
+them to each newly loaded video, like the speed. The other sites remember
+the volume themselves and are left alone.
+
 ## Jellyfin
 
 Jellyfin is your own server, so it has no fixed address. Open

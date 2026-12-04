@@ -176,6 +176,25 @@ impl Platform {
         }
     }
 
+    /// Whether the site remembers the volume between videos and visits by
+    /// itself. Those that do not get volume_memory.js. Checked in the app
+    /// on 2026-12-04: Kick starts every video at 50 % and Pluto TV at its
+    /// own default, with nothing stored; the others keep a volume setting
+    /// of their own (Pandora and Seeburg 1000 could not be checked, and are
+    /// left alone rather than risk fighting their players).
+    pub fn keeps_volume(self) -> bool {
+        match self {
+            Platform::Kick | Platform::Pluto => false,
+            Platform::YouTube
+            | Platform::Twitch
+            | Platform::Rumble
+            | Platform::Jellyfin
+            | Platform::Pandora
+            | Platform::IHeartRadio
+            | Platform::Seeburg => true,
+        }
+    }
+
     /// Scripts injected into every document before the page's own scripts.
     /// Each one must return early on hosts it is not meant for.
     pub fn init_scripts(self, cfg: &Config) -> Vec<String> {
@@ -210,8 +229,9 @@ impl Platform {
 
 /// Every script a site web view runs on each page, in order: the scripts
 /// of all platforms (each returns early on hosts that are not its own, so
-/// switching site needs no web view rebuild), then the speed controller
-/// when `options.speedController` is on.
+/// switching site needs no web view rebuild), the volume memory for the
+/// sites that forget the volume, then the speed controller when
+/// `options.speedController` is on.
 ///
 /// # Arguments
 ///
@@ -225,10 +245,23 @@ pub fn page_scripts(cfg: &Config) -> Vec<String> {
         .iter()
         .flat_map(|platform| platform.init_scripts(cfg))
         .collect();
+    scripts.push(volume_memory_script());
     if cfg.options().speed_controller {
         scripts.push(include_str!("speed_controller.js").to_owned());
     }
     scripts
+}
+
+/// volume_memory.js, told the domains of the sites that forget the volume.
+fn volume_memory_script() -> String {
+    let hosts: Vec<&str> = Platform::ALL
+        .iter()
+        .filter(|p| !p.keeps_volume())
+        .filter_map(|p| p.domain())
+        .collect();
+    // A JSON array of strings is also a valid JavaScript array literal.
+    let hosts = serde_json::to_string(&hosts).expect("a list of strings serialises");
+    include_str!("volume_memory.js").replacen("__HOSTS__", &hosts, 1)
 }
 
 /// The platform whose bridge runs on `host`, if any.
@@ -356,6 +389,21 @@ mod tests {
 
         assert!(has_speed_controller(&Config::default()));
         assert!(!has_speed_controller(&off));
+    }
+
+    #[test]
+    fn volume_memory_runs_only_where_the_site_forgets() {
+        let script = volume_memory_script();
+
+        assert!(script.contains(r#"const HOSTS = ["kick.com","pluto.tv"];"#));
+        assert!(!script.contains("__HOSTS__"));
+        assert_eq!(
+            page_scripts(&Config::default())
+                .iter()
+                .filter(|s| s.contains("__volumeMemory"))
+                .count(),
+            1
+        );
     }
 
     #[test]
