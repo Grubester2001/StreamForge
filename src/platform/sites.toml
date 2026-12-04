@@ -1,0 +1,109 @@
+# The sites the app shows, in menu order. build.rs turns this file into the
+# `Platform` enum and its table (src/platform/mod.rs), so adding a site is an
+# entry here plus its bridge script: no Rust change.
+#
+# Fields:
+#
+# * `id`: stable id, used in config.json (`"site": "youtube"`, the `sites`
+#   map) and, with its first letter capitalised, as the Rust name
+#   (`Platform::Youtube`). Lowercase letters and digits.
+# * `name`: shown in the menus and the tray tooltip.
+# * `home`: the page shown when nothing else is asked for.
+# * `domain`: the site's registrable domain. Pages on it or its subdomains
+#   run the site's scripts and may talk to the app.
+# * `builtin = "jellyfin"`: instead of `home` and `domain`, the user's own
+#   Jellyfin server, at the addresses entered on the app's setup page
+#   (src/jellyfin).
+# * `sign_in`: other domains (with their subdomains) that may show pages in
+#   the app, for signing in. `"google.*"` is any Google domain, country ones
+#   included (google.de, www.google.co.uk). Everything else opens in the
+#   default browser.
+# * `forgets_volume`: the site starts every video at its own volume, so the
+#   app remembers it (src/platform/volume_memory.js). Checked 2026-12-04.
+# * `scripts`: run on every page before the site's own scripts, in order.
+#   A path under src/platform/, in which `__SITE_ID__` becomes the site's id,
+#   or `{ file = "...", when = "..." }` to include it only while a setting
+#   is on, or `{ builtin = "..." }` for a script the app writes.
+#   Every script must return early on hosts that are not its own.
+#
+# The `bridge.js` scripts implement the commands and messages described in
+# src/platform/mod.rs.
+
+[[site]]
+id = "youtube"
+name = "YouTube"
+home = "https://www.youtube.com/"
+domain = "youtube.com"
+# youtu.be short links, and Google sign-in, which hops between
+# accounts.google.com, accounts.youtube.com and sometimes a country domain.
+sign_in = ["youtu.be", "google.*"]
+scripts = [
+    # Ad pruning first, so it is in place before YouTube parses player data.
+    { file = "youtube/adblock.js", when = "youtube-adblock" },
+    "youtube/bridge.js",
+]
+
+[[site]]
+id = "twitch"
+name = "Twitch"
+home = "https://www.twitch.tv/"
+# www., m., clips., and the sign-in pages id. and passport.
+domain = "twitch.tv"
+scripts = [
+    # Always present, even with ad blocking off at start, so it can be
+    # switched on from the menu without a restart.
+    { builtin = "twitch-adblock" },
+    "twitch/bridge.js",
+]
+
+[[site]]
+id = "kick"
+name = "Kick"
+home = "https://kick.com/"
+domain = "kick.com"
+forgets_volume = true
+scripts = ["kick/bridge.js"]
+
+[[site]]
+id = "rumble"
+name = "Rumble"
+home = "https://rumble.com/"
+domain = "rumble.com"
+scripts = ["rumble/bridge.js"]
+
+[[site]]
+id = "pluto"
+name = "Pluto TV"
+# Live TV: the guide, which starts the featured channel.
+home = "https://pluto.tv/us/watch/live-tv/"
+domain = "pluto.tv"
+forgets_volume = true
+scripts = ["pluto/bridge.js"]
+
+[[site]]
+id = "jellyfin"
+name = "Jellyfin"
+builtin = "jellyfin"
+scripts = ["jellyfin/bridge.js"]
+
+# The music sites share one bridge, which picks its selectors by site id.
+[[site]]
+id = "pandora"
+name = "Pandora"
+home = "https://www.pandora.com/"
+domain = "pandora.com"
+scripts = ["music/bridge.js"]
+
+[[site]]
+id = "iheartradio"
+name = "iHeartRadio"
+home = "https://www.iheart.com/"
+domain = "iheart.com"
+scripts = ["music/bridge.js"]
+
+[[site]]
+id = "seeburg"
+name = "Seeburg 1000"
+home = "https://seeburg1000.com/player/"
+domain = "seeburg1000.com"
+scripts = ["music/bridge.js"]

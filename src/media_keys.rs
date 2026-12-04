@@ -369,7 +369,7 @@ mod mpris {
             assert_eq!(shown.album, "Twitch");
             assert_eq!(shown.playback, Playback::Playing);
             assert_eq!(
-                Shown::of(&NowPlaying::idle(Platform::YouTube)).playback,
+                Shown::of(&NowPlaying::idle(Platform::Youtube)).playback,
                 Playback::Stopped
             );
         }

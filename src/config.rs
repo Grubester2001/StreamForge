@@ -5,39 +5,60 @@
 //! an `extra` map, so hand-edited values and settings from newer versions
 //! survive a save.
 //!
-//! Layout:
+//! Layout (version 2, since StreamForge 2.0.0):
 //!
 //! ```json
 //! {
-//!   "window-size": { "width": 1280, "height": 760 },
-//!   "window-maximized": false,
-//!   "window-position": { "x": -1, "y": -1 },
-//!   "platform": "youtube",
+//!   "version": 2,
+//!   "window": { "size": { "width": 1280, "height": 760 },
+//!               "position": { "x": -1, "y": -1 }, "maximized": false },
+//!   "site": "youtube",
 //!   "options": { "tray": true, ... },
 //!   "shortcuts": { "mediaKeys": true },
-//!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true,
-//!                "sponsorBlock": true },
-//!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... },
-//!               "betterTtv": false },
-//!   "kick": { "lastUrl": "..." },
-//!   "rumble": { "lastUrl": "..." },
-//!   "pluto": { "lastUrl": "..." },
-//!   "pandora": { "lastUrl": "..." }, "iheartradio": { "lastUrl": "..." },
-//!   "seeburg": { "lastUrl": "..." },
-//!   "jellyfin": { "servers": ["http://192.168.1.20:8096"], "lastUrl": "..." },
+//!   "sites": { "kick": { "lastUrl": "...", "hidden": false }, ... },
+//!   "youtube": { "adblock": true, "improvedTube": true, "sponsorBlock": true },
+//!   "twitch": { "adblock": { "enabled": true, ... }, "betterTtv": false },
+//!   "jellyfin": { "servers": ["http://192.168.1.20:8096"] },
 //!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
 //! }
 //! ```
 //!
-//! Each platform gets its own top-level section, see src/platform/mod.rs.
+//! `sites` holds what every site has, keyed by its id (src/platform/sites.toml),
+//! so a new site needs no change here. `youtube`, `twitch` and `jellyfin`
+//! hold the settings of the app's features for those sites.
+//!
+//! A version 1 file (1.x, with no `version`) is converted on load by
+//! `migrate_v1`, and the original is kept beside it as `config.v1.json`.
 
 use crate::extensions::Bundled;
 use crate::platform::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// The config layout this build writes (`version` in the file).
+pub const VERSION: u64 = 2;
+
+/// The top-level sections that held a site's `lastUrl` in version 1. Fixed:
+/// it describes the old files, whatever sites this build has.
+const V1_SITE_SECTIONS: [&str; 9] = [
+    "youtube",
+    "twitch",
+    "kick",
+    "rumble",
+    "pluto",
+    "pandora",
+    "iheartradio",
+    "seeburg",
+    "jellyfin",
+];
+
+/// The version 1 sections that stay, for the settings of the app's own
+/// features; the others held nothing but `lastUrl` and move into `sites`.
+const V1_FEATURE_SECTIONS: [&str; 3] = ["youtube", "twitch", "jellyfin"];
 
 /// Folder name used under the OS config / data directories.
 pub const APP_DIR_NAME: &str = "streamforge";
@@ -58,43 +79,30 @@ pub const ZOOM_RANGE: std::ops::RangeInclusive<f64> = 0.25..=5.0;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Last non-maximized window size, in logical pixels.
-    #[serde(rename = "window-size")]
-    window_size: WindowSize,
+    /// The layout the file was written in; [`VERSION`] for a new or
+    /// converted file. A higher number (a file from a newer build) is kept,
+    /// so that build does not mistake the file for an older one.
+    version: u64,
 
-    /// Whether the window was maximized when last closed.
-    #[serde(rename = "window-maximized")]
-    window_maximized: bool,
-
-    /// Last window position, in logical pixels. `(-1, -1)` means "let the OS
-    /// decide"; it is run through the off-screen check on startup anyway.
-    #[serde(rename = "window-position")]
-    window_position: WindowPosition,
+    window: WindowConfig,
 
     /// Which site to open on start (a [`Platform::id`]); follows the site
     /// last used. Kept as a string so a value this build does not know
-    /// falls back to YouTube instead of making the whole file invalid.
-    platform: String,
+    /// falls back to the first site instead of making the whole file
+    /// invalid.
+    site: String,
 
     options: Options,
 
     shortcuts: ShortcutsConfig,
 
+    /// Each site's state, by id. Sites this build does not know are kept.
+    /// A `BTreeMap` is a dict kept sorted by key, so the file is stable.
+    sites: BTreeMap<String, SiteState>,
+
     youtube: YouTubeConfig,
 
     twitch: TwitchConfig,
-
-    kick: SiteConfig,
-
-    rumble: SiteConfig,
-
-    pluto: SiteConfig,
-
-    pandora: SiteConfig,
-
-    iheartradio: SiteConfig,
-
-    seeburg: SiteConfig,
 
     jellyfin: JellyfinConfig,
 
@@ -109,25 +117,57 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            window_size: WindowSize::default(),
-            window_maximized: false,
-            window_position: WindowPosition::default(),
-            platform: Platform::YouTube.id().to_owned(),
+            version: VERSION,
+            window: WindowConfig::default(),
+            site: Platform::ALL[0].id().to_owned(),
             options: Options::default(),
             shortcuts: ShortcutsConfig::default(),
+            // An entry per site, so a new file shows what can be set.
+            sites: Platform::ALL
+                .iter()
+                .map(|p| (p.id().to_owned(), SiteState::default()))
+                .collect(),
             youtube: YouTubeConfig::default(),
             twitch: TwitchConfig::default(),
-            kick: SiteConfig::default(),
-            rumble: SiteConfig::default(),
-            pluto: SiteConfig::default(),
-            pandora: SiteConfig::default(),
-            iheartradio: SiteConfig::default(),
-            seeburg: SiteConfig::default(),
             jellyfin: JellyfinConfig::default(),
             filter_lists: FilterListsConfig::default(),
             extra: Map::new(),
         }
     }
+}
+
+/// `window` section: where the main window was.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowConfig {
+    /// Last non-maximized size, in logical pixels.
+    size: WindowSize,
+
+    /// Last position, in logical pixels. `(-1, -1)` means "let the OS
+    /// decide"; it is run through the off-screen check on startup anyway.
+    position: WindowPosition,
+
+    /// Whether the window was maximized when last closed.
+    maximized: bool,
+
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+/// A site's entry in `sites`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SiteState {
+    /// URL of the last thing watched or heard, used by
+    /// `options.resumeOnStart`. Updated automatically.
+    last_url: String,
+
+    /// Left out of the menu bar and the tray (Settings → Sites). Applied at
+    /// the next start.
+    hidden: bool,
+
+    #[serde(flatten)]
+    extra: Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -204,10 +244,6 @@ pub struct Options {
     /// here. Clamped to [`ZOOM_RANGE`] on load.
     pub zoom_factor: f64,
 
-    /// Sites left out of the menu bar and the tray (their ids, e.g.
-    /// `"kick"`), set under Settings → Sites. Applied at the next start.
-    pub hidden_sites: Vec<String>,
-
     /// Playback-speed keys and overlay on every site's videos (see
     /// src/platform/speed_controller.js), switched under Settings. Applied
     /// at the next start.
@@ -235,7 +271,6 @@ impl Default for Options {
             override_user_agent: false,
             custom_window_title: None,
             zoom_factor: 1.0,
-            hidden_sites: Vec::new(),
             speed_controller: true,
             keep_playing_across_sites: true,
             extra: Map::new(),
@@ -269,10 +304,6 @@ impl Default for ShortcutsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct YouTubeConfig {
-    /// URL of the last video that started playing, used by
-    /// `options.resumeOnStart`. Updated automatically.
-    pub last_url: String,
-
     /// Strip ads from YouTube's player data (src/platform/youtube/adblock.js).
     /// On by default. YouTube changes its player often, so if videos stop
     /// loading, try setting this to `false`.
@@ -295,7 +326,6 @@ pub struct YouTubeConfig {
 impl Default for YouTubeConfig {
     fn default() -> Self {
         Self {
-            last_url: String::new(),
             adblock: true,
             improved_tube: true,
             sponsor_block: true,
@@ -308,10 +338,6 @@ impl Default for YouTubeConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TwitchConfig {
-    /// URL of the last stream / video watched, used by
-    /// `options.resumeOnStart`. Updated automatically.
-    pub last_url: String,
-
     /// The ad blocker (src/twitch_adblock), with all of its tunables.
     pub adblock: crate::twitch_adblock::Options,
 
@@ -319,19 +345,6 @@ pub struct TwitchConfig {
     /// src/betterttv.rs). Off by default, as switching it on downloads it.
     /// Its own settings are in Twitch's chat settings, under "BetterTTV".
     pub better_ttv: bool,
-
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// A site section with nothing to set but its resume URL: `kick`, `rumble`,
-/// `pluto`, `pandora`, `iheartradio`, `seeburg`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SiteConfig {
-    /// URL of the last stream / video watched, used by
-    /// `options.resumeOnStart`. Updated automatically.
-    pub last_url: String,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -345,10 +358,6 @@ pub struct JellyfinConfig {
     /// opened (home network first, then for example Tailscale). Set on the
     /// app's Jellyfin setup page.
     pub servers: Vec<String>,
-
-    /// URL of the last item played, used by `options.resumeOnStart`. Opened
-    /// through whichever address answers. Updated automatically.
-    pub last_url: String,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -431,6 +440,75 @@ fn migrate_dir(base: &Path) -> Option<io::Result<PathBuf>> {
     Some(fs::rename(&legacy, &current).map(|()| current))
 }
 
+/// Convert a version 1 config (StreamForge 1.x) to version 2, in place.
+///
+/// * `window-size`, `window-position` and `window-maximized` move into
+///   `window` as `size`, `position` and `maximized`.
+/// * `platform` becomes `site`.
+/// * Each site section's `lastUrl` and `options.hiddenSites` move into
+///   `sites.<id>` as `lastUrl` and `hidden`. The sections that held only
+///   that (`kick`, `rumble`, ...) go, any other keys in them moving along;
+///   `youtube`, `twitch` and `jellyfin` keep their other settings.
+///
+/// Everything else is left as it is.
+///
+/// # Arguments
+///
+/// * `root` - The file's top-level object.
+fn migrate_v1(root: &mut Map<String, Value>) {
+    let mut window = Map::new();
+    for (old, new) in [
+        ("window-size", "size"),
+        ("window-position", "position"),
+        ("window-maximized", "maximized"),
+    ] {
+        if let Some(value) = root.remove(old) {
+            window.insert(new.to_owned(), value);
+        }
+    }
+    root.insert("window".to_owned(), Value::Object(window));
+    if let Some(platform) = root.remove("platform") {
+        root.insert("site".to_owned(), platform);
+    }
+
+    // Each site's entry is created on first use by `entry(..).or_default()`,
+    // like `sites.setdefault(id, {})` in Python.
+    let mut sites: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
+    let hidden = root
+        .get_mut("options")
+        .and_then(Value::as_object_mut)
+        .and_then(|options| options.remove("hiddenSites"));
+    if let Some(Value::Array(ids)) = hidden {
+        for id in ids.iter().filter_map(Value::as_str) {
+            sites
+                .entry(id.to_ascii_lowercase())
+                .or_default()
+                .insert("hidden".to_owned(), Value::Bool(true));
+        }
+    }
+    for id in V1_SITE_SECTIONS {
+        if V1_FEATURE_SECTIONS.contains(&id) {
+            let Some(Value::Object(section)) = root.get_mut(id) else {
+                continue;
+            };
+            if let Some(url) = section.remove("lastUrl") {
+                sites
+                    .entry(id.to_owned())
+                    .or_default()
+                    .insert("lastUrl".to_owned(), url);
+            }
+        } else if let Some(Value::Object(section)) = root.remove(id) {
+            sites.entry(id.to_owned()).or_default().extend(section);
+        }
+    }
+    let sites = sites
+        .into_iter()
+        .map(|(id, site)| (id, Value::Object(site)))
+        .collect();
+    root.insert("sites".to_owned(), Value::Object(sites));
+    root.insert("version".to_owned(), Value::from(VERSION));
+}
+
 impl Config {
     /// `%APPDATA%\streamforge\config.json` on Windows
     /// (`~/.config/streamforge/config.json` on Linux).
@@ -451,6 +529,9 @@ impl Config {
     ///
     /// A corrupt file is **not** silently overwritten: it is renamed to
     /// `config.json.bak` so hand edits are not lost, and defaults are used.
+    /// A file in an older layout is converted (see `Config::parse`), and
+    /// the original is copied to `config.v<version>.json` beside it, once,
+    /// before the converted config is ever saved over it.
     ///
     /// # Arguments
     ///
@@ -461,8 +542,31 @@ impl Config {
     /// The config; never fails (problems are logged).
     pub fn load_from(path: &Path) -> Self {
         match fs::read_to_string(path) {
-            Ok(text) => match serde_json::from_str(&text) {
-                Ok(cfg) => cfg,
+            Ok(text) => match Self::parse(&text) {
+                Ok((cfg, None)) => cfg,
+                Ok((cfg, Some(old))) => {
+                    let backup = path.with_file_name(format!("config.v{old}.json"));
+                    // `create_new` refuses to overwrite: the first original
+                    // is the one worth keeping.
+                    let kept = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&backup)
+                        .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
+                    match kept {
+                        Ok(()) => log::info!(
+                            target: "config",
+                            "converted the version {old} config; the original is {}",
+                            backup.display()
+                        ),
+                        Err(err) => log::warn!(
+                            target: "config",
+                            "converted the version {old} config; could not copy it to {}: {err}",
+                            backup.display()
+                        ),
+                    }
+                    cfg
+                }
                 Err(err) => {
                     log::warn!(
                         target: "config", "{} is invalid ({err}); using defaults",
@@ -481,6 +585,46 @@ impl Config {
                 Self::default()
             }
         }
+    }
+
+    /// Read a config file's text, converting an older layout.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The file's contents.
+    ///
+    /// # Returns
+    ///
+    /// The config, and the version it was converted from, if it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the JSON error if the text is not a valid config.
+    fn parse(text: &str) -> serde_json::Result<(Self, Option<u64>)> {
+        let mut value: Value = serde_json::from_str(text)?;
+        // Converted as untyped JSON (like a Python dict), before the typed
+        // read. A non-object is left to fail in `from_value` below.
+        let converted = match value.as_object_mut() {
+            Some(root) => {
+                let version = root.get("version").and_then(Value::as_u64).unwrap_or(1);
+                if version < VERSION {
+                    // Version 1 is the only older layout.
+                    migrate_v1(root);
+                    Some(version)
+                } else {
+                    if version > VERSION {
+                        log::warn!(
+                            target: "config",
+                            "config is version {version}, from a newer StreamForge; \
+                             settings this one does not know are kept as they are"
+                        );
+                    }
+                    None
+                }
+            }
+            None => None,
+        };
+        Ok((serde_json::from_value(value)?, converted))
     }
 
     /// Write the config to [`Config::path`]; see [`Config::save_to`].
@@ -515,14 +659,14 @@ impl Config {
     /// The platform to start on. An unknown or hidden one falls back to the
     /// first site shown in the menu bar.
     pub fn platform(&self) -> Platform {
-        match Platform::from_id(&self.platform) {
+        match Platform::from_id(&self.site) {
             Some(platform) if self.is_site_visible(platform) => platform,
             found => {
                 let first = self.visible_sites()[0];
                 if found.is_none() {
                     log::warn!(
-                        target: "config", "unknown platform {:?}; using {}",
-                        self.platform, first.display_name()
+                        target: "config", "unknown site {:?}; using {}",
+                        self.site, first.display_name()
                     );
                 }
                 first
@@ -537,10 +681,9 @@ impl Config {
     /// * `platform` - The site to ask about.
     pub fn is_site_visible(&self, platform: Platform) -> bool {
         !self
-            .options
-            .hidden_sites
-            .iter()
-            .any(|id| id.eq_ignore_ascii_case(platform.id()))
+            .sites
+            .get(platform.id())
+            .is_some_and(|site| site.hidden)
     }
 
     /// The sites shown in the menu bar and the tray, in menu order. Never
@@ -573,21 +716,21 @@ impl Config {
         if visible == self.is_site_visible(platform) {
             return false;
         }
-        let hidden = &mut self.options.hidden_sites;
-        if visible {
-            hidden.retain(|id| !id.eq_ignore_ascii_case(platform.id()));
-            return true;
-        }
-        if self.visible_sites().len() <= 1 {
+        if !visible && self.visible_sites().len() <= 1 {
             return false;
         }
-        self.options.hidden_sites.push(platform.id().to_owned());
+        self.site_state(platform).hidden = !visible;
         true
+    }
+
+    /// `platform`'s entry in `sites`, created if missing.
+    fn site_state(&mut self, platform: Platform) -> &mut SiteState {
+        self.sites.entry(platform.id().to_owned()).or_default()
     }
 
     /// Last non-maximized window size, in logical pixels.
     pub fn window_size(&self) -> WindowSize {
-        self.window_size
+        self.window.size
     }
 
     /// Remember the window size (while not maximized).
@@ -596,12 +739,12 @@ impl Config {
     ///
     /// * `size` - The size, in logical pixels.
     pub fn set_window_size(&mut self, size: WindowSize) {
-        self.window_size = size;
+        self.window.size = size;
     }
 
     /// Whether the window was maximized when last closed.
     pub fn window_maximized(&self) -> bool {
-        self.window_maximized
+        self.window.maximized
     }
 
     /// Remember whether the window is maximized.
@@ -614,14 +757,14 @@ impl Config {
     ///
     /// `true` if this changed the stored value.
     pub fn set_window_maximized(&mut self, maximized: bool) -> bool {
-        let changed = self.window_maximized != maximized;
-        self.window_maximized = maximized;
+        let changed = self.window.maximized != maximized;
+        self.window.maximized = maximized;
         changed
     }
 
     /// Last window position, in logical pixels; `(-1, -1)` = "OS decides".
     pub fn window_position(&self) -> WindowPosition {
-        self.window_position
+        self.window.position
     }
 
     /// Remember the window position.
@@ -630,7 +773,7 @@ impl Config {
     ///
     /// * `position` - The position, in logical pixels.
     pub fn set_window_position(&mut self, position: WindowPosition) {
-        self.window_position = position;
+        self.window.position = position;
     }
 
     /// Remember the site in use, for the next start.
@@ -643,9 +786,9 @@ impl Config {
     ///
     /// `true` if this changed the stored value.
     pub fn set_platform(&mut self, platform: Platform) -> bool {
-        let changed = self.platform != platform.id();
+        let changed = self.site != platform.id();
         if changed {
-            platform.id().clone_into(&mut self.platform);
+            platform.id().clone_into(&mut self.site);
         }
         changed
     }
@@ -803,17 +946,9 @@ impl Config {
     ///
     /// * `platform` - Whose URL.
     pub fn last_url(&self, platform: Platform) -> &str {
-        match platform {
-            Platform::YouTube => &self.youtube.last_url,
-            Platform::Twitch => &self.twitch.last_url,
-            Platform::Kick => &self.kick.last_url,
-            Platform::Rumble => &self.rumble.last_url,
-            Platform::Pluto => &self.pluto.last_url,
-            Platform::Pandora => &self.pandora.last_url,
-            Platform::IHeartRadio => &self.iheartradio.last_url,
-            Platform::Seeburg => &self.seeburg.last_url,
-            Platform::Jellyfin => &self.jellyfin.last_url,
-        }
+        self.sites
+            .get(platform.id())
+            .map_or("", |site| site.last_url.as_str())
     }
 
     /// Remember what `platform` is playing, for `options.resumeOnStart`.
@@ -827,20 +962,9 @@ impl Config {
     ///
     /// `true` if this changed the stored value.
     pub fn set_last_url(&mut self, platform: Platform, url: &str) -> bool {
-        let last = match platform {
-            Platform::YouTube => &mut self.youtube.last_url,
-            Platform::Twitch => &mut self.twitch.last_url,
-            Platform::Kick => &mut self.kick.last_url,
-            Platform::Rumble => &mut self.rumble.last_url,
-            Platform::Pluto => &mut self.pluto.last_url,
-            Platform::Pandora => &mut self.pandora.last_url,
-            Platform::IHeartRadio => &mut self.iheartradio.last_url,
-            Platform::Seeburg => &mut self.seeburg.last_url,
-            Platform::Jellyfin => &mut self.jellyfin.last_url,
-        };
-        let changed = !url.is_empty() && last != url;
+        let changed = !url.is_empty() && self.last_url(platform) != url;
         if changed {
-            url.clone_into(last);
+            url.clone_into(&mut self.site_state(platform).last_url);
         }
         changed
     }
@@ -935,8 +1059,11 @@ mod tests {
     #[test]
     fn defaults() {
         let json = serde_json::to_value(Config::default()).unwrap();
-        assert_eq!(json["window-size"]["width"], 1280.0);
-        assert_eq!(json["platform"], "youtube");
+        assert_eq!(json["version"], VERSION);
+        assert_eq!(json["window"]["size"]["width"], 1280.0);
+        assert_eq!(json["site"], "youtube");
+        assert_eq!(json["sites"]["kick"]["lastUrl"], "");
+        assert_eq!(json["sites"]["kick"]["hidden"], false);
         assert_eq!(json["options"]["tray"], true);
         assert_eq!(json["options"]["closeToTray"], false);
         assert_eq!(json["shortcuts"]["mediaKeys"], true);
@@ -980,9 +1107,9 @@ mod tests {
 
     #[test]
     fn unknown_platform_falls_back() {
-        let cfg: Config = serde_json::from_str(r#"{ "platform": "dailymotion" }"#).unwrap();
-        assert_eq!(cfg.platform(), Platform::YouTube);
-        assert_eq!(cfg.platform, "dailymotion"); // kept as-is for a newer build
+        let cfg: Config = serde_json::from_str(r#"{ "site": "dailymotion" }"#).unwrap();
+        assert_eq!(cfg.platform(), Platform::Youtube);
+        assert_eq!(cfg.site, "dailymotion"); // kept as-is for a newer build
     }
 
     #[test]
@@ -1010,7 +1137,7 @@ mod tests {
         assert!(!cfg.visible_sites().contains(&Platform::Kick));
         assert_eq!(cfg.visible_sites().len(), Platform::ALL.len() - 1);
         let json = serde_json::to_value(&cfg).expect("serialises");
-        assert_eq!(json["options"]["hiddenSites"][0], "kick");
+        assert_eq!(json["sites"]["kick"]["hidden"], true);
 
         assert!(cfg.set_site_visible(Platform::Kick, true));
         assert_eq!(cfg.visible_sites(), Platform::ALL);
@@ -1031,10 +1158,10 @@ mod tests {
     #[test]
     fn a_hidden_start_site_falls_back_to_the_first_shown() {
         let mut cfg = Config {
-            platform: "youtube".into(),
+            site: "youtube".into(),
             ..Config::default()
         };
-        cfg.set_site_visible(Platform::YouTube, false);
+        cfg.set_site_visible(Platform::Youtube, false);
 
         assert_eq!(cfg.platform(), Platform::Twitch);
         assert_eq!(cfg.start_url(), Platform::Twitch.home_url());
@@ -1058,7 +1185,7 @@ mod tests {
     #[test]
     fn jellyfin_starts_on_the_connect_page() {
         let mut cfg = Config {
-            platform: "jellyfin".into(),
+            site: "jellyfin".into(),
             ..Config::default()
         };
         cfg.options.resume_on_start = true;
@@ -1084,7 +1211,7 @@ mod tests {
                 "https://www.pandora.com/station/play/123",
             ),
             (
-                Platform::IHeartRadio,
+                Platform::Iheartradio,
                 "https://www.iheart.com/live/z100-1469/",
             ),
             (Platform::Seeburg, "https://seeburg1000.com/player/"),
@@ -1096,7 +1223,7 @@ mod tests {
         ];
         for (platform, own_url) in cases {
             let mut cfg = Config {
-                platform: platform.id().into(),
+                site: platform.id().into(),
                 ..Config::default()
             };
             cfg.options.resume_on_start = true;
@@ -1126,18 +1253,18 @@ mod tests {
     #[test]
     fn start_url_resumes_only_youtube_urls() {
         let mut cfg = Config::default();
-        cfg.youtube.last_url = "https://www.youtube.com/watch?v=abc".into();
+        cfg.set_last_url(Platform::Youtube, "https://www.youtube.com/watch?v=abc");
         assert_eq!(cfg.start_url(), "https://www.youtube.com/");
         cfg.options.resume_on_start = true;
         assert_eq!(cfg.start_url(), "https://www.youtube.com/watch?v=abc");
-        cfg.youtube.last_url = "https://evil.example/".into();
+        cfg.set_last_url(Platform::Youtube, "https://evil.example/");
         assert_eq!(cfg.start_url(), "https://www.youtube.com/");
     }
 
     #[test]
     fn start_url_follows_platform() {
         let mut cfg = Config {
-            platform: "twitch".into(),
+            site: "twitch".into(),
             ..Config::default()
         };
         assert_eq!(cfg.start_url(), "https://www.twitch.tv/");
@@ -1176,7 +1303,7 @@ mod tests {
 
         let loaded = Config::load_from(&path);
 
-        assert_eq!(loaded.platform(), Platform::YouTube);
+        assert_eq!(loaded.platform(), Platform::Youtube);
         assert!(!path.exists());
         assert_eq!(
             fs::read_to_string(path.with_extension("json.bak")).expect("bak"),
@@ -1191,7 +1318,7 @@ mod tests {
 
         let loaded = Config::load_from(&base.join("config.json"));
 
-        assert_eq!(loaded.platform(), Platform::YouTube);
+        assert_eq!(loaded.platform(), Platform::Youtube);
         fs::remove_dir_all(&base).expect("clean up");
     }
 
@@ -1199,7 +1326,7 @@ mod tests {
     fn setters_report_whether_anything_changed() {
         let mut cfg = Config::default();
 
-        assert!(!cfg.set_platform(Platform::YouTube));
+        assert!(!cfg.set_platform(Platform::Youtube));
         assert!(cfg.set_platform(Platform::Twitch));
         assert!(cfg.set_window_maximized(true));
         assert!(!cfg.set_window_maximized(true));
@@ -1213,12 +1340,127 @@ mod tests {
         let mut cfg = Config::default();
         let url = "https://www.youtube.com/watch?v=abc";
 
-        let first = cfg.set_last_url(Platform::YouTube, url);
-        let again = cfg.set_last_url(Platform::YouTube, url);
-        let empty = cfg.set_last_url(Platform::YouTube, "");
+        let first = cfg.set_last_url(Platform::Youtube, url);
+        let again = cfg.set_last_url(Platform::Youtube, url);
+        let empty = cfg.set_last_url(Platform::Youtube, "");
 
         assert_eq!((first, again, empty), (true, false, false));
-        assert_eq!(cfg.last_url(Platform::YouTube), url);
+        assert_eq!(cfg.last_url(Platform::Youtube), url);
         assert_eq!(cfg.last_url(Platform::Twitch), "");
+    }
+
+    /// A 1.10.0 config.json with every kind of setting in it.
+    const V1_FILE: &str = r#"{
+        "window-size": { "width": 1600.0, "height": 900.0 },
+        "window-maximized": true,
+        "window-position": { "x": 10.0, "y": 20.0 },
+        "platform": "kick",
+        "options": { "tray": false, "hiddenSites": ["Rumble", "seeburg"], "zoomFactor": 1.5 },
+        "youtube": { "lastUrl": "https://www.youtube.com/watch?v=abc", "adblock": false },
+        "twitch": { "lastUrl": "https://www.twitch.tv/x", "betterTtv": true },
+        "kick": { "lastUrl": "https://kick.com/y", "handEdited": 1 },
+        "pluto": { "lastUrl": "" },
+        "jellyfin": { "servers": ["http://192.168.1.20:8096"], "lastUrl": "http://192.168.1.20:8096/web/" },
+        "filterLists": { "enabled": false },
+        "future": [1]
+    }"#;
+
+    #[test]
+    fn a_version_1_file_is_converted() {
+        let (cfg, converted) = Config::parse(V1_FILE).expect("valid config");
+
+        assert_eq!(converted, Some(1));
+        assert_eq!(cfg.version, VERSION);
+        assert_eq!(
+            cfg.window_size(),
+            WindowSize {
+                width: 1600.0,
+                height: 900.0
+            }
+        );
+        assert!(cfg.window_maximized());
+        assert_eq!(cfg.window_position(), WindowPosition { x: 10.0, y: 20.0 });
+        assert_eq!(cfg.platform(), Platform::Kick);
+        assert!(!cfg.options().tray);
+        assert_eq!(cfg.zoom(), 1.5);
+        assert!(!cfg.is_site_visible(Platform::Rumble));
+        assert!(!cfg.is_site_visible(Platform::Seeburg));
+        assert!(cfg.is_site_visible(Platform::Kick));
+        assert_eq!(
+            cfg.last_url(Platform::Youtube),
+            "https://www.youtube.com/watch?v=abc"
+        );
+        assert_eq!(cfg.last_url(Platform::Twitch), "https://www.twitch.tv/x");
+        assert_eq!(cfg.last_url(Platform::Kick), "https://kick.com/y");
+        assert_eq!(
+            cfg.last_url(Platform::Jellyfin),
+            "http://192.168.1.20:8096/web/"
+        );
+        assert!(!cfg.youtube().adblock);
+        assert!(cfg.twitch().better_ttv);
+        assert_eq!(cfg.jellyfin_servers().len(), 1);
+        assert!(!cfg.filter_lists().enabled);
+    }
+
+    #[test]
+    fn conversion_keeps_unknown_keys_and_drops_the_old_ones() {
+        let (cfg, _) = Config::parse(V1_FILE).expect("valid config");
+
+        let json = serde_json::to_value(&cfg).expect("serialises");
+
+        assert_eq!(json["future"][0], 1);
+        assert_eq!(json["sites"]["kick"]["handEdited"], 1);
+        for old in [
+            "window-size",
+            "window-maximized",
+            "window-position",
+            "platform",
+            "kick",
+            "pluto",
+        ] {
+            assert!(json.get(old).is_none(), "{old} is still there");
+        }
+        assert!(json["options"].get("hiddenSites").is_none());
+        assert!(json["youtube"].get("lastUrl").is_none());
+        assert!(json["jellyfin"].get("lastUrl").is_none());
+    }
+
+    #[test]
+    fn a_current_or_newer_file_is_read_as_it_is() {
+        let current = r#"{ "version": 2, "site": "twitch", "platform": "kick" }"#;
+        let newer = r#"{ "version": 3, "site": "twitch", "sites": { "x": { "y": 1 } } }"#;
+
+        let (cfg, converted) = Config::parse(current).expect("valid config");
+        let (newer_cfg, newer_converted) = Config::parse(newer).expect("valid config");
+
+        assert_eq!((converted, cfg.platform()), (None, Platform::Twitch));
+        assert_eq!(newer_converted, None);
+        let json = serde_json::to_value(&newer_cfg).expect("serialises");
+        assert_eq!(json["version"], 3);
+        assert_eq!(json["sites"]["x"]["y"], 1);
+    }
+
+    #[test]
+    fn loading_a_version_1_file_keeps_the_original_once() {
+        let base = temp_base("v1_backup");
+        let path = base.join("config.json");
+        let backup = base.join("config.v1.json");
+        fs::write(&path, V1_FILE).expect("write");
+
+        let cfg = Config::load_from(&path);
+        fs::write(&path, "{}").expect("write");
+        Config::load_from(&path);
+
+        assert_eq!(cfg.platform(), Platform::Kick);
+        assert_eq!(fs::read_to_string(&backup).expect("backup"), V1_FILE);
+        fs::remove_dir_all(&base).expect("clean up");
+    }
+
+    #[test]
+    fn a_site_added_later_starts_with_nothing_stored() {
+        let cfg: Config = serde_json::from_str(r#"{ "sites": {} }"#).expect("valid config");
+
+        assert_eq!(cfg.last_url(Platform::Pluto), "");
+        assert!(cfg.is_site_visible(Platform::Pluto));
     }
 }

@@ -152,7 +152,13 @@ changes are overwritten when the app saves on exit.
 
 ```jsonc
 {
-  "platform": "youtube",             // site to open on start; follows the last one used
+  "version": 2,                      // the file's layout; leave it alone
+  "window": {                        // where the window was; updated automatically
+    "size": { "width": 1280, "height": 760 },
+    "position": { "x": -1, "y": -1 },
+    "maximized": false
+  },
+  "site": "youtube",                 // site to open on start; follows the last one used
   "options": {
     "tray": true,                    // tray icon with playback controls
     "closeToTray": false,            // true = X hides to tray, video keeps playing
@@ -165,19 +171,24 @@ changes are overwritten when the app saves on exit.
     "overrideUserAgent": false,      // try this if Google sign-in refuses the app
     "customWindowTitle": "My Player",// optional; default follows the page title
     "zoomFactor": 1.0,
-    "hiddenSites": ["kick"],         // left out of the menu bar and tray (Settings → Sites)
     "speedController": true,         // playback-speed keys and overlay (applied at restart)
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
   },
   "shortcuts": { "mediaKeys": true },
+  "sites": {                         // one entry per site, by id
+    "kick": {
+      "lastUrl": "https://kick.com/somechannel",  // reopened by resumeOnStart; updated automatically
+      "hidden": false                // left out of the menu bar and tray (Settings → Sites)
+    }
+    // ...and "youtube", "twitch", "rumble", "pluto", "jellyfin", "pandora",
+    // "iheartradio", "seeburg"
+  },
   "youtube": {
-    "lastUrl": "https://www.youtube.com/watch?v=...",  // updated automatically
     "adblock": true,                 // strip ads from YouTube's player data
     "improvedTube": true,            // run the bundled ImprovedTube extension
     "sponsorBlock": true             // run the bundled SponsorBlock extension
   },
   "twitch": {
-    "lastUrl": "https://www.twitch.tv/somechannel",    // updated automatically
     "adblock": {
       "enabled": true,                                  // also: menu bar → Settings
       "backupPlayerTypes": ["embed", "popout", "autoplay"],
@@ -190,22 +201,11 @@ changes are overwritten when the app saves on exit.
     },
     "betterTtv": false                 // download and run BetterTTV (menu bar → Settings)
   },
-  "kick": {
-    "lastUrl": "https://kick.com/somechannel"         // updated automatically
-  },
-  "rumble": {
-    "lastUrl": "https://rumble.com/v....html"         // updated automatically
-  },
-  "pluto": { "lastUrl": "..." },        // updated automatically
-  "pandora": { "lastUrl": "..." },      // updated automatically
-  "iheartradio": { "lastUrl": "..." },  // updated automatically
-  "seeburg": { "lastUrl": "..." },      // updated automatically
   "jellyfin": {
     "servers": [                     // tried in this order; set on the app's Jellyfin page
       "http://192.168.1.20:8096",    // home network
       "http://100.64.0.7:8096"       // Tailscale
-    ],
-    "lastUrl": "..."                 // updated automatically
+    ]
   },
   "filterLists": {
     "enabled": true,                 // also: menu bar → Settings
@@ -218,6 +218,11 @@ changes are overwritten when the app saves on exit.
   }
 }
 ```
+
+StreamForge 2.0.0 changed the file's layout (version 2). A file from 1.x is
+converted when 2.0.0 first starts, and the original is kept beside it as
+`config.v1.json`; to go back to 1.x, quit and rename that copy to
+`config.json`.
 
 Login cookies, the WebView2 cache and the extensions' own settings live in
 `%LOCALAPPDATA%\streamforge\webview`.
@@ -447,7 +452,8 @@ config code never need to know which site is open.
 | File | Purpose |
 |---|---|
 | [src/main.rs](src/main.rs) | wiring, event loop, web view setup, link routing |
-| [src/platform/mod.rs](src/platform/mod.rs) | **the platform abstraction**: hosts, home URL, scripts per site |
+| [src/platform/sites.toml](src/platform/sites.toml) | **the site registry**: each site's id, name, home page, domains and scripts |
+| [src/platform/mod.rs](src/platform/mod.rs) | the platform abstraction built from it (build.rs generates the table) |
 | [src/platform/youtube/bridge.js](src/platform/youtube/bridge.js) | drives/observes YouTube's player |
 | [src/platform/youtube/adblock.js](src/platform/youtube/adblock.js) | "In player" ad blocking, on by default (from ai_youtube_music) |
 | [src/platform/twitch/bridge.js](src/platform/twitch/bridge.js) | drives/observes Twitch's player (live, past broadcasts, clips) |
@@ -465,9 +471,11 @@ config code never need to know which site is open.
 | [extensions/improvedtube/](extensions/improvedtube), [extensions/sponsorblock/](extensions/sponsorblock) | the extensions' files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
 
-To add another site, follow the steps at the top of
-[src/platform/mod.rs](src/platform/mod.rs). The menu bar and tray pick it
-up automatically.
+To add another site, write its `bridge.js` and add an entry to
+[src/platform/sites.toml](src/platform/sites.toml); no Rust change is
+needed (the steps are at the top of
+[src/platform/mod.rs](src/platform/mod.rs)). The menu bar, the tray and the
+config pick it up automatically.
 
 ## Known limitations
 

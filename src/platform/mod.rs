@@ -1,6 +1,12 @@
 //! The streaming sites this app can show, and everything that differs
 //! between them.
 //!
+//! The sites are data: src/platform/sites.toml lists each one's id, name,
+//! home page, domain, sign-in domains and scripts, and build.rs turns that
+//! file into the [`Platform`] enum and its table (included below). Rust
+//! code only names a site where the app has a feature of its own for it
+//! (YouTube's and Twitch's ad blocking, the Jellyfin pages).
+//!
 //! The rest of the app never talks to a site directly; it goes through two
 //! platform-neutral contracts:
 //!
@@ -15,84 +21,122 @@
 //!   `play-state`, `fullscreen`).
 //!
 //! ## Adding another site
-//! 1. Add it to [`Platform`] and [`Platform::ALL`], and fill in each `match`
-//!    below.
-//! 2. Write `src/platform/<site>/bridge.js` implementing the command names
-//!    above and posting the same messages. Return it from
-//!    [`Platform::init_scripts`].
-//! 3. Add a section to [`crate::config::Config`] for its settings and
-//!    resume URL, and handle it in [`crate::config::Config::last_url`] and
-//!    [`crate::config::Config::set_last_url`].
+//! 1. Write `src/platform/<site>/bridge.js` implementing the command names
+//!    above and posting the same messages, returning early on other hosts.
+//! 2. Add a `[[site]]` entry to src/platform/sites.toml.
 //!
-//! The menu bar and tray list every entry of [`Platform::ALL`] automatically.
+//! The menu bar, the tray and the config (its `sites` map) pick it up from
+//! there.
 //!
-//! Because every init script checks `location.hostname` before doing
-//! anything, the web view registers the scripts of **all** platforms at
-//! once (see `build_webview` in main.rs). Switching platform is then just a
+//! Because every script checks `location.hostname` before doing anything,
+//! the web view registers the scripts of **all** platforms at once (see
+//! `build_webview` in main.rs). Switching platform is then just a
 //! navigation; no web view rebuild is needed.
 
 use crate::config::Config;
 
-/// A streaming site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Platform {
-    YouTube,
-    Twitch,
-    Kick,
-    Rumble,
-    Pluto,
+// The generated `Platform` enum, `Platform::ALL` and the `SITES` table.
+// `include!` pastes the file's text here at compile time, as if written in
+// this file; `concat!` and `env!` build its path from the build folder.
+include!(concat!(env!("OUT_DIR"), "/sites.rs"));
+
+/// One site's entry in the generated table.
+#[derive(Debug)]
+struct Site {
+    id: &'static str,
+    name: &'static str,
+    place: Place,
+    /// Other domains whose pages may show in the app (signing in).
+    sign_in: &'static [&'static str],
+    /// The site does not keep the volume itself (see volume_memory.js).
+    forgets_volume: bool,
+    scripts: &'static [Script],
+}
+
+/// Where a site lives.
+#[derive(Debug)]
+enum Place {
+    /// A website: its home page and registrable domain.
+    Web {
+        home: &'static str,
+        domain: &'static str,
+    },
+    /// The user's own Jellyfin server, at the addresses entered on the
+    /// app's setup page (src/jellyfin).
     Jellyfin,
-    Pandora,
-    IHeartRadio,
-    Seeburg,
+}
+
+/// One of a site's page scripts.
+#[derive(Debug)]
+enum Script {
+    /// Always run (the source).
+    Always(&'static str),
+    /// Run while a setting is on (the setting, the source).
+    When(Setting, &'static str),
+    /// A script the app writes from the config.
+    Builtin(Builtin),
+}
+
+/// Settings a script can depend on (`when` in sites.toml).
+#[derive(Debug, Clone, Copy)]
+enum Setting {
+    /// `youtube.adblock`.
+    YoutubeAdblock,
+}
+
+impl Setting {
+    /// Whether the setting is on in `cfg`.
+    fn is_on(self, cfg: &Config) -> bool {
+        match self {
+            Setting::YoutubeAdblock => cfg.youtube().adblock,
+        }
+    }
+}
+
+/// Scripts the app writes (`builtin` in sites.toml).
+#[derive(Debug, Clone, Copy)]
+enum Builtin {
+    /// The Twitch ad blocker's page side, with the configured options.
+    TwitchAdblock,
+}
+
+impl Builtin {
+    /// The script's source for `cfg`.
+    fn source(self, cfg: &Config) -> String {
+        match self {
+            Builtin::TwitchAdblock => crate::twitch_adblock::page_script(&cfg.twitch().adblock),
+        }
+    }
 }
 
 impl Platform {
-    /// Every supported platform, in menu order.
-    pub const ALL: &[Platform] = &[
-        Platform::YouTube,
-        Platform::Twitch,
-        Platform::Kick,
-        Platform::Rumble,
-        Platform::Pluto,
-        Platform::Jellyfin,
-        Platform::Pandora,
-        Platform::IHeartRadio,
-        Platform::Seeburg,
-    ];
+    /// This site's entry in the table. `self as usize` is the variant's
+    /// position, which build.rs keeps equal to the entry's.
+    fn site(self) -> &'static Site {
+        &SITES[self as usize]
+    }
 
-    /// Stable id used in config.json (`"platform": "youtube"`). The music
-    /// sites' ids are also their keys in platform/music/bridge.js.
+    /// Stable id used in config.json (`"site": "youtube"`, the `sites`
+    /// map). The music sites' ids are also their keys in
+    /// platform/music/bridge.js.
     pub fn id(self) -> &'static str {
-        match self {
-            Platform::YouTube => "youtube",
-            Platform::Twitch => "twitch",
-            Platform::Kick => "kick",
-            Platform::Rumble => "rumble",
-            Platform::Pluto => "pluto",
-            Platform::Jellyfin => "jellyfin",
-            Platform::Pandora => "pandora",
-            Platform::IHeartRadio => "iheartradio",
-            Platform::Seeburg => "seeburg",
-        }
+        self.site().id
     }
 
     /// Human-readable name, for menus and the tray tooltip.
     pub fn display_name(self) -> &'static str {
-        match self {
-            Platform::YouTube => "YouTube",
-            Platform::Twitch => "Twitch",
-            Platform::Kick => "Kick",
-            Platform::Rumble => "Rumble",
-            Platform::Pluto => "Pluto TV",
-            Platform::Jellyfin => "Jellyfin",
-            Platform::Pandora => "Pandora",
-            Platform::IHeartRadio => "iHeartRadio",
-            Platform::Seeburg => "Seeburg 1000",
-        }
+        self.site().name
     }
 
-    /// Inverse of [`Platform::id`].
+    /// Inverse of [`Platform::id`], ignoring case.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - A site id, e.g. from config.json.
+    ///
+    /// # Returns
+    ///
+    /// The site, or `None` if this build does not know it.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL
             .iter()
@@ -102,19 +146,11 @@ impl Platform {
 
     /// The page shown when nothing else is requested.
     pub fn home_url(self) -> &'static str {
-        match self {
-            Platform::YouTube => "https://www.youtube.com/",
-            Platform::Twitch => "https://www.twitch.tv/",
-            Platform::Kick => "https://kick.com/",
-            Platform::Rumble => "https://rumble.com/",
-            // Live TV: the guide, which starts the featured channel.
-            Platform::Pluto => "https://pluto.tv/us/watch/live-tv/",
+        match self.site().place {
+            Place::Web { home, .. } => home,
             // The app's own page, which connects to the first server that
             // answers (see src/jellyfin).
-            Platform::Jellyfin => crate::jellyfin::CONNECT_URL,
-            Platform::Pandora => "https://www.pandora.com/",
-            Platform::IHeartRadio => "https://www.iheart.com/",
-            Platform::Seeburg => "https://seeburg1000.com/player/",
+            Place::Jellyfin => crate::jellyfin::CONNECT_URL,
         }
     }
 
@@ -126,104 +162,63 @@ impl Platform {
     /// The domain, or `None` for Jellyfin, which lives at whichever
     /// addresses the user entered (see [`crate::jellyfin`]).
     pub fn domain(self) -> Option<&'static str> {
-        match self {
-            Platform::YouTube => Some("youtube.com"),
-            // www.twitch.tv, m.twitch.tv, clips.twitch.tv, and the sign-in
-            // pages id.twitch.tv / passport.twitch.tv.
-            Platform::Twitch => Some("twitch.tv"),
-            // kick.com, and its player and sign-in pages on the same host.
-            Platform::Kick => Some("kick.com"),
-            Platform::Rumble => Some("rumble.com"),
-            Platform::Pluto => Some("pluto.tv"),
-            Platform::Jellyfin => None,
-            Platform::Pandora => Some("pandora.com"),
-            Platform::IHeartRadio => Some("iheart.com"),
-            Platform::Seeburg => Some("seeburg1000.com"),
+        match self.site().place {
+            Place::Web { domain, .. } => Some(domain),
+            Place::Jellyfin => None,
         }
     }
 
     /// True if pages on `host` run this platform's bridge.js, so their IPC
     /// messages can be trusted. Deliberately narrow: other sites' sign-in
     /// pages and ads are excluded.
+    ///
+    /// # Arguments
+    ///
+    /// * `host` - A page's host name.
     pub fn owns_host(self, host: &str) -> bool {
-        match self.domain() {
-            Some(domain) => is_domain_or_subdomain(host, domain),
-            None => crate::jellyfin::is_server_host(host),
+        match self.site().place {
+            Place::Web { domain, .. } => is_domain_or_subdomain(host, domain),
+            Place::Jellyfin => crate::jellyfin::is_server_host(host),
         }
     }
 
     /// True if a top-level navigation to `host` should stay inside the app.
-    /// Wider than [`Platform::owns_host`] because signing in visits other
-    /// sites. Everything else opens in the default browser.
+    /// Wider than [`Platform::owns_host`] because signing in may visit other
+    /// sites (`sign_in` in sites.toml). Everything else opens in the default
+    /// browser.
+    ///
+    /// # Arguments
+    ///
+    /// * `host` - The link's host name.
     pub fn allows_navigation(self, host: &str) -> bool {
-        if self.owns_host(host) {
-            return true;
-        }
-        match self {
-            // youtu.be short links, plus Google sign-in, which hops between
-            // accounts.google.com, accounts.youtube.com and sometimes a
-            // country domain such as www.google.co.uk.
-            Platform::YouTube => is_domain_or_subdomain(host, "youtu.be") || is_google_domain(host),
-            // These sign in on their own domain (covered above).
-            Platform::Twitch
-            | Platform::Kick
-            | Platform::Rumble
-            | Platform::Pluto
-            | Platform::Jellyfin
-            | Platform::Pandora
-            | Platform::IHeartRadio
-            | Platform::Seeburg => false,
-        }
-    }
-
-    /// Whether the site remembers the volume between videos and visits by
-    /// itself. Those that do not get volume_memory.js. Checked in the app
-    /// on 2026-12-04: Kick starts every video at 50 % and Pluto TV at its
-    /// own default, with nothing stored; the others keep a volume setting
-    /// of their own (Pandora and Seeburg 1000 could not be checked, and are
-    /// left alone rather than risk fighting their players).
-    pub fn keeps_volume(self) -> bool {
-        match self {
-            Platform::Kick | Platform::Pluto => false,
-            Platform::YouTube
-            | Platform::Twitch
-            | Platform::Rumble
-            | Platform::Jellyfin
-            | Platform::Pandora
-            | Platform::IHeartRadio
-            | Platform::Seeburg => true,
-        }
+        self.owns_host(host)
+            || self.site().sign_in.iter().any(|&domain| {
+                // `strip_suffix` returns `Some(rest)` when the text ends
+                // with the suffix, like Python's `removesuffix` but telling
+                // you whether it matched.
+                match domain.strip_suffix(".*") {
+                    Some(name) => is_country_domain(host, name),
+                    None => is_domain_or_subdomain(host, domain),
+                }
+            })
     }
 
     /// Scripts injected into every document before the page's own scripts.
-    /// Each one must return early on hosts it is not meant for.
+    /// Each one returns early on hosts it is not meant for.
+    ///
+    /// # Arguments
+    ///
+    /// * `cfg` - Decides the scripts that depend on a setting.
     pub fn init_scripts(self, cfg: &Config) -> Vec<String> {
-        match self {
-            Platform::YouTube => {
-                let mut scripts = Vec::new();
-                // Ad pruning goes first so it is in place before YouTube's
-                // scripts parse any player data.
-                if cfg.youtube().adblock {
-                    scripts.push(include_str!("youtube/adblock.js").to_owned());
-                }
-                scripts.push(include_str!("youtube/bridge.js").to_owned());
-                scripts
-            }
-            Platform::Twitch => vec![
-                // Always registered, even when ad blocking is off at start,
-                // so it can be switched on from the menu without a restart.
-                crate::twitch_adblock::page_script(&cfg.twitch().adblock),
-                include_str!("twitch/bridge.js").to_owned(),
-            ],
-            Platform::Kick => vec![include_str!("kick/bridge.js").to_owned()],
-            Platform::Rumble => vec![include_str!("rumble/bridge.js").to_owned()],
-            Platform::Pluto => vec![include_str!("pluto/bridge.js").to_owned()],
-            Platform::Jellyfin => vec![include_str!("jellyfin/bridge.js").to_owned()],
-            // One shared script, told which site's selectors to use.
-            Platform::Pandora | Platform::IHeartRadio | Platform::Seeburg => {
-                vec![include_str!("music/bridge.js").replacen("__SITE_ID__", self.id(), 1)]
-            }
-        }
+        self.site()
+            .scripts
+            .iter()
+            .filter_map(|script| match *script {
+                Script::Always(source) => Some(source.to_owned()),
+                Script::When(setting, source) => setting.is_on(cfg).then(|| source.to_owned()),
+                Script::Builtin(builtin) => Some(builtin.source(cfg)),
+            })
+            .collect()
     }
 }
 
@@ -256,7 +251,7 @@ pub fn page_scripts(cfg: &Config) -> Vec<String> {
 fn volume_memory_script() -> String {
     let hosts: Vec<&str> = Platform::ALL
         .iter()
-        .filter(|p| !p.keeps_volume())
+        .filter(|p| p.site().forgets_volume)
         .filter_map(|p| p.domain())
         .collect();
     // A JSON array of strings is also a valid JavaScript array literal.
@@ -287,12 +282,13 @@ fn is_domain_or_subdomain(host: &str, domain: &str) -> bool {
             .is_some_and(|rest| rest.ends_with('.'))
 }
 
-/// `google.com`, `*.google.com`, and country domains like `google.de`,
+/// `name` under a top-level or country domain, with any subdomains:
+/// for `google`, `google.com`, `accounts.google.com`, `google.de`,
 /// `www.google.co.uk` or `google.com.au`.
-fn is_google_domain(host: &str) -> bool {
+fn is_country_domain(host: &str, name: &str) -> bool {
     let host = host.to_ascii_lowercase();
     let labels: Vec<&str> = host.split('.').collect();
-    let Some(pos) = labels.iter().position(|l| *l == "google") else {
+    let Some(pos) = labels.iter().position(|l| *l == name) else {
         return false;
     };
     match &labels[pos + 1..] {
@@ -308,7 +304,7 @@ mod tests {
 
     #[test]
     fn youtube_hosts() {
-        let yt = Platform::YouTube;
+        let yt = Platform::Youtube;
         assert!(yt.owns_host("www.youtube.com"));
         assert!(yt.owns_host("m.youtube.com"));
         assert!(yt.owns_host("youtube.com"));
@@ -326,7 +322,7 @@ mod tests {
         assert!(!tw.owns_host("nottwitch.tv"));
         assert!(!tw.owns_host("www.youtube.com"));
         assert_eq!(owner_of("www.twitch.tv"), Some(Platform::Twitch));
-        assert_eq!(owner_of("www.youtube.com"), Some(Platform::YouTube));
+        assert_eq!(owner_of("www.youtube.com"), Some(Platform::Youtube));
     }
 
     #[test]
@@ -366,7 +362,7 @@ mod tests {
     fn music_sites_share_one_script_with_their_own_key() {
         let cfg = Config::default();
 
-        for platform in [Platform::Pandora, Platform::IHeartRadio, Platform::Seeburg] {
+        for platform in [Platform::Pandora, Platform::Iheartradio, Platform::Seeburg] {
             let scripts = platform.init_scripts(&cfg);
 
             assert_eq!(scripts.len(), 1);
@@ -374,7 +370,7 @@ mod tests {
             assert!(!scripts[0].contains("__SITE_ID__"));
         }
         assert_eq!(owner_of("www.pandora.com"), Some(Platform::Pandora));
-        assert_eq!(owner_of("www.iheart.com"), Some(Platform::IHeartRadio));
+        assert_eq!(owner_of("www.iheart.com"), Some(Platform::Iheartradio));
     }
 
     #[test]
@@ -408,10 +404,10 @@ mod tests {
 
     #[test]
     fn sign_in_stays_in_app() {
-        assert_eq!(allowing("accounts.google.com"), Some(Platform::YouTube));
-        assert_eq!(allowing("www.google.co.uk"), Some(Platform::YouTube));
-        assert_eq!(allowing("google.de"), Some(Platform::YouTube));
-        assert_eq!(allowing("youtu.be"), Some(Platform::YouTube));
+        assert_eq!(allowing("accounts.google.com"), Some(Platform::Youtube));
+        assert_eq!(allowing("www.google.co.uk"), Some(Platform::Youtube));
+        assert_eq!(allowing("google.de"), Some(Platform::Youtube));
+        assert_eq!(allowing("youtu.be"), Some(Platform::Youtube));
         assert_eq!(allowing("passport.twitch.tv"), Some(Platform::Twitch));
         assert_eq!(allowing("github.com"), None);
         assert_eq!(allowing("google.evil.com"), None);
@@ -419,11 +415,36 @@ mod tests {
     }
 
     #[test]
+    fn the_table_follows_sites_toml() {
+        assert_eq!(Platform::ALL[0], Platform::Youtube);
+        assert_eq!(Platform::Pluto.display_name(), "Pluto TV");
+        assert_eq!(Platform::Jellyfin.home_url(), crate::jellyfin::CONNECT_URL);
+        assert_eq!(Platform::Jellyfin.domain(), None);
+        assert!(
+            Platform::ALL
+                .iter()
+                .all(|p| !p.init_scripts(&Config::default()).is_empty())
+        );
+    }
+
+    #[test]
+    fn a_script_behind_a_setting_follows_it() {
+        let off: Config =
+            serde_json::from_str(r#"{ "youtube": { "adblock": false } }"#).expect("valid config");
+
+        let on_scripts = Platform::Youtube.init_scripts(&Config::default());
+        let off_scripts = Platform::Youtube.init_scripts(&off);
+
+        assert_eq!((on_scripts.len(), off_scripts.len()), (2, 1));
+        assert_eq!(on_scripts[1], off_scripts[0]);
+    }
+
+    #[test]
     fn ids_round_trip() {
         for p in Platform::ALL {
             assert_eq!(Platform::from_id(p.id()), Some(*p));
         }
-        assert_eq!(Platform::from_id("YouTube"), Some(Platform::YouTube));
+        assert_eq!(Platform::from_id("YouTube"), Some(Platform::Youtube));
         assert_eq!(Platform::from_id("myspace"), None);
     }
 }

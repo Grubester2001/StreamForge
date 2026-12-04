@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_site_that_is_not_playing_is_replaced() {
-        let active = NowPlaying::idle(Platform::YouTube);
+        let active = NowPlaying::idle(Platform::Youtube);
 
         assert_eq!(
             plan_open(Platform::Twitch, &active, None, true),
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_playing_site_is_kept_while_another_opens() {
-        let active = playing(Platform::YouTube);
+        let active = playing(Platform::Youtube);
 
         assert_eq!(
             plan_open(Platform::Twitch, &active, None, true),
@@ -158,14 +158,14 @@ mod tests {
         );
         // The same site's home page replaces it, as before.
         assert_eq!(
-            plan_open(Platform::YouTube, &active, None, true),
+            plan_open(Platform::Youtube, &active, None, true),
             OpenPlan::Navigate
         );
     }
 
     #[test]
     fn switched_off_a_playing_site_is_replaced() {
-        let active = playing(Platform::YouTube);
+        let active = playing(Platform::Youtube);
 
         assert_eq!(
             plan_open(Platform::Twitch, &active, None, false),
@@ -176,10 +176,10 @@ mod tests {
     #[test]
     fn the_kept_site_comes_back_instead_of_reloading() {
         let active = NowPlaying::idle(Platform::Twitch);
-        let background = playing(Platform::YouTube);
+        let background = playing(Platform::Youtube);
 
         assert_eq!(
-            plan_open(Platform::YouTube, &active, Some(&background), true),
+            plan_open(Platform::Youtube, &active, Some(&background), true),
             OpenPlan::SwapIn
         );
         assert_eq!(
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn controls_go_to_whichever_view_plays() {
-        let background = playing(Platform::YouTube);
+        let background = playing(Platform::Youtube);
 
         assert!(controls_background(
             &NowPlaying::idle(Platform::Twitch),

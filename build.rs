@@ -1,4 +1,4 @@
-//! Build script. Two jobs:
+//! Build script. Three jobs:
 //!
 //! 1. **Embed the bundled browser extensions** (`extensions/*`) into the
 //!    binary. It writes `$OUT_DIR/extensions.rs`, a list of
@@ -7,7 +7,13 @@
 //!    which src/extensions.rs unpacks at runtime. This keeps the app a
 //!    single portable `.exe`.
 //!
-//! 2. **Embed Windows resources** into the `.exe`:
+//! 2. **Generate the site table** from `src/platform/sites.toml`: the
+//!    `Platform` enum, one variant per site, and a static table with each
+//!    site's details and its scripts' source, written to `$OUT_DIR/sites.rs`
+//!    and included by src/platform/mod.rs. Nothing is parsed at runtime, and
+//!    a mistake in the file fails the build.
+//!
+//! 3. **Embed Windows resources** into the `.exe`:
 //!    * the **icon** (`assets/icon.ico`) that Explorer, the taskbar, Alt+Tab
 //!      and desktop shortcuts show for the file;
 //!    * **version info** (the "Details" tab of the file's Properties dialog).
@@ -25,6 +31,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
 
     embed_extensions();
+    generate_sites();
 
     // Check the *target* OS, not the host, so cross-compiling to Linux does
     // not try to embed Windows resources.
@@ -104,6 +111,152 @@ fn embed_extensions() {
 
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("extensions.rs");
     std::fs::write(dest, out).expect("write extensions.rs");
+}
+
+/// One `[[site]]` of src/platform/sites.toml (see that file for the fields).
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SiteEntry {
+    id: String,
+    name: String,
+    home: Option<String>,
+    domain: Option<String>,
+    builtin: Option<String>,
+    #[serde(default)]
+    sign_in: Vec<String>,
+    #[serde(default)]
+    forgets_volume: bool,
+    scripts: Vec<ScriptEntry>,
+}
+
+/// A `scripts` entry: a path, or a table with a condition or a built-in.
+#[derive(serde::Deserialize)]
+// `untagged`: serde tries each variant in turn, like checking
+// `isinstance(entry, str)` and then the dict's keys in Python.
+#[serde(untagged, deny_unknown_fields)]
+enum ScriptEntry {
+    File(String),
+    When { file: String, when: String },
+    Builtin { builtin: String },
+}
+
+/// The whole of sites.toml.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SitesFile {
+    site: Vec<SiteEntry>,
+}
+
+/// Write `$OUT_DIR/sites.rs` from src/platform/sites.toml.
+///
+/// The names in `builtin` and `when` become variants of `Place`, `Builtin`
+/// and `Setting` (src/platform/mod.rs) in kebab-to-Pascal case, so a name
+/// the app does not know is a compile error there.
+fn generate_sites() {
+    let platform_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"))
+        .join("src/platform");
+    // The folder, so editing any script also regenerates the table.
+    println!("cargo:rerun-if-changed={}", platform_dir.display());
+    let text = std::fs::read_to_string(platform_dir.join("sites.toml")).expect("read sites.toml");
+    let file: SitesFile = toml::from_str(&text).unwrap_or_else(|e| panic!("sites.toml: {e}"));
+
+    let mut variants = String::new();
+    let mut all = String::new();
+    let mut table = String::new();
+    let mut seen = std::collections::HashSet::new();
+    for site in &file.site {
+        let id = site.id.as_str();
+        assert!(
+            !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+            "sites.toml: id {id:?} must be lowercase letters and digits"
+        );
+        assert!(seen.insert(id), "sites.toml: id {id:?} appears twice");
+        let variant = pascal_case(id);
+        writeln!(variants, "    /// {}.\n    {variant},", site.name).expect("write to String");
+        write!(all, "Platform::{variant}, ").expect("write to String");
+
+        let place = match (&site.builtin, &site.home, &site.domain) {
+            (Some(builtin), None, None) => format!("Place::{}", pascal_case(builtin)),
+            (None, Some(home), Some(domain)) => {
+                format!("Place::Web {{ home: {home:?}, domain: {domain:?} }}")
+            }
+            _ => panic!("sites.toml: {id:?} needs `home` and `domain`, or only `builtin`"),
+        };
+        let scripts: Vec<String> = site
+            .scripts
+            .iter()
+            .map(|entry| match entry {
+                ScriptEntry::File(path) => {
+                    format!(
+                        "Script::Always({:?})",
+                        script_source(&platform_dir, path, id)
+                    )
+                }
+                ScriptEntry::When { file, when } => format!(
+                    "Script::When(Setting::{}, {:?})",
+                    pascal_case(when),
+                    script_source(&platform_dir, file, id)
+                ),
+                ScriptEntry::Builtin { builtin } => {
+                    format!("Script::Builtin(Builtin::{})", pascal_case(builtin))
+                }
+            })
+            .collect();
+        writeln!(
+            table,
+            "    Site {{ id: {id:?}, name: {:?}, place: {place}, sign_in: &{:?}, \
+             forgets_volume: {}, scripts: &[{}] }},",
+            site.name,
+            site.sign_in,
+            site.forgets_volume,
+            scripts.join(", ")
+        )
+        .expect("write to String");
+    }
+    assert!(!file.site.is_empty(), "sites.toml lists no site");
+
+    let out = format!(
+        "/// A site the app shows, one per entry of src/platform/sites.toml (the\n\
+         /// variant is its id, capitalised).\n\
+         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
+         pub enum Platform {{\n{variants}}}\n\n\
+         impl Platform {{\n    \
+         /// Every site, in menu order.\n    \
+         pub const ALL: &[Platform] = &[{all}];\n}}\n\n\
+         /// Each site's details, in the order of [`Platform`]'s variants.\n\
+         static SITES: [Site; {count}] = [\n{table}];\n",
+        count = file.site.len()
+    );
+    let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("sites.rs");
+    std::fs::write(dest, out).expect("write sites.rs");
+}
+
+/// The source of src/platform/`path`, with `__SITE_ID__` replaced by `id`.
+fn script_source(platform_dir: &Path, path: &str, id: &str) -> String {
+    assert!(
+        !path.contains(".."),
+        "sites.toml: script {path:?} must be inside src/platform"
+    );
+    std::fs::read_to_string(platform_dir.join(path))
+        .unwrap_or_else(|e| panic!("sites.toml: script {path:?} of {id:?}: {e}"))
+        .replace("__SITE_ID__", id)
+}
+
+/// `twitch-adblock` -> `TwitchAdblock`, `youtube` -> `Youtube`.
+fn pascal_case(name: &str) -> String {
+    name.split('-')
+        .flat_map(|word| {
+            let mut chars = word.chars();
+            chars
+                .next()
+                .map(|first| first.to_ascii_uppercase())
+                .into_iter()
+                .chain(chars)
+        })
+        .collect()
 }
 
 fn collect(dir: &Path, files: &mut Vec<PathBuf>) {

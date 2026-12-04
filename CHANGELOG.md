@@ -21,6 +21,20 @@ All notable changes to this project are documented here. The format follows
   and given to each newly loaded video. The other sites already remember
   the volume and are left alone.
 
+### Changed
+
+- **config.json layout, version 2** (breaking): the window's size, position
+  and maximized state are under `window`, the start site is `site`, and
+  each site's resume link and hidden state are under `sites.<id>` as
+  `lastUrl` and `hidden` (`options.hiddenSites` and the `kick`,
+  `rumble`, `pluto`, `pandora`, `iheartradio` and `seeburg` sections
+  are gone). A 1.x file is converted on the first start, and the original
+  is kept as `config.v1.json`; 1.x cannot read the new layout, so rename
+  that copy back to go back to 1.x.
+- **Sites are data**: src/platform/sites.toml lists every site's name, home
+  page, domains and scripts, and the build turns it into the site table, so
+  adding a site takes an entry there and its bridge script.
+
 ## [1.10.0] - 2026-12-04
 
 ### Added

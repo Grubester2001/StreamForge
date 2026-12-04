@@ -305,7 +305,7 @@ mod tests {
 
     #[test]
     fn tooltip_names_the_site_channel_and_title() {
-        let shown = Shown::of(Platform::YouTube, Some(&media("Chan", "Song")), true);
+        let shown = Shown::of(Platform::Youtube, Some(&media("Chan", "Song")), true);
 
         assert_eq!(shown.tooltip, "YouTube: Chan - Song");
         assert!(shown.paused_icon);
@@ -317,7 +317,7 @@ mod tests {
 
     #[test]
     fn nothing_loaded_shows_the_app_name_and_playing_icon() {
-        let shown = Shown::of(Platform::YouTube, None, true);
+        let shown = Shown::of(Platform::Youtube, None, true);
 
         assert_eq!(shown.tooltip, APP_NAME);
         assert!(!shown.paused_icon);
@@ -327,7 +327,7 @@ mod tests {
     fn long_tooltips_are_cut_to_the_windows_limit() {
         let title = "x".repeat(300);
 
-        let shown = Shown::of(Platform::YouTube, Some(&media("C", &title)), false);
+        let shown = Shown::of(Platform::Youtube, Some(&media("C", &title)), false);
 
         assert_eq!(shown.tooltip.chars().count(), MAX_TOOLTIP_CHARS);
     }

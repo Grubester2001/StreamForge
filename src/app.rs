@@ -1036,7 +1036,7 @@ impl App {
             load_url(&self.active.webview, &url);
         }
         if std::mem::take(&mut self.reload_youtube_after_sync) {
-            for view in self.views().filter(|v| v.now.platform == Platform::YouTube) {
+            for view in self.views().filter(|v| v.now.platform == Platform::Youtube) {
                 if let Err(e) = view.webview.reload() {
                     log::warn!(target: "extensions", "could not reload YouTube: {e}");
                 }
@@ -1423,7 +1423,7 @@ mod tests {
     impl BridgeFixture {
         fn new() -> Self {
             Self {
-                now: NowPlaying::idle(Platform::YouTube),
+                now: NowPlaying::idle(Platform::Youtube),
                 cfg: Config::default(),
                 saver: window::GeometrySaver::default(),
             }
@@ -1469,7 +1469,7 @@ mod tests {
         fixture.apply_from(false, Platform::Twitch, r#"{"type":"ready"}"#);
 
         assert_eq!(fixture.now.platform, Platform::Twitch);
-        assert_eq!(fixture.cfg.platform(), Platform::YouTube);
+        assert_eq!(fixture.cfg.platform(), Platform::Youtube);
         assert!(fixture.saver.deadline().is_none());
     }
 
@@ -1477,7 +1477,7 @@ mod tests {
     fn ready_on_the_same_site_saves_nothing() {
         let mut fixture = BridgeFixture::new();
 
-        fixture.apply(Platform::YouTube, r#"{"type":"ready"}"#);
+        fixture.apply(Platform::Youtube, r#"{"type":"ready"}"#);
 
         assert!(fixture.saver.deadline().is_none());
     }
@@ -1487,13 +1487,13 @@ mod tests {
         let mut fixture = BridgeFixture::new();
 
         fixture.apply(
-            Platform::YouTube,
+            Platform::Youtube,
             r#"{"type":"media-changed","media":{"id":"abc","title":"T","channel":"C",
                 "url":"https://www.youtube.com/watch?v=abc"}}"#,
         );
 
         assert_eq!(
-            fixture.cfg.last_url(Platform::YouTube),
+            fixture.cfg.last_url(Platform::Youtube),
             "https://www.youtube.com/watch?v=abc"
         );
         assert_eq!(
@@ -1507,8 +1507,8 @@ mod tests {
     fn play_state_and_fullscreen_are_reported() {
         let mut fixture = BridgeFixture::new();
 
-        fixture.apply(Platform::YouTube, r#"{"type":"play-state","paused":false}"#);
-        let fullscreen = fixture.apply(Platform::YouTube, r#"{"type":"fullscreen","on":true}"#);
+        fixture.apply(Platform::Youtube, r#"{"type":"play-state","paused":false}"#);
+        let fullscreen = fixture.apply(Platform::Youtube, r#"{"type":"fullscreen","on":true}"#);
 
         assert!(!fixture.now.paused);
         assert_eq!(fullscreen, Some(true));

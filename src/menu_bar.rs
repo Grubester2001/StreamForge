@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn hidden_sites_get_no_entry_but_keep_their_checkbox() {
-        let visible = [Platform::YouTube, Platform::Jellyfin];
+        let visible = [Platform::Youtube, Platform::Jellyfin];
         let bar = MenuBar::build(MenuBarOptions {
             visible_sites: &visible,
             ..ALL_ON

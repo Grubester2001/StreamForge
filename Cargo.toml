@@ -103,6 +103,11 @@ codegen-units = 1
 
 [build-dependencies]
 winresource = "0.1.34"
+# Read src/platform/sites.toml, the site registry, into the generated
+# `Platform` table. Both are already in the build through winresource and
+# the dependencies above.
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.1.8"
 
 [dev-dependencies]
 # Benchmarks (benches/, run with `cargo bench`). No plotting or rayon: only

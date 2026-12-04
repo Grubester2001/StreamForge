@@ -820,7 +820,7 @@ mod tests {
 
         assert_eq!(
             sender("https://www.youtube.com/watch?v=abc"),
-            Some(Platform::YouTube)
+            Some(Platform::Youtube)
         );
         assert_eq!(
             sender("https://www.twitch.tv/somechannel"),
@@ -854,7 +854,7 @@ mod tests {
     fn links_name_their_site() {
         assert_eq!(
             platform_for_url("https://youtu.be/abc"),
-            Some(Platform::YouTube)
+            Some(Platform::Youtube)
         );
         assert_eq!(
             platform_for_url("https://www.twitch.tv/somechannel"),
