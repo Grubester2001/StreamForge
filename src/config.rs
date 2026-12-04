@@ -309,10 +309,17 @@ pub struct YouTubeConfig {
     /// loading, try setting this to `false`.
     pub adblock: bool,
 
-    /// Run the bundled SponsorBlock browser extension on YouTube, which skips
-    /// sponsor segments (see src/extensions.rs). Its own settings are changed
-    /// in its settings window (menu bar → Settings → SponsorBlock…).
+    /// Skip sponsor segments with SponsorBlock: the bundled browser
+    /// extension on Windows (src/extensions.rs; its own settings are in its
+    /// window, menu bar → Settings → SponsorBlock…), a page script on Linux
+    /// (src/sponsorblock.rs).
     pub sponsor_block: bool,
+
+    /// Linux: the kinds of SponsorBlock segment to skip (`"sponsor"`,
+    /// `"selfpromo"`, `"interaction"`, `"intro"`, `"outro"`, `"preview"`,
+    /// `"filler"`, `"music_offtopic"`). Sponsors only by default, as in the
+    /// extension. On Windows the extension's own settings decide.
+    pub sponsor_block_categories: Vec<String>,
 
     /// Quality, theme and hidden parts (src/youtube_tweaks.rs), written
     /// beside the other keys (`"quality"`, `"theme"`, `"hideShorts"`,
@@ -330,6 +337,7 @@ impl Default for YouTubeConfig {
         Self {
             adblock: true,
             sponsor_block: true,
+            sponsor_block_categories: crate::sponsorblock::default_categories(),
             tweaks: crate::youtube_tweaks::Tweaks::default(),
             extra: Map::new(),
         }

@@ -42,6 +42,8 @@ scripts = [
     { file = "youtube/adblock.js", when = "youtube-adblock" },
     # Quality, theme and hidden parts (src/youtube_tweaks.rs).
     { builtin = "youtube-tweaks" },
+    # SponsorBlock where the extension cannot run (src/sponsorblock.rs).
+    { builtin = "sponsorblock" },
     "youtube/bridge.js",
 ]
 

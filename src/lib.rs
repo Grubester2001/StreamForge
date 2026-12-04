@@ -26,5 +26,6 @@ pub mod http;
 pub mod jellyfin;
 pub mod platform;
 pub mod random;
+pub mod sponsorblock;
 pub mod twitch_adblock;
 pub mod youtube_tweaks;

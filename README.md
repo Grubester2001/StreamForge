@@ -19,8 +19,8 @@ WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
 menu bar, Jellyfin, the media keys (through MPRIS, which needs a D-Bus
 session bus, as every desktop session has), YouTube's tweaks, Twitch ad
-blocking and the filter lists, but without the browser extensions
-(SponsorBlock, BetterTTV) or saving the zoom level, which use WebView2.
+blocking, the filter lists and SponsorBlock (as a page script), but without
+BetterTTV or saving the zoom level, which use WebView2.
 Video needs GStreamer's codecs (`gstreamer1.0-plugins-good`, `-bad` and
 `gstreamer1.0-libav` on Debian and Ubuntu). Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
@@ -120,7 +120,8 @@ downloads the pinned linuxdeploy tools it uses.
 - **SponsorBlock** (on by default): the
   [SponsorBlock](https://sponsor.ajay.app/) extension skips sponsor
   segments, intros and other parts of YouTube videos that its users have
-  marked. **Settings → SponsorBlock…** opens its options. See
+  marked. **Settings → SponsorBlock…** opens its options. On Linux a page
+  script skips the segments instead (sponsors only, by default). See
   [SponsorBlock and BetterTTV](#sponsorblock-and-betterttv) below.
 - **BetterTTV** (off by default; **Settings → BetterTTV on Twitch**): more
   emotes and chat features on Twitch. Switching it on downloads it from its
@@ -192,7 +193,8 @@ changes are overwritten when the app saves on exit.
   },
   "youtube": {
     "adblock": true,                 // strip ads from YouTube's player data
-    "sponsorBlock": true,            // run the bundled SponsorBlock extension
+    "sponsorBlock": true,            // SponsorBlock: the extension (Windows), a page script (Linux)
+    "sponsorBlockCategories": ["sponsor"], // Linux: the segment kinds to skip
     "quality": "auto",               // or "hd2160", "hd1440", "hd1080", "hd720", "large" (480p)
     "theme": "youtube",              // or "dark", "black"
     "hideShorts": false,             // the switches under Settings → YouTube
@@ -395,8 +397,20 @@ BetterTTV's script to Twitch's pages, as BetterTTV's own browser extension
 does. Its settings are in Twitch's chat settings, under BetterTTV. Switching
 it off reloads the Twitch pages without it.
 
-Both are Windows-only for now: SponsorBlock needs WebView2's extension
-support, and BetterTTV has not been tried with WebKitGTK yet.
+**On Linux**, where WebKitGTK runs no browser extensions, SponsorBlock is a
+page script instead ([src/sponsorblock.rs](src/sponsorblock.rs),
+[sponsorblock.js](src/platform/youtube/sponsorblock.js)). When a YouTube
+video opens, the app asks the SponsorBlock API for its segments, naming the
+video only by the first four characters of its SHA-256 hash (as the
+extension does), and the page skips them as the video plays, with a short
+"Skipped: sponsor" notice. The same **Settings → SponsorBlock on YouTube**
+switch turns it on and off; `youtube.sponsorBlockCategories` picks which
+kinds of segment are skipped (`sponsor` by default; also `selfpromo`,
+`interaction`, `intro`, `outro`, `preview`, `filler`,
+`music_offtopic`). It has no options window, and it only skips: no seek
+bar marks and no submitting segments.
+
+BetterTTV is Windows-only for now: it has not been tried with WebKitGTK yet.
 
 ## Playback speed
 

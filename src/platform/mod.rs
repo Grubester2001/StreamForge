@@ -100,14 +100,22 @@ enum Builtin {
     TwitchAdblock,
     /// YouTube's tweaks, with the configured settings.
     YoutubeTweaks,
+    /// SponsorBlock's page script, where it runs instead of the extension.
+    Sponsorblock,
 }
 
 impl Builtin {
-    /// The script's source for `cfg`.
-    fn source(self, cfg: &Config) -> String {
+    /// The script's source for `cfg`, or `None` where it does not run.
+    fn source(self, cfg: &Config) -> Option<String> {
         match self {
-            Builtin::TwitchAdblock => crate::twitch_adblock::page_script(&cfg.twitch().adblock),
-            Builtin::YoutubeTweaks => crate::youtube_tweaks::page_script(&cfg.youtube().tweaks),
+            Builtin::TwitchAdblock => {
+                Some(crate::twitch_adblock::page_script(&cfg.twitch().adblock))
+            }
+            Builtin::YoutubeTweaks => {
+                Some(crate::youtube_tweaks::page_script(&cfg.youtube().tweaks))
+            }
+            Builtin::Sponsorblock => crate::sponsorblock::RUNS_AS_SCRIPT
+                .then(|| crate::sponsorblock::page_script(cfg.youtube().sponsor_block)),
         }
     }
 }
@@ -219,7 +227,7 @@ impl Platform {
             .filter_map(|script| match *script {
                 Script::Always(source) => Some(source.to_owned()),
                 Script::When(setting, source) => setting.is_on(cfg).then(|| source.to_owned()),
-                Script::Builtin(builtin) => Some(builtin.source(cfg)),
+                Script::Builtin(builtin) => builtin.source(cfg),
             })
             .collect()
     }
@@ -438,8 +446,17 @@ mod tests {
         let on_scripts = Platform::Youtube.init_scripts(&Config::default());
         let off_scripts = Platform::Youtube.init_scripts(&off);
 
-        assert_eq!((on_scripts.len(), off_scripts.len()), (3, 2));
-        assert_eq!(on_scripts[2], off_scripts[1]);
+        // Ad pruning, tweaks, (Linux: SponsorBlock,) bridge.
+        let expected = if crate::sponsorblock::RUNS_AS_SCRIPT {
+            4
+        } else {
+            3
+        };
+        assert_eq!(
+            (on_scripts.len(), off_scripts.len()),
+            (expected, expected - 1)
+        );
+        assert_eq!(on_scripts.last(), off_scripts.last());
     }
 
     #[test]

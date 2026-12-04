@@ -37,6 +37,9 @@ log = "0.4.35"
 humantime = "2.4.0"
 # Typed errors (HTTP failures in the Twitch ad blocker).
 thiserror = "2.0.21"
+# SHA-256 of a YouTube video id: SponsorBlock lookups send only the start of
+# the hash (src/sponsorblock.rs). Already in the build through other crates.
+sha2 = "0.10.9"
 # Job queue for the Twitch ad blocker's fixed pool of request threads.
 crossbeam-channel = "0.5.17"
 secrecy = { version = "0.10.3", features = ["serde"] }

@@ -246,17 +246,18 @@ impl MenuBar {
             CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
             Switch::TwitchAdblock,
         ));
+        // An extension on Windows, a page script on Linux (src/sponsorblock.rs).
+        for ext in Bundled::ALL {
+            let on = match ext {
+                Bundled::SponsorBlock => options.sponsorblock,
+            };
+            let label = format!("{} on YouTube", ext.display_name());
+            toggles.push((
+                CheckMenuItem::new(label, true, on, None),
+                Switch::Extension(ext),
+            ));
+        }
         if cfg!(windows) {
-            for ext in Bundled::ALL {
-                let on = match ext {
-                    Bundled::SponsorBlock => options.sponsorblock,
-                };
-                let label = format!("{} on YouTube", ext.display_name());
-                toggles.push((
-                    CheckMenuItem::new(label, true, on, None),
-                    Switch::Extension(ext),
-                ));
-            }
             toggles.push((
                 CheckMenuItem::new("BetterTTV on Twitch", true, options.betterttv, None),
                 Switch::BetterTtv,
@@ -785,7 +786,7 @@ mod tests {
         assert_eq!(pages, expected);
         // Keep playing, the speed controls and the filter lists everywhere;
         // Twitch ad blocking, the bundled extension and BetterTTV on Windows.
-        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 4 });
+        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 5 });
     }
 
     #[test]

@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **SponsorBlock on Linux**: WebKitGTK runs no browser extensions, so a
+  page script skips the segments instead. The app fetches each video's
+  segments from the SponsorBlock API, naming the video only by a hash
+  prefix as the extension does, and shows "Skipped: sponsor" when it skips
+  one. **Settings → SponsorBlock on YouTube** now shows on Linux, and
+  `youtube.sponsorBlockCategories` picks the kinds of segment to skip
+  (sponsors only by default).
+
+### Changed
+
+- The GitHub workflows use the Node.js 24 versions of GitHub's actions
+  (checkout v7, upload-artifact v7, download-artifact v8).
+
 ## [2.0.0] - 2026-12-04
 
 ### Added

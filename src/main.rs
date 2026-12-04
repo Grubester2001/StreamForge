@@ -52,7 +52,8 @@ mod window;
 // from every module of the app, as if they were declared here.
 use streamforge::blocklist;
 use streamforge::{
-    betterttv, config, extensions, http, jellyfin, platform, random, twitch_adblock, youtube_tweaks,
+    betterttv, config, extensions, http, jellyfin, platform, random, sponsorblock, twitch_adblock,
+    youtube_tweaks,
 };
 
 use app::App;
@@ -151,6 +152,13 @@ enum UserEvent {
     /// The BetterTTV download finished: the release tag of the copy on
     /// disk, or why there is none.
     BetterTtvReady(Result<String, String>),
+    /// The SponsorBlock segments of a video arrived (Linux, where they go
+    /// to a page script; see src/sponsorblock.rs).
+    SponsorSegments {
+        view: ViewId,
+        video_id: String,
+        segments: Vec<streamforge::sponsorblock::Segment>,
+    },
     /// The Twitch ad blocker finished a request of a site view on a
     /// background thread.
     #[cfg(windows)]

@@ -20,7 +20,7 @@ use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, 
 use crate::{
     RESTARTED_FLAG, SiteViewSpec, UserEvent, betterttv, build_webview, config,
     create_webview_with_retry, extensions, forward_os_events, jellyfin, mini_player, open_settings,
-    platform_for_url, twitch_adblock, url_from_args, window, youtube_tweaks,
+    platform_for_url, sponsorblock, twitch_adblock, url_from_args, window, youtube_tweaks,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -356,6 +356,15 @@ impl App {
             UserEvent::TitleChanged(view, title) => self.on_title_changed(view, title),
             UserEvent::ExtensionsReady(installed) => self.on_extensions_ready(installed),
             UserEvent::BetterTtvReady(result) => self.on_betterttv_ready(result),
+            UserEvent::SponsorSegments {
+                view,
+                video_id,
+                segments,
+            } => {
+                if let Some(site) = self.views().find(|v| v.id == view) {
+                    run_script(&site.webview, &sponsorblock::load_js(&video_id, &segments));
+                }
+            }
             #[cfg(windows)]
             UserEvent::TwitchAdblock(view, done) => {
                 let site = self.views().find(|v| v.id == view);
@@ -453,6 +462,17 @@ impl App {
         } else {
             return; // from a view that was just closed
         };
+        // A different YouTube video: its SponsorBlock segments are fetched.
+        let new_video = match &msg {
+            BridgeMessage::MediaChanged { media: Some(media) }
+                if platform == Platform::Youtube
+                    && !media.is_live
+                    && site.now.media.as_ref().is_none_or(|old| old.id != media.id) =>
+            {
+                Some(media.id.clone())
+            }
+            _ => None,
+        };
         let fullscreen = apply_bridge_message(
             msg,
             platform,
@@ -466,6 +486,9 @@ impl App {
         );
         if twitch_ready && let Some(site) = self.views().find(|v| v.id == view) {
             self.load_betterttv(&site.webview);
+        }
+        if let Some(video_id) = new_video {
+            self.fetch_sponsor_segments(view, video_id);
         }
         // The site on screen plays now: the one kept playing goes.
         if on_screen
@@ -946,6 +969,13 @@ impl App {
         );
         self.cfg.set_extension(ext, on);
         self.save_now();
+        if sponsorblock::RUNS_AS_SCRIPT {
+            // No extensions here: SponsorBlock is a page script.
+            match ext {
+                extensions::Bundled::SponsorBlock => self.set_sponsorblock_script(on),
+            }
+            return;
+        }
         if !on
             && self
                 .settings
@@ -960,6 +990,58 @@ impl App {
         extensions::sync(&self.active.webview, wanted, move |installed| {
             let _ = proxy.send_event(UserEvent::ExtensionsReady(installed));
         });
+    }
+
+    /// Settings → SponsorBlock on YouTube where it is a page script: switch
+    /// it in the open pages, and fetch the segments of the videos they show
+    /// when it is switched on.
+    fn set_sponsorblock_script(&self, on: bool) {
+        let js = sponsorblock::set_enabled_js(on);
+        for view in self.views() {
+            run_script(&view.webview, &js);
+            if on
+                && view.now.platform == Platform::Youtube
+                && let Some(media) = view.now.media.as_ref().filter(|m| !m.is_live)
+            {
+                self.fetch_sponsor_segments(view.id, media.id.clone());
+            }
+        }
+    }
+
+    /// Fetch the SponsorBlock segments of `video_id` on a background thread
+    /// and hand them to view `view` ([`UserEvent::SponsorSegments`]). Only
+    /// where SponsorBlock is a page script, and only while it is on.
+    ///
+    /// # Arguments
+    ///
+    /// * `view` - The view showing the video.
+    /// * `video_id` - The YouTube video id.
+    fn fetch_sponsor_segments(&self, view: ViewId, video_id: String) {
+        let youtube = self.cfg.youtube();
+        if !sponsorblock::RUNS_AS_SCRIPT || !youtube.sponsor_block {
+            return;
+        }
+        let categories = youtube.sponsor_block_categories.clone();
+        let proxy = self.proxy.clone();
+        let spawned = std::thread::Builder::new()
+            .name("sponsorblock".to_owned())
+            .spawn(move || {
+                let client = crate::http::UreqClient::default();
+                match sponsorblock::segments(&client, &video_id, &categories) {
+                    Ok(segments) => {
+                        log::debug!(target: "sponsorblock", "{} segments", segments.len());
+                        let _ = proxy.send_event(UserEvent::SponsorSegments {
+                            view,
+                            video_id,
+                            segments,
+                        });
+                    }
+                    Err(e) => log::warn!(target: "sponsorblock", "no segments: {e}"),
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!(target: "sponsorblock", "could not start a request: {e}");
+        }
     }
 
     /// Settings → BetterTTV on Twitch. Switched on, it is loaded into the
