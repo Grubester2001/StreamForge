@@ -18,7 +18,7 @@
 //! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
 //! | Filter-list ad blocking, every site       | [`blocklist`]                  |
 //! | Jellyfin servers and the app's own pages  | [`jellyfin`]                   |
-//! | Tray icon / media keys / single instance  | [`tray`], [`media_keys`], [`instance`] |
+//! | Tray icon / shortcuts / single instance   | [`tray`], [`shortcuts`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
 //! website in a native web view and remote-controls the site's own player
@@ -38,10 +38,12 @@ mod app;
 mod bridge;
 mod instance;
 mod logging;
+#[cfg(target_os = "linux")]
 mod media_keys;
 mod menu_bar;
 mod mini_player;
 mod player;
+mod shortcuts;
 mod sleep_timer;
 mod tray;
 mod views;
@@ -137,9 +139,9 @@ enum UserEvent {
     TrayIcon(TrayIconEvent),
     /// Tray or menu-bar item chosen.
     Menu(MenuEvent),
-    /// A media key was pressed (or, on Linux, the desktop's media widget
-    /// was used): run this command. See src/media_keys.rs.
-    MediaKey(player::PlayerCommand),
+    /// A shortcut or media key was pressed (or, on Linux, the desktop's
+    /// media widget was used): run this action. See src/shortcuts.rs.
+    Shortcut(shortcuts::Action),
     /// Another copy of the app was launched with these arguments.
     SecondInstance(Vec<String>),
     /// Navigate the web view (a link that asked for a new window).
@@ -277,8 +279,8 @@ fn show_error_box(_message: &str) {}
 
 /// Forward the callbacks of tray-icon, muda and the
 /// single-instance listener to the event loop, so all handling happens in
-/// one place ([`App::handle`]). The media keys forward their own (see
-/// src/media_keys.rs).
+/// one place ([`App::handle`]). The shortcuts and media keys forward
+/// their own (see src/shortcuts.rs and src/media_keys.rs).
 fn forward_os_events(proxy: &EventLoopProxy<UserEvent>, instance: Option<instance::Primary>) {
     let p = proxy.clone();
     TrayIconEvent::set_event_handler(Some(move |e| {

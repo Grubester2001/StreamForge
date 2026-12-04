@@ -26,6 +26,11 @@ All notable changes to this project are documented here. The format follows
   comments, the end-screen cards (with the info cards' teaser and button),
   and the chat replay beside a past live stream (a live stream keeps its
   chat). All off by default.
+- **Global shortcuts**: `shortcuts.keys` in config.json gives play/pause,
+  next, previous, seeking, mute, the mini player, showing the window or
+  switching to a site a key that works from any app, e.g.
+  `"playPause": "Ctrl+Alt+Space"`. None by default. On Linux they need an
+  X11 session.
 
 ### Changed
 

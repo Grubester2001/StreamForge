@@ -278,15 +278,18 @@ impl Default for Options {
     }
 }
 
-/// Global media keys (see src/media_keys.rs).
-///
-/// On by default because a WebView2 window does not reliably receive the
-/// hardware media keys. Set `mediaKeys` to `false` if another player should
-/// own them.
+/// `shortcuts` section: the media keys and the global shortcuts (see
+/// src/shortcuts.rs and src/media_keys.rs).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ShortcutsConfig {
+    /// Answer the hardware media keys. On by default because a WebView2
+    /// window does not reliably receive them; `false` leaves them to
+    /// another player.
     pub media_keys: bool,
+    /// An action's name → its key, e.g. `"playPause": "Ctrl+Alt+Space"`.
+    /// None by default: a global key is taken from every other app.
+    pub keys: BTreeMap<String, String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -295,6 +298,7 @@ impl Default for ShortcutsConfig {
     fn default() -> Self {
         Self {
             media_keys: true,
+            keys: BTreeMap::new(),
             extra: Map::new(),
         }
     }
@@ -1087,6 +1091,7 @@ mod tests {
         assert_eq!(json["options"]["tray"], true);
         assert_eq!(json["options"]["closeToTray"], false);
         assert_eq!(json["shortcuts"]["mediaKeys"], true);
+        assert_eq!(json["shortcuts"]["keys"], serde_json::json!({}));
         assert_eq!(json["youtube"]["adblock"], true);
         assert_eq!(json["youtube"]["sponsorBlock"], true);
         assert_eq!(json["youtube"]["quality"], "auto");

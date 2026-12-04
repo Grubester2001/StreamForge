@@ -135,6 +135,9 @@ downloads the pinned linuxdeploy tools it uses.
   app is an MPRIS player, so the keys come through the desktop, and its
   media widget (GNOME, KDE, ...) shows the site, channel and title and has
   working buttons.
+- **Global shortcuts** of your own, for play/pause, next, previous,
+  seeking, mute, the mini player, showing the window and switching sites.
+  None are set by default; see [Shortcuts](#shortcuts) below.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
 - **Open a video or stream from the command line**:
@@ -183,7 +186,10 @@ changes are overwritten when the app saves on exit.
     "speedController": true,         // playback-speed keys and overlay (applied at restart)
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
   },
-  "shortcuts": { "mediaKeys": true },
+  "shortcuts": {
+    "mediaKeys": true,               // answer the hardware media keys
+    "keys": {}                       // global shortcuts, see Shortcuts below
+  },
   "sites": {                         // one entry per site, by id
     "kick": {
       "lastUrl": "https://kick.com/somechannel",  // reopened by resumeOnStart; updated automatically
@@ -359,6 +365,39 @@ inside the Brave browser).
 | [src/blocklist/webkit.rs](src/blocklist/webkit.rs) | Linux: compiling, saving and loading WebKit's content filter, and adding it to the web views |
 | [src/blocklist/hiding.js](src/blocklist/hiding.js) | adds the hiding CSS for the site it runs on |
 
+## Shortcuts
+
+`shortcuts.keys` in config.json gives an action a key that works from
+anywhere, also while the window is hidden or another app has the focus
+([src/shortcuts.rs](src/shortcuts.rs)). Changes apply at the next start.
+
+```jsonc
+"shortcuts": {
+  "mediaKeys": true,
+  "keys": {
+    "playPause": "Ctrl+Alt+Space",
+    "next": "Ctrl+Alt+Right",
+    "youtube": "Ctrl+Alt+Y"
+  }
+}
+```
+
+| Action | Does |
+|--------|------|
+| `playPause`, `next`, `previous` | as the media keys |
+| `seekForward`, `seekBackward` | move 10 seconds |
+| `mute` | mute or unmute |
+| `miniPlayer` | switch the mini player on or off |
+| `showWindow` | show the window (also from the tray) and focus it |
+| a site's id (`youtube`, `twitch`, `kick`, ...) | switch to that site |
+
+A key is modifiers (`Ctrl`, `Alt`, `Shift`, `Super`) and one key joined
+by `+`: a letter, a digit, `F1`–`F24`, `Space`, `Right`, `MediaStop`
+and so on. An entry the app cannot read, or a key another app already
+owns, is skipped with a warning in the log; the others still work. On
+Linux the shortcuts need an X11 session (Wayland lets no app take keys for
+itself).
+
 ## YouTube tweaks
 
 A page script, [src/platform/youtube/tweaks.js](src/platform/youtube/tweaks.js),
@@ -473,7 +512,7 @@ handlers Jellyfin gives the browser's media keys.
 
 ```
  ┌──────────── Rust (one thread) ─────────────────┐        ┌──── WebView2 page ───────────────┐
- │ menu_bar.rs / tray.rs / media_keys.rs / ...    │        │                                  │
+ │ menu_bar.rs / tray.rs / shortcuts.rs / ...     │        │                                  │
  │        ──► UserEvent ──► main.rs event loop    │ eval   │ platform/<site>/bridge.js        │
  │   PlayerCommand::to_js ────────────────────────┼───────▶│  window.__appBridge.run(...)     │
  │   on_bridge_message ◀── BridgeMessage (JSON) ──┼────────│  window.ipc.postMessage(...)     │
@@ -515,7 +554,7 @@ config code never need to know which site is open.
 | [src/blocklist/](src/blocklist) | filter-list ad blocking on every site (see [above](#filter-lists)) |
 | [src/http.rs](src/http.rs) | the HTTP client both ad blockers use, behind a trait for tests |
 | [extensions/sponsorblock/](extensions/sponsorblock) | the extension's files, unmodified |
-| [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
+| [src/tray.rs](src/tray.rs), [src/shortcuts.rs](src/shortcuts.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, global shortcuts and media keys (MPRIS on Linux), single instance |
 
 To add another site, write its `bridge.js` and add an entry to
 [src/platform/sites.toml](src/platform/sites.toml); no Rust change is

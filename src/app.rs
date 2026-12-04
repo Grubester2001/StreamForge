@@ -10,10 +10,12 @@
 use crate::blocklist;
 use crate::bridge::BridgeMessage;
 use crate::config::Config;
+#[cfg(target_os = "linux")]
 use crate::media_keys::MediaKeys;
 use crate::menu_bar::{MenuBar, MenuBarAction, MenuBarOptions};
 use crate::platform::Platform;
 use crate::player::PlayerCommand;
+use crate::shortcuts::{Action, Shortcuts};
 use crate::sleep_timer::SleepTimer;
 use crate::tray::{Tray, TrayAction};
 use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, plan_open};
@@ -61,6 +63,10 @@ pub struct App {
     menu_bar: Option<MenuBar>,
     window: Window,
     tray: Option<Tray>,
+    /// The global shortcuts (and, off Linux, the media keys).
+    _shortcuts: Option<Shortcuts>,
+    /// Linux: the MPRIS player the desktop's media keys reach.
+    #[cfg(target_os = "linux")]
     media_keys: Option<MediaKeys>,
     twitch_adblock: Option<Arc<twitch_adblock::Engine>>,
     /// Answers the Twitch playlists routed to the app's URL scheme (Linux).
@@ -226,6 +232,11 @@ impl App {
         } else {
             None
         };
+        let shortcuts = Shortcuts::register(&proxy, cfg.shortcuts())
+            .map_err(|e| log::warn!(target: "shortcuts", "{e}"))
+            .ok()
+            .flatten();
+        #[cfg(target_os = "linux")]
         let media_keys = if cfg.shortcuts().media_keys {
             MediaKeys::register(&proxy)
                 .map_err(|e| log::warn!(target: "media-keys", "{e}"))
@@ -244,6 +255,8 @@ impl App {
             menu_bar,
             window,
             tray,
+            _shortcuts: shortcuts,
+            #[cfg(target_os = "linux")]
             media_keys,
             twitch_adblock,
             #[cfg(target_os = "linux")]
@@ -347,10 +360,7 @@ impl App {
             } => self.on_bridge(view, platform, &raw),
             UserEvent::TrayIcon(event) => self.on_tray_icon(&event),
             UserEvent::Menu(event) => self.on_menu(&event, target, control_flow),
-            UserEvent::MediaKey(cmd) => {
-                log::debug!(target: "media-keys", "{cmd:?}");
-                self.run_command(&cmd);
-            }
+            UserEvent::Shortcut(action) => self.on_shortcut(action),
             UserEvent::SecondInstance(args) => self.on_second_instance(&args),
             UserEvent::LoadUrl(url) => self.open_url(&url),
             UserEvent::TitleChanged(view, title) => self.on_title_changed(view, title),
@@ -528,6 +538,7 @@ impl App {
         if let Some(tray) = &mut self.tray {
             tray.update(now.platform, now.media.as_ref(), now.paused);
         }
+        #[cfg(target_os = "linux")]
         if let Some(keys) = &mut self.media_keys {
             keys.show(&now);
         }
@@ -666,6 +677,17 @@ impl App {
         }
         focus(&self.active.webview);
         self.show_title();
+    }
+
+    /// A shortcut or media key was pressed.
+    fn on_shortcut(&mut self, action: Action) {
+        log::debug!(target: "shortcuts", "{action:?}");
+        match action {
+            Action::Player(cmd) => self.run_command(&cmd),
+            Action::MiniPlayer => self.set_mini_player(self.mini.is_none()),
+            Action::ShowWindow => show_window(&self.window),
+            Action::Open(platform) => self.open(platform, None),
+        }
     }
 
     /// Switch the mini player on or off (tray or menu bar).
