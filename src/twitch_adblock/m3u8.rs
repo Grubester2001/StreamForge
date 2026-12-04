@@ -585,4 +585,111 @@ https://edge.example/live1.ts\n\
         assert!(lines[i].contains("CODECS=\"avc1.4D401F,mp4a.40.2\""));
         assert!(lines[i + 1].starts_with("https://use23.playlist.ttvnw.net/v1/playlist/BBB.m3u8 "));
     }
+
+    /// Captured from a live stream on 2026-12-04 (V2 API, anonymous
+    /// viewer), with the viewer's IP address, country, session ids and
+    /// signed tokens replaced (see fixtures/README.md).
+    /// `include_str!` reads the file into the test binary at compile time.
+    const CAPTURED_MASTER: &str = include_str!("fixtures/master.m3u8");
+    /// The 160p playlist of the same stream, taken a few seconds later.
+    const CAPTURED_LIVE: &str = include_str!("fixtures/live.m3u8");
+
+    #[test]
+    fn captured_master_lists_every_quality() {
+        let found = variants(CAPTURED_MASTER);
+
+        let names: Vec<(&str, Option<f64>)> = found
+            .iter()
+            .map(|v| (v.resolution.as_str(), v.frame_rate))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("1920x1080", Some(60.0)),
+                ("1280x720", Some(60.0)),
+                ("852x480", Some(30.0)),
+                ("640x360", Some(30.0)),
+                ("284x160", Some(30.0)),
+            ]
+        );
+        assert!(found.iter().all(|v| !v.is_hevc()));
+        assert_eq!(variant_urls(CAPTURED_MASTER).len(), found.len());
+        assert!(same_variant_urls(CAPTURED_MASTER, CAPTURED_MASTER));
+        // No HEVC quality, so there is nothing to swap.
+        assert_eq!(hevc_free_master(CAPTURED_MASTER), None);
+    }
+
+    #[test]
+    fn captured_master_matches_qualities_from_another_master() {
+        // 720p30 is not offered: the 720p60 of the same resolution wins.
+        let target = Variant {
+            resolution: "1280x720".to_owned(),
+            frame_rate: Some(30.0),
+            codecs: "avc1.4D401F,mp4a.40.2".to_owned(),
+            url: PlaylistUrl::new("https://example/x.m3u8"),
+        };
+
+        let url = stream_url_for_resolution(CAPTURED_MASTER, &target).unwrap();
+
+        assert_eq!(
+            url.as_str(),
+            "https://use23.playlist.ttvnw.net/v1/playlist/720p60.m3u8"
+        );
+    }
+
+    #[test]
+    fn captured_master_server_time_round_trip() {
+        assert_eq!(
+            server_time(CAPTURED_MASTER, true).as_deref(),
+            Some("1796385166.81")
+        );
+
+        let replaced = replace_server_time(CAPTURED_MASTER, Some("1796385200.00"), true);
+
+        assert_eq!(
+            server_time(&replaced, true).as_deref(),
+            Some("1796385200.00")
+        );
+        assert_eq!(replaced.len(), CAPTURED_MASTER.len());
+    }
+
+    #[test]
+    fn captured_live_playlist_is_left_alone() {
+        let stripped = strip_ad_segments(CAPTURED_LIVE, false);
+
+        assert!(!stripped.had_ads);
+        assert!(stripped.ad_segments.is_empty());
+        // Byte for byte, prefetch lines included (the file ends in a newline,
+        // which `lines` drops).
+        assert_eq!(stripped.playlist, CAPTURED_LIVE.trim_end_matches('\n'));
+    }
+
+    #[test]
+    fn captured_live_playlist_with_strip_all_marks_every_segment() {
+        let segments = CAPTURED_LIVE
+            .lines()
+            .filter(|l| l.starts_with("#EXTINF"))
+            .count();
+
+        let stripped = strip_ad_segments(CAPTURED_LIVE, true);
+
+        assert_eq!(stripped.ad_segments.len(), segments);
+        assert!(stripped.had_ads);
+        // During ads the low-latency prefetch lines go.
+        assert!(!stripped.playlist.contains("#EXT-X-TWITCH-PREFETCH"));
+        assert!(
+            stripped
+                .ad_segments
+                .iter()
+                .all(|s| s.contains("/v1/segment/"))
+        );
+    }
+
+    #[test]
+    fn captured_playlists_parse_the_same_with_windows_line_endings() {
+        let crlf = CAPTURED_MASTER.replace('\n', "\r\n");
+
+        assert_eq!(variants(&crlf), variants(CAPTURED_MASTER));
+        assert!(!strip_ad_segments(&CAPTURED_LIVE.replace('\n', "\r\n"), false).had_ads);
+    }
 }

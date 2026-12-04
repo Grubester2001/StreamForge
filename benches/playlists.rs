@@ -88,6 +88,16 @@ fn bench_playlists(c: &mut Criterion) {
     c.bench_function("m3u8::strip_ad_segments (31 segments)", |b| {
         b.iter(|| m3u8::strip_ad_segments(black_box(&ads), false));
     });
+
+    // Real playlists from a live stream (src/twitch_adblock/fixtures).
+    let captured_master = include_str!("../src/twitch_adblock/fixtures/master.m3u8");
+    let captured_live = include_str!("../src/twitch_adblock/fixtures/live.m3u8");
+    c.bench_function("m3u8::variants (captured master)", |b| {
+        b.iter(|| m3u8::variants(black_box(captured_master)));
+    });
+    c.bench_function("m3u8::strip_ad_segments (captured, no ads)", |b| {
+        b.iter(|| m3u8::strip_ad_segments(black_box(captured_live), false));
+    });
 }
 
 fn bench_classify(c: &mut Criterion) {

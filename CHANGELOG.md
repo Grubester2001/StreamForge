@@ -39,6 +39,9 @@ All notable changes to this project are documented here. The format follows
   entries are available once the extension is installed.
 - Tests for the Windows media-key bindings, malformed and oversized bridge
   messages, and an extension unpack that was interrupted before finishing.
+- Tests and benchmarks on real Twitch playlists (a master and a live
+  variant playlist captured from a stream, with the viewer's details and
+  signed tokens replaced), in `src/twitch_adblock/fixtures`.
 
 ### Changed
 
