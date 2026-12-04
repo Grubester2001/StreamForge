@@ -18,6 +18,7 @@
 //! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
 //! | Filter-list ad blocking, every site       | [`blocklist`]                  |
 //! | Jellyfin servers and the app's own pages  | [`jellyfin`]                   |
+//! | Add sites window (the user's own sites)   | [`site_editor`]                |
 //! | Tray icon / shortcuts / single instance   | [`tray`], [`shortcuts`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
@@ -54,8 +55,8 @@ mod window;
 // from every module of the app, as if they were declared here.
 use streamforge::blocklist;
 use streamforge::{
-    betterttv, config, extensions, http, jellyfin, platform, random, sponsorblock, twitch_adblock,
-    youtube_tweaks,
+    betterttv, config, extensions, http, jellyfin, platform, random, site_editor, sponsorblock,
+    twitch_adblock, youtube_tweaks,
 };
 
 use app::App;
@@ -190,6 +191,10 @@ enum UserEvent {
         /// As in [`UserEvent::JellyfinConnect`].
         resume: bool,
     },
+    /// The Add sites window saved the user's sites (already checked).
+    CustomSites(Vec<platform::CustomSite>),
+    /// The Add sites window asked for a restart, so its changes apply.
+    Restart,
 }
 
 fn main() {
@@ -441,19 +446,37 @@ fn build_webview(spec: &SiteViewSpec<'_>, web_context: &mut WebContext) -> wry::
         .with_document_title_changed_handler(move |title| {
             let _ = title_proxy.send_event(UserEvent::TitleChanged(view, title));
         });
-    // The app's own pages (Jellyfin's connect and setup pages). On Linux
-    // the scheme is served once for every view instead ([`serve_app_scheme`]):
-    // WebKitGTK registers a scheme for the whole browser profile, and wry
-    // refuses to register it a second time.
-    #[cfg(not(target_os = "linux"))]
-    {
-        let page_proxy = proxy.clone();
-        builder = builder.with_custom_protocol(jellyfin::SCHEME.to_owned(), move |_id, request| {
-            app_page(&request.uri().to_string(), &page_proxy)
-        });
-    }
+    attach_site_view(with_app_pages(builder, proxy), spec.window)
+}
 
-    attach_site_view(builder, spec.window)
+/// Serve the app's own pages (Jellyfin's, Add sites) to the web view
+/// `builder` describes. On Linux the scheme is served once for every view
+/// instead ([`serve_app_scheme`]): WebKitGTK registers a scheme for the
+/// whole browser profile, and wry refuses to register it a second time.
+///
+/// # Arguments
+///
+/// * `builder` - The web view being built.
+/// * `proxy` - Where the pages' actions go.
+#[cfg(not(target_os = "linux"))]
+fn with_app_pages<'a>(
+    builder: WebViewBuilder<'a>,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> WebViewBuilder<'a> {
+    let proxy = proxy.clone();
+    builder.with_custom_protocol(jellyfin::SCHEME.to_owned(), move |_id, request| {
+        app_page(&request.uri().to_string(), &proxy)
+    })
+}
+
+/// Linux: the scheme is already served for the whole profile (see the
+/// other platforms' version), so the builder is returned as it is.
+#[cfg(target_os = "linux")]
+fn with_app_pages<'a>(
+    builder: WebViewBuilder<'a>,
+    _proxy: &EventLoopProxy<UserEvent>,
+) -> WebViewBuilder<'a> {
+    builder
 }
 
 /// Ctrl+scroll, Ctrl+= / Ctrl+- and Ctrl+0 page zoom for a site view
@@ -807,17 +830,66 @@ fn with_shared_settings<'a>(
     builder
 }
 
-/// Open a bundled extension's settings page in a window of its own. Same
-/// profile as the main view, so settings changes reach the YouTube page
-/// right away through `chrome.storage`.
+/// What a settings window shows: a bundled extension's settings page, or
+/// the app's Add sites page.
+#[derive(Debug, Clone, PartialEq)]
+struct SettingsWindow {
+    /// The title bar text.
+    title: String,
+    /// The page it opens at.
+    url: String,
+    /// Pages whose URL starts with this stay in the window (the page's
+    /// own links and forms).
+    own_prefix: String,
+    /// The window's inner size, in logical pixels.
+    width: f64,
+    height: f64,
+    /// Whether the user may resize the window.
+    resizable: bool,
+}
+
+impl SettingsWindow {
+    /// A bundled extension's settings page.
+    ///
+    /// # Arguments
+    ///
+    /// * `ext` - Whose settings.
+    /// * `extension_id` - The id WebView2 gave the extension.
+    fn extension(ext: extensions::Bundled, extension_id: &str) -> Self {
+        let page = ext.settings_page();
+        Self {
+            title: format!("{} settings", ext.display_name()),
+            url: extensions::page_url(extension_id, page.path),
+            own_prefix: extensions::page_url(extension_id, ""),
+            width: page.width,
+            height: page.height,
+            resizable: page.resizable,
+        }
+    }
+
+    /// The Add sites page (src/site_editor).
+    fn site_editor() -> Self {
+        Self {
+            title: "Add sites".to_owned(),
+            url: site_editor::PAGE_URL.to_owned(),
+            own_prefix: site_editor::PAGE_URL.to_owned(),
+            width: 640.0,
+            height: 760.0,
+            resizable: true,
+        }
+    }
+}
+
+/// Open a settings page in a window of its own. Same profile as the main
+/// view, so an extension's settings reach the YouTube page right away
+/// through `chrome.storage`.
 ///
 /// # Arguments
 ///
 /// * `target` - Creates the window.
-/// * `ext` - Whose settings.
-/// * `extension_id` - The id WebView2 gave the extension.
+/// * `page` - What the window shows.
 /// * `cfg` - The shared web view settings.
-/// * `proxy` - Where links from the page go.
+/// * `proxy` - Where links and the app pages' actions go.
 /// * `web_context` - The main view's profile.
 ///
 /// # Returns
@@ -826,34 +898,34 @@ fn with_shared_settings<'a>(
 /// (logged).
 fn open_settings(
     target: &EventLoopWindowTarget<UserEvent>,
-    ext: extensions::Bundled,
-    extension_id: &str,
+    page: &SettingsWindow,
     cfg: &Config,
     proxy: &EventLoopProxy<UserEvent>,
     web_context: &mut WebContext,
 ) -> Option<(Window, WebView)> {
-    let settings_page = ext.settings_page();
-    let title = format!("{} settings", ext.display_name());
-    let settings_window = window::create_secondary(
-        target,
-        &title,
-        settings_page.width,
-        settings_page.height,
-        settings_page.resizable,
-    )?;
-    let page = extensions::page_url(extension_id, settings_page.path);
-    let own_origin = extensions::page_url(extension_id, "");
+    let SettingsWindow {
+        title,
+        url,
+        own_prefix,
+        ..
+    } = page;
+    let settings_window =
+        window::create_secondary(target, title, page.width, page.height, page.resizable)?;
+    let own_prefix = own_prefix.clone();
     let nav_proxy = proxy.clone();
-    let builder = with_shared_settings(
-        WebViewBuilder::new_with_web_context(web_context),
-        cfg,
+    let builder = with_app_pages(
+        with_shared_settings(
+            WebViewBuilder::new_with_web_context(web_context),
+            cfg,
+            proxy,
+        ),
         proxy,
     )
-    .with_url(&page)
+    .with_url(url)
     // Its own pages stay here; a YouTube link opens in the main window,
     // anything else in the browser.
     .with_navigation_handler(move |url| {
-        if url.starts_with(&own_origin) {
+        if url.starts_with(&own_prefix) {
             return true;
         }
         match route(&url) {
@@ -867,11 +939,13 @@ fn open_settings(
     });
     match attach(builder, &settings_window) {
         Ok(view) => {
+            #[cfg(target_os = "linux")]
+            add_zoom_controls(&view);
             settings_window.set_visible(true);
             Some((settings_window, view))
         }
         Err(e) => {
-            log::warn!(target: "extensions", "could not open the {title}: {e}");
+            log::warn!(target: "window", "could not open {title:?}: {e}");
             None
         }
     }
@@ -921,7 +995,8 @@ fn bridge_sender(sender: &wry::http::Uri) -> Option<Platform> {
 }
 
 /// Answer a request for one of the app's own pages, and start whatever the
-/// page asks for (connecting to Jellyfin, saving its servers).
+/// page asks for (connecting to Jellyfin, saving its servers or the user's
+/// sites, restarting).
 ///
 /// Runs inside the web view's request callback, so the work itself is only
 /// posted to the event loop.
@@ -938,23 +1013,16 @@ fn app_page(
     uri: &str,
     proxy: &EventLoopProxy<UserEvent>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
-    if let Ok(url) = url::Url::parse(uri)
-        && url.path().starts_with(betterttv::URL_PATH)
-    {
-        return betterttv_file(url.path());
+    let url = url::Url::parse(uri).ok();
+    // `map_or` gives "" for an unparsable URL, which no page answers.
+    let path = url.as_ref().map_or("", url::Url::path);
+    if path.starts_with(betterttv::URL_PATH) {
+        return betterttv_file(path);
     }
-    let (status, html) = match jellyfin::page(uri) {
-        jellyfin::PageAction::Show(html) => (200, html),
-        jellyfin::PageAction::Connect { html, resume } => {
-            let _ = proxy.send_event(UserEvent::JellyfinConnect { resume });
-            (200, html)
-        }
-        jellyfin::PageAction::Save { html, servers } => {
-            let _ = proxy.send_event(UserEvent::JellyfinServers(servers));
-            (200, html)
-        }
-        jellyfin::PageAction::Forbidden => (403, "Forbidden".to_owned()),
-        jellyfin::PageAction::NotFound => (404, "Not found".to_owned()),
+    let (status, html) = if site_editor::is_page(path) {
+        site_editor_page(uri, proxy)
+    } else {
+        jellyfin_page(uri, proxy)
     };
     wry::http::Response::builder()
         .status(status)
@@ -970,6 +1038,48 @@ fn app_page(
         )
         .body(std::borrow::Cow::Owned(html.into_bytes()))
         .unwrap_or_else(|_| empty_response())
+}
+
+/// Answer a request for one of the Jellyfin pages (see [`app_page`]).
+///
+/// # Returns
+///
+/// The HTTP status and the page.
+fn jellyfin_page(uri: &str, proxy: &EventLoopProxy<UserEvent>) -> (u16, String) {
+    match jellyfin::page(uri) {
+        jellyfin::PageAction::Show(html) => (200, html),
+        jellyfin::PageAction::Connect { html, resume } => {
+            let _ = proxy.send_event(UserEvent::JellyfinConnect { resume });
+            (200, html)
+        }
+        jellyfin::PageAction::Save { html, servers } => {
+            let _ = proxy.send_event(UserEvent::JellyfinServers(servers));
+            (200, html)
+        }
+        jellyfin::PageAction::Forbidden => (403, "Forbidden".to_owned()),
+        jellyfin::PageAction::NotFound => (404, "Not found".to_owned()),
+    }
+}
+
+/// Answer a request for one of the Add sites pages (see [`app_page`]).
+///
+/// # Returns
+///
+/// The HTTP status and the page.
+fn site_editor_page(uri: &str, proxy: &EventLoopProxy<UserEvent>) -> (u16, String) {
+    match site_editor::page(uri) {
+        site_editor::PageAction::Show(html) => (200, html),
+        site_editor::PageAction::Save { html, sites } => {
+            let _ = proxy.send_event(UserEvent::CustomSites(sites));
+            (200, html)
+        }
+        site_editor::PageAction::Restart(html) => {
+            let _ = proxy.send_event(UserEvent::Restart);
+            (200, html)
+        }
+        site_editor::PageAction::Forbidden => (403, "Forbidden".to_owned()),
+        site_editor::PageAction::NotFound => (404, "Not found".to_owned()),
+    }
 }
 
 /// BetterTTV's downloaded copy, kept in the app's data folder.

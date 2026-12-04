@@ -22,6 +22,12 @@ All notable changes to this project are documented here. The format follows
   finds its player, so the media keys, the shortcuts and resume on start
   work there too. The site table is now filled at startup instead of
   being fixed when the app is built.
+- **Settings → Add sites…**: a window to add and remove those sites
+  without editing config.json. A name and a home page are enough (the
+  domain comes from the home page); a site the app would refuse is
+  refused there with the reason, and **Restart now** applies the
+  changes. A domain that is, or is under, a built-in site's is now
+  refused, from config.json too.
 
 - **SponsorBlock on Linux**: WebKitGTK runs no browser extensions, so a
   page script skips the segments instead. The app fetches each video's

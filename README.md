@@ -145,8 +145,9 @@ downloads the pinned linuxdeploy tools it uses.
   media widget (GNOME, KDE, ...) shows the site, channel and title and has
   working buttons.
 - **Sites of your own**: any video or music site that plays in the page
-  can be added in config.json and gets a menu entry, the tray, the media
-  keys and resume on start. See [Your own sites](#your-own-sites) below.
+  can be added with **Settings → Add sites…** (or in config.json) and gets
+  a menu entry, the tray, the media keys and resume on start. See
+  [Your own sites](#your-own-sites) below.
 - **Global shortcuts** of your own, for play/pause, next, previous,
   seeking, mute, the mini player, showing the window and switching sites.
   None are set by default; see [Shortcuts](#shortcuts) below.
@@ -387,8 +388,15 @@ inside the Brave browser).
 
 ## Your own sites
 
-An entry under `sites` in config.json with a `name`, a `home` page and
-a `domain` adds a site, after the built-in ones, at the next start:
+**Settings → Add sites…** opens a window for this: enter the site's name
+and home page (the domain is taken from the home page unless you give
+one), and **Add site**. The window lists the sites you added, each with a
+**Remove** button, and says why one it lists was not added. Changes apply
+at the next start; **Restart now** restarts the app for you.
+
+The window writes config.json, where an entry under `sites` with a
+`name`, a `home` page and a `domain` adds a site, after the built-in
+ones, at the next start:
 
 ```jsonc
 "sites": {
@@ -402,8 +410,10 @@ a `domain` adds a site, after the built-in ones, at the next start:
 ```
 
 The key (`odysee`) is the site's id: lowercase letters, digits, `-` and `.`,
-and not a built-in site's. An entry the app cannot use is left out with a
-warning in the log.
+and not a built-in site's (the window uses the domain). The domain may
+not be, or be under, a built-in site's (`m.youtube.com` belongs to
+YouTube). An entry the app cannot use is left out with a warning in the
+log.
 
 The built-in sites have a script written for each
 ([src/platform/sites.toml](src/platform/sites.toml)); an added site gets a

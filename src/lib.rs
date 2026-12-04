@@ -15,6 +15,7 @@
 //! | [`jellyfin`]        | Jellyfin servers: addresses, setup page, choosing  |
 //! | [`platform`]        | Which sites exist and what differs between them    |
 //! | [`random`]          | Random identifiers                                 |
+//! | [`site_editor`]     | The Add sites window: the user's own sites         |
 //! | [`twitch_adblock`]  | Twitch ad blocking (a port of `vaft`)              |
 //! | [`youtube_tweaks`]  | YouTube's quality, theme and hidden parts          |
 
@@ -26,6 +27,7 @@ pub mod http;
 pub mod jellyfin;
 pub mod platform;
 pub mod random;
+pub mod site_editor;
 pub mod split;
 pub mod sponsorblock;
 pub mod twitch_adblock;

@@ -118,6 +118,14 @@ pub enum CustomSiteError {
     /// `domain` (or a `signIn` entry) is not a domain name.
     #[error("site \"{id}\": \"{domain}\" is not a domain name like example.com")]
     BadDomain { id: String, domain: String },
+    /// `domain` is, contains or is under a built-in site's domain, whose
+    /// pages that site already answers for.
+    #[error("site \"{id}\": {domain} belongs to {site}, which is built in")]
+    TakenDomain {
+        id: String,
+        domain: String,
+        site: &'static str,
+    },
     /// `home` is not an http(s) address on the site's domain.
     #[error("site \"{id}\": home \"{home}\" must be an http(s) address on {domain}")]
     BadHome {
@@ -145,7 +153,7 @@ pub fn register(custom: &[CustomSite]) -> Vec<CustomSiteError> {
     let mut errors = Vec::new();
     let sites = custom
         .iter()
-        .filter_map(|site| validate(site).map_err(|e| errors.push(e)).ok())
+        .filter(|site| validate(site).map_err(|e| errors.push(e)).is_ok())
         .map(leak_site)
         .collect();
     if REGISTRY.set(Registry::new(sites)).is_err() {
@@ -154,12 +162,18 @@ pub fn register(custom: &[CustomSite]) -> Vec<CustomSiteError> {
     errors
 }
 
-/// Check `site` before it joins the table.
+/// Check `site` as [`register`] does before it joins the table (also used
+/// by the Add sites window, to refuse a site before it is saved).
+///
+/// # Arguments
+///
+/// * `site` - The site to check.
 ///
 /// # Errors
 ///
-/// The first [`CustomSiteError`] that applies.
-fn validate(site: &CustomSite) -> Result<&CustomSite, CustomSiteError> {
+/// The first [`CustomSiteError`] that applies ([`CustomSiteError::TooLate`]
+/// never does).
+pub fn validate(site: &CustomSite) -> Result<(), CustomSiteError> {
     let id = &site.id;
     if id.is_empty()
         || !id
@@ -182,6 +196,21 @@ fn validate(site: &CustomSite) -> Result<&CustomSite, CustomSiteError> {
             domain: domain.clone(),
         });
     }
+    // Pages belong to the first site that owns their host, so a built-in
+    // site's domain (or one around it, or under it) would never be this one's.
+    if let Some(taken) = BUILT_IN_SITES.iter().find(|built_in| match built_in.place {
+        Place::Web { domain, .. } => {
+            is_domain_or_subdomain(&site.domain, domain)
+                || is_domain_or_subdomain(domain, &site.domain)
+        }
+        Place::Jellyfin => false,
+    }) {
+        return Err(CustomSiteError::TakenDomain {
+            id: id.clone(),
+            domain: site.domain.clone(),
+            site: taken.name,
+        });
+    }
     let home_ok = url::Url::parse(&site.home).is_ok_and(|home| {
         matches!(home.scheme(), "http" | "https")
             && home
@@ -195,7 +224,7 @@ fn validate(site: &CustomSite) -> Result<&CustomSite, CustomSiteError> {
             domain: site.domain.clone(),
         });
     }
-    Ok(site)
+    Ok(())
 }
 
 /// The built-in sites' ids, in menu order, read without filling the site
@@ -714,9 +743,17 @@ mod tests {
         let bad_domain = custom("tv", "https://example.com/", "example");
         let off_site = custom("tv", "https://evil.com/", "example.com");
         let not_http = custom("tv", "file:///C:/x.html", "example.com");
+        let under_youtube = custom("yt", "https://m.youtube.com/", "m.youtube.com");
 
-        assert_eq!(validate(&good), Ok(&good));
-        assert_eq!(validate(&dotted), Ok(&dotted));
+        assert_eq!(validate(&good), Ok(()));
+        assert_eq!(validate(&dotted), Ok(()));
+        assert!(matches!(
+            validate(&under_youtube),
+            Err(CustomSiteError::TakenDomain {
+                site: "YouTube",
+                ..
+            })
+        ));
         assert!(matches!(validate(&bad_id), Err(CustomSiteError::BadId(_))));
         assert!(matches!(
             validate(&built_in),

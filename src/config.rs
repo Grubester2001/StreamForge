@@ -239,6 +239,13 @@ pub struct SiteState {
     extra: Map<String, Value>,
 }
 
+impl SiteState {
+    /// A whole site the user added: it has a name, a home and a domain.
+    fn is_custom(&self) -> bool {
+        self.name.is_some() && self.home.is_some() && self.domain.is_some()
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct WindowSize {
     pub width: f64,
@@ -921,6 +928,46 @@ impl Config {
             .collect()
     }
 
+    /// Make the user's sites (see [`Self::custom_sites`]) exactly `sites`,
+    /// as the Add sites window does: entries of sites not in the list are
+    /// removed (with their `lastUrl`), and the listed ones are added or
+    /// updated. An entry with only some of `name`, `home` and `domain` (a
+    /// hand edit in progress) is left alone. Applied at the next start.
+    ///
+    /// # Arguments
+    ///
+    /// * `sites` - The sites, already checked
+    ///   ([`crate::platform::validate`]).
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the config.
+    pub fn set_custom_sites(&mut self, sites: &[CustomSite]) -> bool {
+        let mut changed = false;
+        // `retain` keeps the entries the closure returns `true` for, like a
+        // dict comprehension that filters in place.
+        self.sites.retain(|id, state| {
+            let keep = !state.is_custom() || sites.iter().any(|site| site.id == *id);
+            changed |= !keep;
+            keep
+        });
+        for site in sites {
+            let state = self.sites.entry(site.id.clone()).or_default();
+            let same = state.name.as_ref() == Some(&site.name)
+                && state.home.as_ref() == Some(&site.home)
+                && state.domain.as_ref() == Some(&site.domain)
+                && state.sign_in == site.sign_in;
+            if !same {
+                state.name = Some(site.name.clone());
+                state.home = Some(site.home.clone());
+                state.domain = Some(site.domain.clone());
+                site.sign_in.clone_into(&mut state.sign_in);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// Show or hide a site in the menu bar and the tray (from the next
     /// start). Hiding the last visible site is refused.
     ///
@@ -1379,6 +1426,34 @@ mod tests {
         assert_eq!(json["sites"]["mytv"]["signIn"][0], "auth.example.net");
         assert!(json["sites"]["kick"].get("name").is_none());
         assert!(json["sites"]["kick"].get("signIn").is_none());
+    }
+
+    #[test]
+    fn the_add_sites_window_replaces_only_whole_custom_sites() {
+        let mut cfg: Config = serde_json::from_str(
+            r#"{ "sites": {
+                "kick": { "lastUrl": "https://kick.com/x" },
+                "old": { "name": "Old", "home": "https://old.example.com/",
+                         "domain": "old.example.com", "lastUrl": "https://old.example.com/v" },
+                "half": { "name": "Half" }
+            } }"#,
+        )
+        .expect("valid config");
+        let new = CustomSite {
+            id: "ppv.st".to_owned(),
+            name: "PPV".to_owned(),
+            home: "https://ppv.st/".to_owned(),
+            domain: "ppv.st".to_owned(),
+            sign_in: Vec::new(),
+        };
+
+        assert!(cfg.set_custom_sites(std::slice::from_ref(&new)));
+        assert!(!cfg.set_custom_sites(std::slice::from_ref(&new)));
+
+        assert_eq!(cfg.custom_sites(), [new]);
+        assert!(!cfg.sites.contains_key("old"));
+        assert!(cfg.sites.contains_key("half"));
+        assert_eq!(cfg.last_url(Platform::Kick), "https://kick.com/x");
     }
 
     #[test]

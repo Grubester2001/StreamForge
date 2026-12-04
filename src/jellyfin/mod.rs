@@ -397,8 +397,9 @@ fn connecting_html(servers: &[Url]) -> String {
         .replace("{{SETUP_URL}}", SETUP_URL)
 }
 
-/// `text` with the characters that mean something in HTML escaped.
-fn escape_html(text: &str) -> String {
+/// `text` with the characters that mean something in HTML escaped (also
+/// used by the app's other pages, src/site_editor).
+pub(crate) fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {

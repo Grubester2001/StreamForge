@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add sites</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0f0f0f; color: #e8e8e8;
+         font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { width: min(36rem, 90vw); margin: 1.5rem auto 2rem; }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
+  h2 { font-size: 1.1rem; font-weight: 600; margin: 1.75rem 0 .5rem; }
+  p { margin: .5rem 0; color: #b5b5b5; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 1rem; padding: .6rem .75rem; margin: .4rem 0;
+       background: #1c1c1c; border: 1px solid #2c2c2c; border-radius: 6px; }
+  li div { flex: 1; min-width: 0; }
+  li strong { display: block; }
+  .url { display: block; color: #9a9a9a; font-size: 13px;
+         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .empty { color: #9a9a9a; }
+  label { display: block; margin: 1rem 0 .3rem; font-weight: 600; }
+  input[type=text] { box-sizing: border-box; width: 100%; padding: .5rem .7rem;
+         background: #1c1c1c; color: #e8e8e8; border: 1px solid #3a3a3a; border-radius: 6px;
+         font: inherit; }
+  input[type=text]:focus { outline: 2px solid #00a4dc; outline-offset: 1px; }
+  button { padding: .5rem 1.2rem; border: 0; border-radius: 6px; background: #00a4dc;
+           color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: #0090c2; }
+  button.secondary { background: #333; }
+  button.secondary:hover { background: #444; }
+  form.add button { margin-top: 1.25rem; }
+  li form, .notice form { margin: 0; }
+  .error { padding: .6rem .75rem; border-radius: 6px; background: #3a1d1d; color: #ffb4b4; }
+  li .error { display: block; padding: 0; background: none; font-size: 13px; }
+  .notice { display: flex; align-items: center; gap: 1rem; padding: .6rem .75rem;
+            border-radius: 6px; background: #13303b; }
+  .notice p { flex: 1; margin: 0; color: #cdeaf5; }
+  .hint { font-size: 13px; margin: .3rem 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Add sites</h1>
+  <p>Add a video or music site that plays in the page. It gets an entry in
+     the menu bar and the tray, and the media keys and resume on start work
+     there too.</p>
+  {{NOTICE}}
+  <h2>Your sites</h2>
+  {{SITES}}
+  <h2>New site</h2>
+  {{ERROR}}
+  <form class="add" method="get" action="{{ADD_URL}}">
+    <label for="name">Name</label>
+    <input type="text" id="name" name="name" value="{{NAME}}" placeholder="My TV" autofocus>
+    <label for="home">Home page</label>
+    <input type="text" id="home" name="home" value="{{HOME}}" spellcheck="false"
+           placeholder="https://watch.example.com/live">
+    <p class="hint">The page the site opens at.</p>
+    <label for="domain">Domain (optional)</label>
+    <input type="text" id="domain" name="domain" value="{{DOMAIN}}" spellcheck="false"
+           placeholder="example.com">
+    <p class="hint">Pages on this domain and its subdomains stay in the app. Empty: the
+       home page's, without "www.".</p>
+    <label for="signIn">Sign-in domains (optional)</label>
+    <input type="text" id="signIn" name="signIn" value="{{SIGN_IN}}" spellcheck="false"
+           placeholder="auth.example.net">
+    <p class="hint">Other domains the site's sign-in pages use, separated by spaces.</p>
+    <input type="hidden" name="token" value="{{TOKEN}}">
+    <button type="submit">Add site</button>
+  </form>
+</main>
+</body>
+</html>

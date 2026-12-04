@@ -20,9 +20,10 @@ use crate::sleep_timer::SleepTimer;
 use crate::tray::{Tray, TrayAction};
 use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, plan_open};
 use crate::{
-    RESTARTED_FLAG, SiteViewSpec, UserEvent, betterttv, build_webview, config,
+    RESTARTED_FLAG, SettingsWindow, SiteViewSpec, UserEvent, betterttv, build_webview, config,
     create_webview_with_retry, extensions, forward_os_events, jellyfin, mini_player, open_settings,
-    platform_for_url, sponsorblock, twitch_adblock, url_from_args, window, youtube_tweaks,
+    platform_for_url, site_editor, sponsorblock, twitch_adblock, url_from_args, window,
+    youtube_tweaks,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -47,8 +48,9 @@ const EXTENSION_WAIT: Duration = Duration::from_secs(5);
 /// Rust drops fields in the order they are declared, so the web views come
 /// before the profile and the windows that host them.
 pub struct App {
-    /// A bundled extension's settings window, while it is open.
-    settings: Option<(extensions::Bundled, Window, WebView)>,
+    /// The settings window (an extension's, or Add sites), while it is
+    /// open. One at a time: opening another replaces it.
+    settings: Option<(Settings, Window, WebView)>,
     /// The site view on screen.
     active: SiteView,
     /// A site view kept playing, hidden, while another site is shown.
@@ -101,6 +103,15 @@ pub struct App {
     quitting: bool,
 }
 
+/// Which settings window is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settings {
+    /// A bundled extension's settings page.
+    Extension(extensions::Bundled),
+    /// Settings → Add sites… (src/site_editor).
+    Sites,
+}
+
 /// The state of side by side.
 #[derive(Debug, Clone, Copy)]
 struct SideBySide {
@@ -138,10 +149,13 @@ impl App {
         instance: Option<crate::instance::Primary>,
     ) -> anyhow::Result<Self> {
         let cfg = Config::load();
-        // The user's sites join the table before anything asks for a site.
-        for err in crate::platform::register(&cfg.custom_sites()) {
+        // The user's sites join the table before anything asks for a site,
+        // and the Add sites window starts from them.
+        let custom_sites = cfg.custom_sites();
+        for err in crate::platform::register(&custom_sites) {
             log::warn!(target: "config", "{err}");
         }
+        site_editor::init(&custom_sites);
         // Before the web view exists, so its handlers know the servers' pages.
         jellyfin::set_servers(&cfg.jellyfin_servers());
         let proxy = event_loop.create_proxy();
@@ -445,6 +459,8 @@ impl App {
             UserEvent::JellyfinConnected { server, resume } => {
                 self.on_jellyfin_connected(server.as_ref(), resume);
             }
+            UserEvent::CustomSites(sites) => self.set_custom_sites(&sites),
+            UserEvent::Restart => self.restart_app(control_flow),
         }
     }
 
@@ -992,6 +1008,9 @@ impl App {
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }
+            MenuBarAction::AddSites => {
+                self.show_settings(Settings::Sites, &SettingsWindow::site_editor(), target);
+            }
             MenuBarAction::SiteVisible(platform, visible) => {
                 self.set_site_visible(platform, visible);
             }
@@ -1161,19 +1180,12 @@ impl App {
         load_url(&view.webview, jellyfin::rebase(last, server).as_str());
     }
 
-    /// Bring `ext`'s settings window forward, or open it (closing another
-    /// extension's).
+    /// Bring `ext`'s settings window forward, or open it.
     fn show_extension_settings(
         &mut self,
         ext: extensions::Bundled,
         target: &EventLoopWindowTarget<UserEvent>,
     ) {
-        if let Some((open, window, _)) = &self.settings
-            && *open == ext
-        {
-            show_window(window);
-            return;
-        }
         let Some((_, id)) = self.extension_ids.iter().find(|(e, _)| *e == ext) else {
             log::warn!(
                 target: "extensions",
@@ -1182,15 +1194,36 @@ impl App {
             );
             return;
         };
-        self.settings = open_settings(
-            target,
-            ext,
-            id,
-            &self.cfg,
-            &self.proxy,
-            &mut self.web_context,
-        )
-        .map(|(window, view)| (ext, window, view));
+        let page = SettingsWindow::extension(ext, id);
+        self.show_settings(Settings::Extension(ext), &page, target);
+    }
+
+    /// Bring the `which` settings window forward, or open it showing
+    /// `page` (closing another settings window).
+    fn show_settings(
+        &mut self,
+        which: Settings,
+        page: &SettingsWindow,
+        target: &EventLoopWindowTarget<UserEvent>,
+    ) {
+        if let Some((open, window, _)) = &self.settings
+            && *open == which
+        {
+            show_window(window);
+            return;
+        }
+        self.settings = open_settings(target, page, &self.cfg, &self.proxy, &mut self.web_context)
+            .map(|(window, view)| (which, window, view));
+    }
+
+    /// The Add sites window saved the user's sites: into config.json, for
+    /// the next start.
+    fn set_custom_sites(&mut self, sites: &[crate::platform::CustomSite]) {
+        site_editor::set_sites(sites);
+        if self.cfg.set_custom_sites(sites) {
+            log::info!(target: "config", "{} site(s) of your own saved", sites.len());
+            self.save_now();
+        }
     }
 
     /// Settings → a bundled extension's switch: install or enable it, or
@@ -1216,7 +1249,7 @@ impl App {
             && self
                 .settings
                 .as_ref()
-                .is_some_and(|(open, _, _)| *open == ext)
+                .is_some_and(|(open, _, _)| *open == Settings::Extension(ext))
         {
             self.settings = None;
         }
