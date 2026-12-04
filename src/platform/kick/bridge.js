@@ -15,8 +15,10 @@
 //   <video> for ads (static.kick.com/ads/...); it is never touched.
 //
 // WHAT COUNTS AS "PLAYING MEDIA"
-//   Only watch pages: a live channel (/<slug>) or a past broadcast
-//   (/<slug>/videos/<uuid>). The muted preview on the front page is ignored.
+//   Only watch pages: a live channel (/<slug>), a past broadcast
+//   (/<slug>/videos/<uuid>) or a clip (/<slug>/clips/clip_<id>). The muted
+//   preview on the front page is ignored. All three use the same player and
+//   page elements.
 //
 // PAGE ELEMENTS USED (as of 2026-12; Kick marks them with data-testid)
 //   [data-testid="livestream-title"]  stream or broadcast title (full text in
@@ -24,8 +26,8 @@
 //   [data-testid="channel-username"]  the channel's display name
 //
 // NOT SUPPORTED ON KICK: next / previous (there is no queue). Seeking only
-// works on past broadcasts, not live streams. The 18+ notice on mature
-// streams is left for the viewer to answer.
+// works on past broadcasts and clips, not live streams. The 18+ notice on
+// mature streams is left for the viewer to answer.
 // =============================================================================
 (() => {
   'use strict';
@@ -58,8 +60,10 @@
   ]);
   const SLUG_RE = /^[a-zA-Z0-9_-]{2,25}$/;
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  // "clip_01KWZ9HNZS5V7BF1JG7AGCE0FV": "clip_" and a 26-character ULID.
+  const CLIP_RE = /^clip_[0-9a-z]{26}$/i;
 
-  /** `{ kind: 'live' | 'vod', id, url }` for watch pages, else null. */
+  /** `{ kind: 'live' | 'vod' | 'clip', id, url }` for watch pages, else null. */
   const watchPage = () => {
     const parts = location.pathname.split('/').filter(Boolean);
     const slug = (parts[0] ?? '').toLowerCase();
@@ -69,6 +73,9 @@
     }
     if (parts.length === 3 && parts[1] === 'videos' && UUID_RE.test(parts[2])) {
       return { kind: 'vod', id: parts[2], url: `https://kick.com/${slug}/videos/${parts[2]}` };
+    }
+    if (parts.length === 3 && parts[1] === 'clips' && CLIP_RE.test(parts[2])) {
+      return { kind: 'clip', id: parts[2], url: `https://kick.com/${slug}/clips/${parts[2]}` };
     }
     return null;
   };
@@ -98,7 +105,7 @@
     next: () => {},
     previous: () => {},
 
-    // Past broadcasts only; a live stream's duration is Infinity.
+    // Past broadcasts and clips only; a live stream's duration is Infinity.
     seekBy: (seconds) => {
       const v = video();
       if (!v || !Number.isFinite(v.duration)) return;

@@ -19,6 +19,7 @@
 //!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
 //!   "kick": { "lastUrl": "..." },
 //!   "rumble": { "lastUrl": "..." },
+//!   "pluto": { "lastUrl": "..." },
 //!   "pandora": { "lastUrl": "..." }, "iheartradio": { "lastUrl": "..." },
 //!   "seeburg": { "lastUrl": "..." },
 //!   "jellyfin": { "servers": ["http://192.168.1.20:8096"], "lastUrl": "..." },
@@ -84,6 +85,8 @@ pub struct Config {
 
     rumble: SiteConfig,
 
+    pluto: SiteConfig,
+
     pandora: SiteConfig,
 
     iheartradio: SiteConfig,
@@ -113,6 +116,7 @@ impl Default for Config {
             twitch: TwitchConfig::default(),
             kick: SiteConfig::default(),
             rumble: SiteConfig::default(),
+            pluto: SiteConfig::default(),
             pandora: SiteConfig::default(),
             iheartradio: SiteConfig::default(),
             seeburg: SiteConfig::default(),
@@ -307,7 +311,7 @@ pub struct TwitchConfig {
 }
 
 /// A site section with nothing to set but its resume URL: `kick`, `rumble`,
-/// `pandora`, `iheartradio`, `seeburg`.
+/// `pluto`, `pandora`, `iheartradio`, `seeburg`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SiteConfig {
@@ -756,6 +760,7 @@ impl Config {
             Platform::Twitch => &self.twitch.last_url,
             Platform::Kick => &self.kick.last_url,
             Platform::Rumble => &self.rumble.last_url,
+            Platform::Pluto => &self.pluto.last_url,
             Platform::Pandora => &self.pandora.last_url,
             Platform::IHeartRadio => &self.iheartradio.last_url,
             Platform::Seeburg => &self.seeburg.last_url,
@@ -779,6 +784,7 @@ impl Config {
             Platform::Twitch => &mut self.twitch.last_url,
             Platform::Kick => &mut self.kick.last_url,
             Platform::Rumble => &mut self.rumble.last_url,
+            Platform::Pluto => &mut self.pluto.last_url,
             Platform::Pandora => &mut self.pandora.last_url,
             Platform::IHeartRadio => &mut self.iheartradio.last_url,
             Platform::Seeburg => &mut self.seeburg.last_url,
@@ -1038,6 +1044,7 @@ mod tests {
                 Platform::Rumble,
                 "https://rumble.com/v7abc12-some-video.html",
             ),
+            (Platform::Pluto, "https://pluto.tv/us/watch/live-tv/28681/"),
         ];
         for (platform, own_url) in cases {
             let mut cfg = Config {

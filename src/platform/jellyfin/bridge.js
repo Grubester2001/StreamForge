@@ -43,8 +43,8 @@
   // The other sites have their own bridges, and the app's own pages none.
   const host = location.hostname;
   const OTHER_SITES = [
-    'youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'rumble.com', 'pandora.com', 'iheart.com',
-    'seeburg1000.com',
+    'youtube.com', 'youtu.be', 'twitch.tv', 'kick.com', 'rumble.com', 'pluto.tv', 'pandora.com',
+    'iheart.com', 'seeburg1000.com',
   ];
   if (host === 'streamforge.localhost') return;
   if (OTHER_SITES.some((d) => host === d || host.endsWith(`.${d}`))) return;

@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Pluto TV** (pluto.tv): free live TV channels and on-demand movies and
+  shows, as a site of its own in the menu bar and the tray. Play/Pause works
+  from the tray and the media keys, and the tray tooltip shows the channel
+  and the programme on now (or the movie or show's title). On live TV,
+  Next/Previous switch to the channel below/above in the guide. The app
+  reopens the last channel or title with `resumeOnStart` (`pluto.lastUrl`).
+- **Kick clips** (`kick.com/<channel>/clips/clip_...`): Play/Pause, seeking,
+  the tray tooltip and resume work for clips as they do for past broadcasts.
+- **Rumble Next/Previous**: Next (tray, media keys) opens the first video in
+  Rumble's up-next list, skipping its sponsored entries; Previous goes back a
+  page.
+- **Windows installer** (`streamforge-<version>-windows-x64-setup.exe`):
+  installs for the current user without an administrator prompt (or for all
+  users), adds a Start-menu entry and an uninstaller, and downloads and
+  installs the WebView2 runtime when it is missing. Uninstalling keeps the
+  settings and sign-ins. The portable `.exe` is still published.
+- **Linux downloads**: a `.deb` package (with a desktop entry and icon) and
+  a `.tar.gz`, for x86-64 and ARM64, attached to every release.
+- Tests for the Windows media-key bindings, malformed and oversized bridge
+  messages, and an extension unpack that was interrupted before finishing.
+
 ## [1.9.0] - 2026-12-02
 
 ### Added

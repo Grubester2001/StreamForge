@@ -28,9 +28,16 @@
 //   .video-header-container h1                 the video or stream title
 //   .media-by--a .media-heading-name           the channel name
 //   .live-video-view-count-status-streaming    present while live
+//   rum-videos-grid[collection="video.autoplay"] rum-video-thumbnail
+//                                              the up-next list; each entry's
+//                                              link is in its `url` attribute
 //
-// NOT SUPPORTED ON RUMBLE: next / previous (the app does not follow
-// Rumble's up-next list). Seeking only works on uploads, not live streams.
+// NEXT / PREVIOUS
+//   Next opens the first entry of Rumble's up-next list (the video its own
+//   autoplay would pick), skipping "boosted" entries, which are ads behind
+//   an ad-server redirect. Previous goes back a page.
+//
+// Seeking only works on uploads, not live streams.
 // =============================================================================
 (() => {
   'use strict';
@@ -94,13 +101,32 @@
   };
   const pause = () => video()?.pause();
 
+  /** The first video in Rumble's up-next list that is not an ad, or null. */
+  const upNextUrl = () => {
+    const entries = document.querySelectorAll(
+      'rum-videos-grid[collection="video.autoplay"] rum-video-thumbnail',
+    );
+    for (const entry of entries) {
+      if ((entry.getAttribute('hints') ?? '').includes('boosted')) continue;
+      const href = entry.getAttribute('url');
+      if (!href) continue;
+      const url = new URL(href, location.href);
+      // Only Rumble's own video pages (not an ad server's redirect).
+      if (url.hostname === 'rumble.com' && VIDEO_PATH_RE.test(url.pathname)) return url.href;
+    }
+    return null;
+  };
+
   const commands = {
     play,
     pause,
     togglePlay: () => (isPaused() ? play() : pause()),
 
-    next: () => {},
-    previous: () => {},
+    next: () => {
+      const url = upNextUrl();
+      if (url) location.assign(url);
+    },
+    previous: () => history.back(),
 
     seekBy: (seconds) => {
       const v = video();

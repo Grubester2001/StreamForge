@@ -1,7 +1,7 @@
 # StreamForge
 
-A Rust desktop app for watching **YouTube**, **Twitch**, **Kick** and
-**Rumble** videos and live streams, your own **Jellyfin** server, and
+A Rust desktop app for watching **YouTube**, **Twitch**, **Kick**,
+**Rumble** and **Pluto TV** videos and live streams, your own **Jellyfin** server, and
 listening to **Pandora**, **iHeartRadio** and **Seeburg 1000**. Built on
 the architecture of
 [`ai_youtube_music`](../ai_youtube_music).
@@ -26,15 +26,30 @@ lists or saving the zoom level, which use WebView2. Building there needs
 The finished program is `target\release\streamforge.exe` (about 10 MB,
 with the bundled ImprovedTube extension inside).
 
+**Installing.** Each GitHub release has:
+
+| File | For |
+|---|---|
+| `streamforge-<version>-windows-x64-setup.exe` | Windows installer: Start-menu entry, uninstaller, and the WebView2 runtime if it is missing |
+| `streamforge-v<version>-windows-x64.exe` | Windows, portable: run it from anywhere |
+| `streamforge-v<version>-linux-<arch>.deb` | Debian and Ubuntu (`x86_64` or `arm64`): `sudo apt install ./streamforge-....deb` |
+| `streamforge-v<version>-linux-<arch>.tar.gz` | Other Linux distributions: unpack and run `./streamforge` |
+
+Uninstalling keeps the settings and sign-ins in `%APPDATA%\streamforge`
+and `%LOCALAPPDATA%\streamforge`.
+
 To publish a release, set the version in `Cargo.toml`, give it a dated
 section in `CHANGELOG.md`, and push a tag such as `v1.2.0`. The Release
-workflow checks that the three agree, runs the tests, builds the app and
-attaches it to a GitHub release with that changelog section as its notes.
+workflow checks that the three agree, runs the tests on Windows and Linux,
+builds the files above and attaches them to a GitHub release with that
+changelog section as its notes. To build the installer locally (with
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)), run
+`iscc /DAppVersion=1.2.0 installer\streamforge.iss` after a release build.
 
 ## Features
 
-- YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora, iHeartRadio and
-  Seeburg 1000 in a native window (WebView2).
+- YouTube, Twitch, Kick, Rumble, Pluto TV, Jellyfin, Pandora, iHeartRadio
+  and Seeburg 1000 in a native window (WebView2).
   Sign-in, subscriptions, follows, chat, quality, captions and Shorts work,
   because they are the real sites.
 - **Switch sites** with the menu bar (one entry per site) at the top of
@@ -102,11 +117,11 @@ attaches it to a GitHub release with that changelog section as its notes.
 
 ### What the controls do on each site
 
-| Control | YouTube | Twitch | Kick | Rumble | Jellyfin | Pandora, iHeartRadio, Seeburg 1000 |
-|---|---|---|---|---|---|---|
-| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts) | ✓ (videos and live) | ✓ (videos and music) | ✓ |
-| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | — | next / previous in Jellyfin's queue | Pandora: skip / replay; iHeartRadio: — |
-| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | series or artist - episode or track | artist - track (or station); Seeburg: "Background music, 24/7" |
+| Control | YouTube | Twitch | Kick | Rumble | Pluto TV | Jellyfin | Pandora, iHeartRadio, Seeburg 1000 |
+|---|---|---|---|---|---|---|---|
+| Play/Pause | ✓ | ✓ (live, past broadcasts, clips) | ✓ (live, past broadcasts, clips) | ✓ (videos and live) | ✓ (live TV, movies, episodes) | ✓ (videos and music) | ✓ |
+| Next / Previous | next / previous in a playlist (Previous goes back a page outside one); next / previous Short | — (Twitch has no queue) | — (Kick has no queue) | next: the first video in Rumble's up-next list; previous: back a page | live TV: channel down / up in the guide; on demand: — | next / previous in Jellyfin's queue | Pandora: skip / replay; iHeartRadio: — |
+| Tray tooltip | channel - video title | streamer - stream or video title | streamer - stream or video title | channel - video or stream title | channel - programme; on demand: "Pluto TV" - title | series or artist - episode or track | artist - track (or station); Seeburg: "Background music, 24/7" |
 
 ## Configuration
 
@@ -158,6 +173,7 @@ changes are overwritten when the app saves on exit.
   "rumble": {
     "lastUrl": "https://rumble.com/v....html"         // updated automatically
   },
+  "pluto": { "lastUrl": "..." },        // updated automatically
   "pandora": { "lastUrl": "..." },      // updated automatically
   "iheartradio": { "lastUrl": "..." },  // updated automatically
   "seeburg": { "lastUrl": "..." },      // updated automatically

@@ -332,6 +332,34 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_unpack_is_redone_on_next_start() {
+        // Arrange: an unpack that stopped before writing its stamp (the app
+        // was closed or the disk filled), leaving a partial folder.
+        let root = std::env::temp_dir().join(format!(
+            "streamforge_test_interrupted_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join(IMPROVEDTUBE_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("manifest.json"), "{ truncated").unwrap();
+
+        // Act
+        let unpacked = unpack(&root, IMPROVEDTUBE_DIR).unwrap();
+
+        // Assert: rewritten whole, and stamped so the next start skips it.
+        assert!(unpacked.changed);
+        let manifest = fs::read(dir.join("manifest.json")).unwrap();
+        assert!(serde_json::from_slice::<serde_json::Value>(&manifest).is_ok());
+        assert_eq!(
+            fs::read_to_string(dir.join(STAMP_FILE)).unwrap(),
+            embedded::STAMP
+        );
+        assert!(!unpack(&root, IMPROVEDTUBE_DIR).unwrap().changed);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn page_urls() {
         assert_eq!(
             page_url("abc", "menu/index.html"),

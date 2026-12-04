@@ -1,25 +1,25 @@
 name: Release
 
-# Push a tag such as `v1.2.0` to build the Windows app and publish it as a
-# GitHub release, with that version's CHANGELOG.md section as its notes.
+# Push a tag such as `v1.2.0` to build the app for Windows (portable .exe and
+# installer) and Linux (.deb and .tar.gz, x86-64 and ARM64), and publish them
+# as a GitHub release with that version's CHANGELOG.md section as its notes.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  # Needed to create the release and upload the executable.
+  # Needed to create the release and upload the files.
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  windows:
-    name: Windows release
-    runs-on: windows-latest
+  notes:
+    name: Check the version and extract the release notes
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
       - name: Check that the tag matches Cargo.toml and CHANGELOG.md
         shell: pwsh
         run: |
@@ -35,19 +35,102 @@ jobs:
           $next = ($rest | Select-String -Pattern '^## \[' | Select-Object -First 1).LineNumber
           $section = if ($next) { $rest[0..($next - 2)] } else { $rest }
           $section | Set-Content -Encoding utf8 release-notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+
+  windows:
+    name: Windows release
+    needs: notes
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
       - name: Tests
         run: cargo test --locked
       - name: Build
         run: cargo build --release --locked
-      - name: Publish the release
+      - name: Installer
         shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+          }
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          & $iscc /Q "/DAppVersion=$version" installer\streamforge.iss
+          if ($LASTEXITCODE) { throw "the installer did not build" }
+      - name: Collect the files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/streamforge.exe "dist/streamforge-${{ github.ref_name }}-windows-x64.exe"
+          Copy-Item installer/Output/*.exe dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/
+
+  linux:
+    name: Linux ${{ matrix.arch }} release
+    needs: notes
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries for wry, tao and tray-icon
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev libxdo-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tests
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: .deb package
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --locked
+      - name: Collect the files
+        run: |
+          name="streamforge-${{ github.ref_name }}-linux-${{ matrix.arch }}"
+          mkdir -p "dist" "$name"
+          cp target/debian/*.deb "dist/$name.deb"
+          # The same files as the .deb, for other distributions: run
+          # ./streamforge (it needs WebKitGTK 4.1, GTK 3 and libayatana-appindicator).
+          cp target/release/streamforge packaging/linux/streamforge.desktop \
+            README.md THIRD-PARTY-NOTICES.md LICENSE-MIT LICENSE-APACHE "$name/"
+          cp assets/taskbar-icon.png "$name/streamforge.png"
+          tar -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/
+
+  publish:
+    name: Publish the release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $asset = "streamforge-${{ github.ref_name }}-windows-x64.exe"
-          Copy-Item target/release/streamforge.exe $asset
-          # The notices go with the binary: the MIT license of the `vaft`
-          # code inside it requires its notice in every copy.
-          gh release create "${{ github.ref_name }}" $asset THIRD-PARTY-NOTICES.md `
-            --title "StreamForge ${{ github.ref_name }}" `
-            --notes-file release-notes.md
+          # The notices go with every download: the MIT license of the
+          # `vaft` code inside the app requires its notice in every copy.
+          gh release create "${{ github.ref_name }}" \
+            artifacts/windows/* artifacts/linux-*/* THIRD-PARTY-NOTICES.md \
+            --title "StreamForge ${{ github.ref_name }}" \
+            --notes-file artifacts/release-notes/release-notes.md

@@ -110,4 +110,39 @@ mod tests {
     fn rejects_unknown_types() {
         assert!(BridgeMessage::parse(r#"{"type":"evil"}"#).is_err());
     }
+
+    #[test]
+    fn rejects_malformed_messages() {
+        let malformed = [
+            "",
+            "not json",
+            r#"{"type":"play-state""#,                 // cut short
+            r#"{"paused":true}"#,                      // no type
+            r#"{"type":"play-state"}"#,                // missing field
+            r#"{"type":"play-state","paused":"yes"}"#, // wrong field type
+            r#"{"type":"fullscreen","on":1}"#,
+            // (`["ready"]` is NOT here: serde reads a tagged enum from an
+            // array whose first item is the tag, which is harmless.)
+            "null",
+            "42",
+        ];
+        for raw in malformed {
+            assert!(BridgeMessage::parse(raw).is_err(), "accepted {raw:?}");
+        }
+    }
+
+    #[test]
+    fn oversized_media_fields_parse_and_extra_fields_are_ignored() {
+        // A page can send any length; the tray truncates what it shows
+        // (src/tray.rs), so parsing must not fail on long text.
+        let long_title = "t".repeat(1 << 20);
+        let raw = format!(
+            r#"{{"type":"media-changed","futureField":1,"media":{{"title":"{long_title}","x":[1,2]}}}}"#
+        );
+
+        let msg = BridgeMessage::parse(&raw).expect("long message parses");
+
+        assert!(matches!(msg, BridgeMessage::MediaChanged { media: Some(m) }
+            if m.title.len() == 1 << 20 && m.channel.is_empty() && m.duration_seconds.is_none()));
+    }
 }

@@ -40,6 +40,7 @@ pub enum Platform {
     Twitch,
     Kick,
     Rumble,
+    Pluto,
     Jellyfin,
     Pandora,
     IHeartRadio,
@@ -53,6 +54,7 @@ impl Platform {
         Platform::Twitch,
         Platform::Kick,
         Platform::Rumble,
+        Platform::Pluto,
         Platform::Jellyfin,
         Platform::Pandora,
         Platform::IHeartRadio,
@@ -67,6 +69,7 @@ impl Platform {
             Platform::Twitch => "twitch",
             Platform::Kick => "kick",
             Platform::Rumble => "rumble",
+            Platform::Pluto => "pluto",
             Platform::Jellyfin => "jellyfin",
             Platform::Pandora => "pandora",
             Platform::IHeartRadio => "iheartradio",
@@ -81,6 +84,7 @@ impl Platform {
             Platform::Twitch => "Twitch",
             Platform::Kick => "Kick",
             Platform::Rumble => "Rumble",
+            Platform::Pluto => "Pluto TV",
             Platform::Jellyfin => "Jellyfin",
             Platform::Pandora => "Pandora",
             Platform::IHeartRadio => "iHeartRadio",
@@ -103,6 +107,8 @@ impl Platform {
             Platform::Twitch => "https://www.twitch.tv/",
             Platform::Kick => "https://kick.com/",
             Platform::Rumble => "https://rumble.com/",
+            // Live TV: the guide, which starts the featured channel.
+            Platform::Pluto => "https://pluto.tv/us/watch/live-tv/",
             // The app's own page, which connects to the first server that
             // answers (see src/jellyfin).
             Platform::Jellyfin => crate::jellyfin::CONNECT_URL,
@@ -128,6 +134,7 @@ impl Platform {
             // kick.com, and its player and sign-in pages on the same host.
             Platform::Kick => Some("kick.com"),
             Platform::Rumble => Some("rumble.com"),
+            Platform::Pluto => Some("pluto.tv"),
             Platform::Jellyfin => None,
             Platform::Pandora => Some("pandora.com"),
             Platform::IHeartRadio => Some("iheart.com"),
@@ -161,6 +168,7 @@ impl Platform {
             Platform::Twitch
             | Platform::Kick
             | Platform::Rumble
+            | Platform::Pluto
             | Platform::Jellyfin
             | Platform::Pandora
             | Platform::IHeartRadio
@@ -190,6 +198,7 @@ impl Platform {
             ],
             Platform::Kick => vec![include_str!("kick/bridge.js").to_owned()],
             Platform::Rumble => vec![include_str!("rumble/bridge.js").to_owned()],
+            Platform::Pluto => vec![include_str!("pluto/bridge.js").to_owned()],
             Platform::Jellyfin => vec![include_str!("jellyfin/bridge.js").to_owned()],
             // One shared script, told which site's selectors to use.
             Platform::Pandora | Platform::IHeartRadio | Platform::Seeburg => {
@@ -306,6 +315,18 @@ mod tests {
         assert!(!rumble.owns_host("notrumble.com"));
         assert!(!rumble.owns_host("rumble.com.evil.net"));
         assert_eq!(owner_of("rumble.com"), Some(Platform::Rumble));
+    }
+
+    #[test]
+    fn pluto_hosts() {
+        let pluto = Platform::Pluto;
+
+        assert!(pluto.owns_host("pluto.tv"));
+        assert!(pluto.owns_host("www.pluto.tv"));
+        assert!(!pluto.owns_host("notpluto.tv"));
+        assert!(!pluto.owns_host("pluto.tv.evil.net"));
+        assert_eq!(owner_of("pluto.tv"), Some(Platform::Pluto));
+        assert_eq!(allowing("pluto.tv"), Some(Platform::Pluto));
     }
 
     #[test]

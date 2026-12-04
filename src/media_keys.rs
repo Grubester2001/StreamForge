@@ -54,6 +54,13 @@ mod hotkeys {
     use global_hotkey::hotkey::{Code, HotKey};
     use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
+    /// Each media key and the player command it runs.
+    pub(super) const BINDINGS: [(Code, PlayerCommand); 3] = [
+        (Code::MediaPlayPause, PlayerCommand::PlayPause),
+        (Code::MediaTrackNext, PlayerCommand::Next),
+        (Code::MediaTrackPrevious, PlayerCommand::Previous),
+    ];
+
     /// The registered media keys.
     pub struct MediaKeys {
         /// Must be kept alive: dropping the manager unregisters every key.
@@ -75,13 +82,10 @@ mod hotkeys {
         /// start.
         pub fn register(proxy: &EventLoopProxy<UserEvent>) -> Result<Self, MediaKeysError> {
             let manager = GlobalHotKeyManager::new()?;
-            let wanted = [
-                (Code::MediaPlayPause, PlayerCommand::PlayPause),
-                (Code::MediaTrackNext, PlayerCommand::Next),
-                (Code::MediaTrackPrevious, PlayerCommand::Previous),
-            ];
-            let mut bindings = Vec::with_capacity(wanted.len());
-            for (code, cmd) in wanted {
+            let mut bindings = Vec::with_capacity(BINDINGS.len());
+            // A `const` is pasted in where it is used, so this loop owns a
+            // fresh copy of the array and can move each command out of it.
+            for (code, cmd) in BINDINGS {
                 let hotkey = HotKey::new(None, code);
                 match manager.register(hotkey) {
                     Ok(()) => bindings.push((hotkey.id(), cmd)),
@@ -107,6 +111,44 @@ mod hotkeys {
         /// Hotkeys need nothing to know about what plays (the Linux version
         /// tells the desktop).
         pub fn show(&mut self, _now: &NowPlaying) {}
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn each_media_key_runs_its_own_command() {
+            let command_of = |wanted: Code| {
+                BINDINGS
+                    .iter()
+                    .find(|(code, _)| *code == wanted)
+                    .map(|(_, cmd)| cmd.clone())
+            };
+
+            assert_eq!(
+                command_of(Code::MediaPlayPause),
+                Some(PlayerCommand::PlayPause)
+            );
+            assert_eq!(command_of(Code::MediaTrackNext), Some(PlayerCommand::Next));
+            assert_eq!(
+                command_of(Code::MediaTrackPrevious),
+                Some(PlayerCommand::Previous)
+            );
+            assert_eq!(command_of(Code::MediaStop), None);
+        }
+
+        #[test]
+        fn media_keys_have_distinct_hotkey_ids() {
+            let mut ids: Vec<u32> = BINDINGS
+                .iter()
+                .map(|(code, _)| HotKey::new(None, *code).id())
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+
+            assert_eq!(ids.len(), BINDINGS.len());
+        }
     }
 }
 

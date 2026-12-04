@@ -4,7 +4,7 @@ version = "1.9.0"
 edition = "2024"
 # Oldest Rust that builds this crate (tray-icon and muda need 1.90). CI checks it.
 rust-version = "1.90"
-description = "Desktop player for YouTube, Twitch, Kick, Rumble, Jellyfin, Pandora, iHeartRadio and Seeburg 1000, built on the ai_youtube_music architecture"
+description = "Desktop player for YouTube, Twitch, Kick, Rumble, Pluto TV, Jellyfin, Pandora, iHeartRadio and Seeburg 1000, built on the ai_youtube_music architecture"
 authors = ["Brandon Graeber"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/BrandonG2001/StreamForge"
@@ -66,6 +66,29 @@ gtk = "0.18.2"
 # MPRIS over D-Bus: the desktop's media keys and "now playing" widget
 # (src/media_keys.rs). zbus instead of libdbus, so no extra system library.
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+
+# The Linux .deb package, built by `cargo deb` in the Release workflow
+# (cargo-deb reads this section; cargo itself ignores it). The runtime
+# libraries are the non-dev versions of those CI installs to build.
+[package.metadata.deb]
+maintainer = "Brandon Graeber"
+copyright = "Brandon Graeber"
+license-file = ["LICENSE-MIT", "0"]
+section = "video"
+priority = "optional"
+depends = "libwebkit2gtk-4.1-0, libgtk-3-0, libayatana-appindicator3-1, libxdo3"
+extended-description = """\
+Watch YouTube, Twitch, Kick, Rumble and Pluto TV, your own Jellyfin server, \
+and listen to Pandora, iHeartRadio and Seeburg 1000 in one native window, \
+with the tray, media keys and the desktop's media widget controlling playback."""
+assets = [
+    ["target/release/streamforge", "usr/bin/", "755"],
+    ["packaging/linux/streamforge.desktop", "usr/share/applications/", "644"],
+    ["assets/taskbar-icon.png", "usr/share/icons/hicolor/256x256/apps/streamforge.png", "644"],
+    ["README.md", "usr/share/doc/streamforge/", "644"],
+    ["THIRD-PARTY-NOTICES.md", "usr/share/doc/streamforge/", "644"],
+    ["LICENSE-APACHE", "usr/share/doc/streamforge/", "644"],
+]
 
 # Smaller, optimised release binary.
 [profile.release]

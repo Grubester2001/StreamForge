@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=StreamForge
+GenericName=Video and Radio Player
+Comment=YouTube, Twitch, Kick, Rumble, Pluto TV, Jellyfin and radio sites in one window
+Exec=streamforge %U
+Icon=streamforge
+Terminal=false
+Categories=AudioVideo;Video;Player;
+Keywords=youtube;twitch;kick;rumble;pluto;jellyfin;pandora;iheartradio;radio;stream;
+StartupWMClass=streamforge

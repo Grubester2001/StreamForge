@@ -1,7 +1,7 @@
 //! The window's menu bar:
 //!
 //! ```text
-//! YouTube  Twitch  Kick  Rumble  Jellyfin                 Settings ▾
+//! YouTube  Twitch  Kick  Rumble  Pluto TV  Jellyfin       Settings ▾
 //!                               ┌──────────────────────────────────────────┐
 //!                               │ Jellyfin servers…                        │
 //!                               │ ImprovedTube…                            │
