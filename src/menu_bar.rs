@@ -454,7 +454,7 @@ fn sites_submenu(visible: &[Platform], toggles: &mut Vec<Toggle>) -> tray_icon::
     use tray_icon::menu::Submenu;
 
     let sites = Submenu::new("Sites", true);
-    for &platform in Platform::ALL {
+    for &platform in Platform::all() {
         let item = CheckMenuItem::new(
             platform.display_name(),
             true,
@@ -746,7 +746,7 @@ mod tests {
             hide_ambient: true,
             hide_end_frame: true,
         },
-        visible_sites: Platform::ALL,
+        visible_sites: Platform::BUILT_IN,
     };
 
     /// The checkboxes of the Settings menu itself (not of a submenu).
@@ -761,7 +761,7 @@ mod tests {
     fn every_platform_has_an_entry() {
         let bar = MenuBar::build(ALL_ON);
 
-        for &platform in Platform::ALL {
+        for &platform in Platform::all() {
             let (id, _) = bar
                 .items
                 .iter()
@@ -826,7 +826,7 @@ mod tests {
         }
         assert_eq!(
             bar.toggles.len() - other_switches(&bar),
-            Platform::ALL.len() + Hide::ALL.len()
+            Platform::all().len() + Hide::ALL.len()
         );
         assert!(bar.items.iter().any(|(_, a)| *a == MenuBarAction::Restart));
     }

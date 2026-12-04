@@ -1,6 +1,7 @@
-# The sites the app shows, in menu order. build.rs turns this file into the
-# `Platform` enum and its table (src/platform/mod.rs), so adding a site is an
-# entry here plus its bridge script: no Rust change.
+# The sites built into the app, in menu order. build.rs turns this file into
+# a `Platform` constant per site and their table (src/platform/mod.rs), so
+# building a site in is an entry here plus its bridge script: no Rust change.
+# Sites the user adds in config.json follow these (see README.md).
 #
 # Fields:
 #

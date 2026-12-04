@@ -124,6 +124,10 @@ impl App {
         instance: Option<crate::instance::Primary>,
     ) -> anyhow::Result<Self> {
         let cfg = Config::load();
+        // The user's sites join the table before anything asks for a site.
+        for err in crate::platform::register(&cfg.custom_sites()) {
+            log::warn!(target: "config", "{err}");
+        }
         // Before the web view exists, so its handlers know the servers' pages.
         jellyfin::set_servers(&cfg.jellyfin_servers());
         let proxy = event_loop.create_proxy();

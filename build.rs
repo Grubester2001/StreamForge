@@ -7,11 +7,12 @@
 //!    which src/extensions.rs unpacks at runtime. This keeps the app a
 //!    single portable `.exe`.
 //!
-//! 2. **Generate the site table** from `src/platform/sites.toml`: the
-//!    `Platform` enum, one variant per site, and a static table with each
-//!    site's details and its scripts' source, written to `$OUT_DIR/sites.rs`
-//!    and included by src/platform/mod.rs. Nothing is parsed at runtime, and
-//!    a mistake in the file fails the build.
+//! 2. **Generate the built-in site table** from `src/platform/sites.toml`:
+//!    a `Platform` constant per site (`Platform::Youtube`) and a static
+//!    table with each site's details and its scripts' source, written to
+//!    `$OUT_DIR/sites.rs` and included by src/platform/mod.rs. Nothing is
+//!    parsed at runtime, and a mistake in the file fails the build. Sites
+//!    the user adds in config.json join the table at startup.
 //!
 //! 3. **Embed Windows resources** into the `.exe`:
 //!    * the **icon** (`assets/icon.ico`) that Explorer, the taskbar, Alt+Tab
@@ -160,11 +161,12 @@ fn generate_sites() {
     let text = std::fs::read_to_string(platform_dir.join("sites.toml")).expect("read sites.toml");
     let file: SitesFile = toml::from_str(&text).unwrap_or_else(|e| panic!("sites.toml: {e}"));
 
-    let mut variants = String::new();
+    let mut constants = String::new();
     let mut all = String::new();
     let mut table = String::new();
     let mut seen = std::collections::HashSet::new();
-    for site in &file.site {
+    // `enumerate` pairs each entry with its position, like Python's.
+    for (index, site) in file.site.iter().enumerate() {
         let id = site.id.as_str();
         assert!(
             !id.is_empty()
@@ -174,9 +176,14 @@ fn generate_sites() {
             "sites.toml: id {id:?} must be lowercase letters and digits"
         );
         assert!(seen.insert(id), "sites.toml: id {id:?} appears twice");
-        let variant = pascal_case(id);
-        writeln!(variants, "    /// {}.\n    {variant},", site.name).expect("write to String");
-        write!(all, "Platform::{variant}, ").expect("write to String");
+        let constant = pascal_case(id);
+        writeln!(
+            constants,
+            "    /// {}.\n    pub const {constant}: Platform = Platform({index});",
+            site.name
+        )
+        .expect("write to String");
+        write!(all, "Platform::{constant}, ").expect("write to String");
 
         let place = match (&site.builtin, &site.home, &site.domain) {
             (Some(builtin), None, None) => format!("Place::{}", pascal_case(builtin)),
@@ -218,16 +225,17 @@ fn generate_sites() {
     }
     assert!(!file.site.is_empty(), "sites.toml lists no site");
 
+    // The constants are named like enum variants (`Platform::Youtube`), so
+    // the lint for upper-case constant names is allowed on them.
     let out = format!(
-        "/// A site the app shows, one per entry of src/platform/sites.toml (the\n\
-         /// variant is its id, capitalised).\n\
-         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n\
-         pub enum Platform {{\n{variants}}}\n\n\
-         impl Platform {{\n    \
-         /// Every site, in menu order.\n    \
-         pub const ALL: &[Platform] = &[{all}];\n}}\n\n\
-         /// Each site's details, in the order of [`Platform`]'s variants.\n\
-         static SITES: [Site; {count}] = [\n{table}];\n",
+        "/// The sites of src/platform/sites.toml, each named by its id,\n\
+         /// capitalised.\n\
+         #[allow(non_upper_case_globals)]\n\
+         impl Platform {{\n{constants}\n    \
+         /// The built-in sites, in menu order.\n    \
+         pub const BUILT_IN: &[Platform] = &[{all}];\n}}\n\n\
+         /// Each built-in site's details, in the order of [`Platform::BUILT_IN`].\n\
+         static BUILT_IN_SITES: [Site; {count}] = [\n{table}];\n",
         count = file.site.len()
     );
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("set by cargo")).join("sites.rs");

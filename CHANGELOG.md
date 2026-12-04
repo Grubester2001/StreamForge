@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Sites of your own**: an entry under `sites` in config.json with a
+  `name`, a `home` page and a `domain` adds a site to the menus and the
+  tray at the next start, without a new build. A general page script
+  finds its player, so the media keys, the shortcuts and resume on start
+  work there too. The site table is now filled at startup instead of
+  being fixed when the app is built.
+
 - **SponsorBlock on Linux**: WebKitGTK runs no browser extensions, so a
   page script skips the segments instead. The app fetches each video's
   segments from the SponsorBlock API, naming the video only by a hash

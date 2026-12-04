@@ -3,9 +3,13 @@
 //!
 //! The sites are data: src/platform/sites.toml lists each one's id, name,
 //! home page, domain, sign-in domains and scripts, and build.rs turns that
-//! file into the [`Platform`] enum and its table (included below). Rust
-//! code only names a site where the app has a feature of its own for it
-//! (YouTube's and Twitch's ad blocking, the Jellyfin pages).
+//! file into a [`Platform`] constant per site and their table (included
+//! below). Rust code only names a site where the app has a feature of its
+//! own for it (YouTube's and Twitch's ad blocking, the Jellyfin pages).
+//!
+//! The user can add sites in config.json ([`CustomSite`]): [`register`]
+//! adds them to the table at startup, with a bridge that works from the
+//! page's media elements (generic/bridge.js).
 //!
 //! The rest of the app never talks to a site directly; it goes through two
 //! platform-neutral contracts:
@@ -26,7 +30,7 @@
 //! 2. Add a `[[site]]` entry to src/platform/sites.toml.
 //!
 //! The menu bar, the tray and the config (its `sites` map) pick it up from
-//! there.
+//! there, through [`Platform::all`].
 //!
 //! Because every script checks `location.hostname` before doing anything,
 //! the web view registers the scripts of **all** platforms at once (see
@@ -34,11 +38,216 @@
 //! navigation; no web view rebuild is needed.
 
 use crate::config::Config;
+use std::sync::OnceLock;
 
-// The generated `Platform` enum, `Platform::ALL` and the `SITES` table.
-// `include!` pastes the file's text here at compile time, as if written in
-// this file; `concat!` and `env!` build its path from the build folder.
+/// A site the app shows: one of [`Platform::BUILT_IN`] (named like
+/// `Platform::Youtube`) or one the user added ([`CustomSite`]).
+///
+/// Its position in the site table, so it is a small `Copy` value that
+/// compares like an enum, and a built-in site's constant works in a
+/// `match` pattern.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Platform(u16);
+
+// The generated constants, `Platform::BUILT_IN` and the `BUILT_IN_SITES`
+// table. `include!` pastes the file's text here at compile time, as if
+// written in this file; `concat!` and `env!` build its path from the
+// build folder.
 include!(concat!(env!("OUT_DIR"), "/sites.rs"));
+
+impl std::fmt::Debug for Platform {
+    /// The site's id, as an enum variant would show its name.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.id())
+    }
+}
+
+/// The site table: the built-in sites, then the user's.
+struct Registry {
+    sites: Vec<&'static Site>,
+    all: Vec<Platform>,
+}
+
+impl Registry {
+    /// The built-in sites followed by `custom`.
+    fn new(custom: Vec<&'static Site>) -> Self {
+        let sites: Vec<&'static Site> = BUILT_IN_SITES.iter().chain(custom).collect();
+        let all = (0..sites.len())
+            .map(|index| Platform(u16::try_from(index).expect("fewer than 65536 sites")))
+            .collect();
+        Self { sites, all }
+    }
+}
+
+/// Set once, by [`register`] or on first use (then with the built-in
+/// sites only). `OnceLock` is a thread-safe "set once, read forever" cell.
+static REGISTRY: OnceLock<Registry> = OnceLock::new();
+
+fn registry() -> &'static Registry {
+    REGISTRY.get_or_init(|| Registry::new(Vec::new()))
+}
+
+/// A site the user added: an entry of config.json's `sites` with `name`,
+/// `home` and `domain` (see [`crate::config::Config::custom_sites`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomSite {
+    /// The entry's key: lowercase letters, digits and `-`.
+    pub id: String,
+    /// Shown in the menus and the tray tooltip.
+    pub name: String,
+    /// The page shown when nothing else is asked for.
+    pub home: String,
+    /// The site's registrable domain (`example.com`): pages on it and its
+    /// subdomains run the bridge and stay in the app.
+    pub domain: String,
+    /// Other domains that may show pages in the app, for signing in.
+    pub sign_in: Vec<String>,
+}
+
+/// Why a [`CustomSite`] was left out.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CustomSiteError {
+    /// The id has characters other than lowercase letters, digits and `-`.
+    #[error("site \"{0}\": the id must be lowercase letters, digits and '-'")]
+    BadId(String),
+    /// The id is a built-in site's.
+    #[error("site \"{0}\" is built in; give the new site another id")]
+    BuiltIn(String),
+    /// `domain` (or a `signIn` entry) is not a domain name.
+    #[error("site \"{id}\": \"{domain}\" is not a domain name like example.com")]
+    BadDomain { id: String, domain: String },
+    /// `home` is not an http(s) address on the site's domain.
+    #[error("site \"{id}\": home \"{home}\" must be an http(s) address on {domain}")]
+    BadHome {
+        id: String,
+        home: String,
+        domain: String,
+    },
+    /// The site table was already in use, so nothing could be added.
+    #[error("sites can only be added before the app starts using them")]
+    TooLate,
+}
+
+/// Add the user's sites to the site table, after the built-in ones. Call
+/// once at startup, before anything asks for a [`Platform`].
+///
+/// # Arguments
+///
+/// * `custom` - The sites from config.json.
+///
+/// # Returns
+///
+/// Why each site that was left out was (an empty list when all were
+/// added).
+pub fn register(custom: &[CustomSite]) -> Vec<CustomSiteError> {
+    let mut errors = Vec::new();
+    let sites = custom
+        .iter()
+        .filter_map(|site| validate(site).map_err(|e| errors.push(e)).ok())
+        .map(leak_site)
+        .collect();
+    if REGISTRY.set(Registry::new(sites)).is_err() {
+        errors.push(CustomSiteError::TooLate);
+    }
+    errors
+}
+
+/// Check `site` before it joins the table.
+///
+/// # Errors
+///
+/// The first [`CustomSiteError`] that applies.
+fn validate(site: &CustomSite) -> Result<&CustomSite, CustomSiteError> {
+    let id = &site.id;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(CustomSiteError::BadId(id.clone()));
+    }
+    // The built-in table itself: asking a `Platform` would fill the
+    // registry before this call sets it.
+    if BUILT_IN_SITES.iter().any(|site| site.id == id) {
+        return Err(CustomSiteError::BuiltIn(id.clone()));
+    }
+    if let Some(domain) = std::iter::once(&site.domain)
+        .chain(&site.sign_in)
+        .find(|domain| !is_domain_name(domain))
+    {
+        return Err(CustomSiteError::BadDomain {
+            id: id.clone(),
+            domain: domain.clone(),
+        });
+    }
+    let home_ok = url::Url::parse(&site.home).is_ok_and(|home| {
+        matches!(home.scheme(), "http" | "https")
+            && home
+                .host_str()
+                .is_some_and(|host| is_domain_or_subdomain(host, &site.domain))
+    });
+    if !home_ok {
+        return Err(CustomSiteError::BadHome {
+            id: id.clone(),
+            home: site.home.clone(),
+            domain: site.domain.clone(),
+        });
+    }
+    Ok(site)
+}
+
+/// The built-in sites' ids, in menu order, read without filling the site
+/// table: the config uses them before [`register`] adds the user's sites.
+pub fn built_in_ids() -> impl Iterator<Item = &'static str> {
+    BUILT_IN_SITES.iter().map(|site| site.id)
+}
+
+/// A lowercase domain name with at least two labels of letters, digits
+/// and `-` (`example.com`, `tv.example.co.uk`).
+fn is_domain_name(domain: &str) -> bool {
+    let labels: Vec<&str> = domain.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// `site` as a table entry that lives as long as the app.
+///
+/// The table holds `&'static` data, as the built-in entries are compiled
+/// in. A user's site is made once at startup and kept until the app quits,
+/// so its strings are deliberately leaked (handed to the program for good)
+/// rather than freed.
+fn leak_site(site: &CustomSite) -> &'static Site {
+    // `String::leak` turns an owned string into a `&'static str`.
+    let leak = |text: &str| -> &'static str { text.to_owned().leak() };
+    let json = |text: &str| serde_json::to_string(text).expect("a string serialises");
+    let bridge = include_str!("generic/bridge.js")
+        .replacen("__SITE_DOMAIN__", &json(&site.domain), 1)
+        .replacen("__SITE_NAME__", &json(&site.name), 1);
+    let entry = Site {
+        id: leak(&site.id),
+        name: leak(&site.name),
+        place: Place::Web {
+            home: leak(&site.home),
+            domain: leak(&site.domain),
+        },
+        sign_in: site
+            .sign_in
+            .iter()
+            .map(|domain| leak(domain))
+            .collect::<Vec<_>>()
+            .leak(),
+        forgets_volume: false,
+        scripts: vec![Script::Always(bridge.leak())].leak(),
+    };
+    Box::leak(Box::new(entry))
+}
 
 /// One site's entry in the generated table.
 #[derive(Debug)]
@@ -121,10 +330,19 @@ impl Builtin {
 }
 
 impl Platform {
-    /// This site's entry in the table. `self as usize` is the variant's
-    /// position, which build.rs keeps equal to the entry's.
+    /// Every site, in menu order: the built-in ones, then the user's.
+    pub fn all() -> &'static [Platform] {
+        &registry().all
+    }
+
+    /// This site's entry in the table.
     fn site(self) -> &'static Site {
-        &SITES[self as usize]
+        registry().sites[usize::from(self.0)]
+    }
+
+    /// Whether the user added this site (see [`CustomSite`]).
+    pub fn is_custom(self) -> bool {
+        usize::from(self.0) >= Platform::BUILT_IN.len()
     }
 
     /// Stable id used in config.json (`"site": "youtube"`, the `sites`
@@ -149,7 +367,7 @@ impl Platform {
     ///
     /// The site, or `None` if this build does not know it.
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL
+        Self::all()
             .iter()
             .copied()
             .find(|p| p.id().eq_ignore_ascii_case(id))
@@ -247,7 +465,7 @@ impl Platform {
 ///
 /// The scripts' source code.
 pub fn page_scripts(cfg: &Config) -> Vec<String> {
-    let mut scripts: Vec<String> = Platform::ALL
+    let mut scripts: Vec<String> = Platform::all()
         .iter()
         .flat_map(|platform| platform.init_scripts(cfg))
         .collect();
@@ -260,7 +478,7 @@ pub fn page_scripts(cfg: &Config) -> Vec<String> {
 
 /// volume_memory.js, told the domains of the sites that forget the volume.
 fn volume_memory_script() -> String {
-    let hosts: Vec<&str> = Platform::ALL
+    let hosts: Vec<&str> = Platform::all()
         .iter()
         .filter(|p| p.site().forgets_volume)
         .filter_map(|p| p.domain())
@@ -272,12 +490,12 @@ fn volume_memory_script() -> String {
 
 /// The platform whose bridge runs on `host`, if any.
 pub fn owner_of(host: &str) -> Option<Platform> {
-    Platform::ALL.iter().copied().find(|p| p.owns_host(host))
+    Platform::all().iter().copied().find(|p| p.owns_host(host))
 }
 
 /// The platform that may show a page on `host` in the app, if any.
 pub fn allowing(host: &str) -> Option<Platform> {
-    Platform::ALL
+    Platform::all()
         .iter()
         .copied()
         .find(|p| p.allows_navigation(host))
@@ -427,12 +645,17 @@ mod tests {
 
     #[test]
     fn the_table_follows_sites_toml() {
-        assert_eq!(Platform::ALL[0], Platform::Youtube);
+        assert_eq!(Platform::BUILT_IN[0], Platform::Youtube);
+        assert_eq!(
+            &Platform::all()[..Platform::BUILT_IN.len()],
+            Platform::BUILT_IN
+        );
+        assert!(!Platform::Seeburg.is_custom());
         assert_eq!(Platform::Pluto.display_name(), "Pluto TV");
         assert_eq!(Platform::Jellyfin.home_url(), crate::jellyfin::CONNECT_URL);
         assert_eq!(Platform::Jellyfin.domain(), None);
         assert!(
-            Platform::ALL
+            Platform::all()
                 .iter()
                 .all(|p| !p.init_scripts(&Config::default()).is_empty())
         );
@@ -461,10 +684,93 @@ mod tests {
 
     #[test]
     fn ids_round_trip() {
-        for p in Platform::ALL {
+        for p in Platform::all() {
             assert_eq!(Platform::from_id(p.id()), Some(*p));
         }
         assert_eq!(Platform::from_id("YouTube"), Some(Platform::Youtube));
         assert_eq!(Platform::from_id("myspace"), None);
+    }
+
+    fn custom(id: &str, home: &str, domain: &str) -> CustomSite {
+        CustomSite {
+            id: id.to_owned(),
+            name: "Odd \"Name\"".to_owned(),
+            home: home.to_owned(),
+            domain: domain.to_owned(),
+            sign_in: vec!["auth.example.net".to_owned()],
+        }
+    }
+
+    #[test]
+    fn a_custom_site_is_checked_before_it_is_added() {
+        let good = custom("my-tv", "https://watch.example.com/live", "example.com");
+        let bad_id = custom("My TV", "https://example.com/", "example.com");
+        let built_in = custom("kick", "https://example.com/", "example.com");
+        let bad_domain = custom("tv", "https://example.com/", "example");
+        let off_site = custom("tv", "https://evil.com/", "example.com");
+        let not_http = custom("tv", "file:///C:/x.html", "example.com");
+
+        assert_eq!(validate(&good), Ok(&good));
+        assert!(matches!(validate(&bad_id), Err(CustomSiteError::BadId(_))));
+        assert!(matches!(
+            validate(&built_in),
+            Err(CustomSiteError::BuiltIn(_))
+        ));
+        assert!(matches!(
+            validate(&bad_domain),
+            Err(CustomSiteError::BadDomain { .. })
+        ));
+        assert!(matches!(
+            validate(&off_site),
+            Err(CustomSiteError::BadHome { .. })
+        ));
+        assert!(matches!(
+            validate(&not_http),
+            Err(CustomSiteError::BadHome { .. })
+        ));
+    }
+
+    #[test]
+    fn domain_names_are_lowercase_labels() {
+        assert!(is_domain_name("example.com"));
+        assert!(is_domain_name("tv.example.co.uk"));
+        assert!(is_domain_name("my-site.io"));
+        assert!(!is_domain_name("localhost"));
+        assert!(!is_domain_name("Example.com"));
+        assert!(!is_domain_name("example..com"));
+        assert!(!is_domain_name("-bad.com"));
+        assert!(!is_domain_name("ex ample.com"));
+    }
+
+    #[test]
+    fn custom_sites_follow_the_built_in_ones() {
+        let site = leak_site(&custom("my-tv", "https://example.com/", "example.com"));
+
+        let table = Registry::new(vec![site]);
+
+        assert_eq!(table.all.len(), Platform::BUILT_IN.len() + 1);
+        let added = table.sites[Platform::BUILT_IN.len()];
+        assert_eq!(added.id, "my-tv");
+        assert_eq!(added.sign_in, ["auth.example.net"]);
+        assert!(matches!(
+            added.place,
+            Place::Web {
+                domain: "example.com",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_custom_site_runs_the_generic_bridge_with_its_details() {
+        let site = leak_site(&custom("my-tv", "https://example.com/", "example.com"));
+
+        let [Script::Always(bridge)] = site.scripts else {
+            panic!("one script expected");
+        };
+
+        assert!(bridge.contains(r#"const DOMAIN = "example.com";"#));
+        assert!(bridge.contains(r#"const NAME = "Odd \"Name\"";"#));
+        assert!(!bridge.contains("__SITE_"));
     }
 }

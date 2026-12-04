@@ -241,7 +241,7 @@ impl Blocklist {
 
     /// A script that adds the lists' hiding CSS to a page of any platform.
     ///
-    /// It carries the CSS of every site in [`Platform::ALL`] and uses the one
+    /// It carries the CSS of every site in [`Platform::all`] and uses the one
     /// for the host it runs on; elsewhere (sign-in pages, frames of other
     /// sites) it does nothing. It can run before the page has any elements,
     /// and running it twice leaves one `<style>` element.
@@ -250,7 +250,7 @@ impl Blocklist {
     ///
     /// The script, or `None` when the lists hide nothing on any platform.
     pub fn hiding_script(&self) -> Option<String> {
-        let rules: Vec<(&str, String)> = Platform::ALL
+        let rules: Vec<(&str, String)> = Platform::all()
             .iter()
             // Sites with a fixed domain only: the lists have no rules for
             // a self-hosted Jellyfin server.

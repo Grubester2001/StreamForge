@@ -32,7 +32,7 @@
 //! [`Config::write_v1_copy`] goes the other way, for going back to 1.x.
 
 use crate::extensions::Bundled;
-use crate::platform::Platform;
+use crate::platform::{self, CustomSite, Platform};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -139,13 +139,16 @@ impl Default for Config {
         Self {
             version: VERSION,
             window: WindowConfig::default(),
-            site: Platform::ALL[0].id().to_owned(),
+            // The built-in ids, as the user's sites are not added yet.
+            site: platform::built_in_ids()
+                .next()
+                .expect("sites.toml lists a site")
+                .to_owned(),
             options: Options::default(),
             shortcuts: ShortcutsConfig::default(),
             // An entry per site, so a new file shows what can be set.
-            sites: Platform::ALL
-                .iter()
-                .map(|p| (p.id().to_owned(), SiteState::default()))
+            sites: platform::built_in_ids()
+                .map(|id| (id.to_owned(), SiteState::default()))
                 .collect(),
             youtube: YouTubeConfig::default(),
             twitch: TwitchConfig::default(),
@@ -185,6 +188,19 @@ pub struct SiteState {
     /// Left out of the menu bar and the tray (Settings → Sites). Applied at
     /// the next start.
     hidden: bool,
+
+    /// A site the user added: its name, home page and domain (all three
+    /// needed), and optionally the domains its sign-in pages use. Left out
+    /// of the file when unset, as for the built-in sites. Applied at the
+    /// next start.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    home: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    domain: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sign_in: Vec<String>,
 
     #[serde(flatten)]
     extra: Map<String, Value>,
@@ -834,16 +850,42 @@ impl Config {
     /// The sites shown in the menu bar and the tray, in menu order. Never
     /// empty: when every site is hidden (a hand edit), all are shown.
     pub fn visible_sites(&self) -> Vec<Platform> {
-        let visible: Vec<Platform> = Platform::ALL
+        let visible: Vec<Platform> = Platform::all()
             .iter()
             .copied()
             .filter(|&p| self.is_site_visible(p))
             .collect();
         if visible.is_empty() {
-            Platform::ALL.to_vec()
+            Platform::all().to_vec()
         } else {
             visible
         }
+    }
+
+    /// The sites the user added: the `sites` entries with a `name`, a
+    /// `home` and a `domain`, in id order. An entry with only some of the
+    /// three is left out with a warning.
+    pub fn custom_sites(&self) -> Vec<CustomSite> {
+        self.sites
+            .iter()
+            .filter_map(|(id, site)| match (&site.name, &site.home, &site.domain) {
+                (Some(name), Some(home), Some(domain)) => Some(CustomSite {
+                    id: id.clone(),
+                    name: name.clone(),
+                    home: home.clone(),
+                    domain: domain.clone(),
+                    sign_in: site.sign_in.clone(),
+                }),
+                (None, None, None) => None,
+                _ => {
+                    log::warn!(
+                        target: "config",
+                        "site \"{id}\" needs a name, a home and a domain to be added"
+                    );
+                    None
+                }
+            })
+            .collect()
     }
 
     /// Show or hide a site in the menu bar and the tray (from the next
@@ -1209,6 +1251,36 @@ mod tests {
     }
 
     #[test]
+    fn sites_with_a_name_home_and_domain_are_custom() {
+        let cfg: Config = serde_json::from_str(
+            r#"{ "sites": {
+                "kick": { "lastUrl": "https://kick.com/x" },
+                "mytv": { "name": "My TV", "home": "https://tv.example.com/",
+                          "domain": "example.com", "signIn": ["auth.example.net"] },
+                "half": { "name": "Half" }
+            } }"#,
+        )
+        .expect("valid config");
+
+        let custom = cfg.custom_sites();
+
+        assert_eq!(
+            custom,
+            [CustomSite {
+                id: "mytv".to_owned(),
+                name: "My TV".to_owned(),
+                home: "https://tv.example.com/".to_owned(),
+                domain: "example.com".to_owned(),
+                sign_in: vec!["auth.example.net".to_owned()],
+            }]
+        );
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["sites"]["mytv"]["signIn"][0], "auth.example.net");
+        assert!(json["sites"]["kick"].get("name").is_none());
+        assert!(json["sites"]["kick"].get("signIn").is_none());
+    }
+
+    #[test]
     fn defaults() {
         let json = serde_json::to_value(Config::default()).unwrap();
         assert_eq!(json["version"], VERSION);
@@ -1308,18 +1380,18 @@ mod tests {
 
         assert!(!cfg.is_site_visible(Platform::Kick));
         assert!(!cfg.visible_sites().contains(&Platform::Kick));
-        assert_eq!(cfg.visible_sites().len(), Platform::ALL.len() - 1);
+        assert_eq!(cfg.visible_sites().len(), Platform::all().len() - 1);
         let json = serde_json::to_value(&cfg).expect("serialises");
         assert_eq!(json["sites"]["kick"]["hidden"], true);
 
         assert!(cfg.set_site_visible(Platform::Kick, true));
-        assert_eq!(cfg.visible_sites(), Platform::ALL);
+        assert_eq!(cfg.visible_sites(), Platform::all());
     }
 
     #[test]
     fn the_last_visible_site_cannot_be_hidden() {
         let mut cfg = Config::default();
-        let (last, others) = Platform::ALL.split_last().expect("sites exist");
+        let (last, others) = Platform::all().split_last().expect("sites exist");
         for &platform in others {
             assert!(cfg.set_site_visible(platform, false));
         }

@@ -135,6 +135,9 @@ downloads the pinned linuxdeploy tools it uses.
   app is an MPRIS player, so the keys come through the desktop, and its
   media widget (GNOME, KDE, ...) shows the site, channel and title and has
   working buttons.
+- **Sites of your own**: any video or music site that plays in the page
+  can be added in config.json and gets a menu entry, the tray, the media
+  keys and resume on start. See [Your own sites](#your-own-sites) below.
 - **Global shortcuts** of your own, for play/pause, next, previous,
   seeking, mute, the mini player, showing the window and switching sites.
   None are set by default; see [Shortcuts](#shortcuts) below.
@@ -196,7 +199,7 @@ changes are overwritten when the app saves on exit.
       "hidden": false                // left out of the menu bar and tray (Settings → Sites)
     }
     // ...and "youtube", "twitch", "rumble", "pluto", "jellyfin", "pandora",
-    // "iheartradio", "seeburg"
+    // "iheartradio", "seeburg", and any site you add (see Your own sites)
   },
   "youtube": {
     "adblock": true,                 // strip ads from YouTube's player data
@@ -367,6 +370,36 @@ inside the Brave browser).
 | [src/blocklist/webview.rs](src/blocklist/webview.rs) | WebView2 request interception and the hiding script for new pages |
 | [src/blocklist/webkit.rs](src/blocklist/webkit.rs) | Linux: compiling, saving and loading WebKit's content filter, and adding it to the web views |
 | [src/blocklist/hiding.js](src/blocklist/hiding.js) | adds the hiding CSS for the site it runs on |
+
+## Your own sites
+
+An entry under `sites` in config.json with a `name`, a `home` page and
+a `domain` adds a site, after the built-in ones, at the next start:
+
+```jsonc
+"sites": {
+  "odysee": {
+    "name": "Odysee",                  // in the menus and the tray
+    "home": "https://odysee.com/",     // opened when nothing else is asked for
+    "domain": "odysee.com",            // its pages, subdomains included, stay in the app
+    "signIn": ["accounts.google.com"]  // optional: other domains its sign-in uses
+  }
+}
+```
+
+The key (`odysee`) is the site's id: lowercase letters, digits and `-`,
+and not a built-in site's. An entry the app cannot use is left out with a
+warning in the log.
+
+The built-in sites have a script written for each
+([src/platform/sites.toml](src/platform/sites.toml)); an added site gets a
+general one ([src/platform/generic/bridge.js](src/platform/generic/bridge.js))
+that works from what every page has: the `<video>` or `<audio>` element
+that played last, and the title and artist the page gives the system's
+media controls (else the page title). Next and Previous use the page's own
+media controls where it has them; otherwise Previous goes back a page. A
+player inside a frame from another domain (an embedded player) is not
+seen.
 
 ## Shortcuts
 
@@ -559,7 +592,7 @@ config code never need to know which site is open.
 | [extensions/sponsorblock/](extensions/sponsorblock) | the extension's files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/shortcuts.rs](src/shortcuts.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, global shortcuts and media keys (MPRIS on Linux), single instance |
 
-To add another site, write its `bridge.js` and add an entry to
+To build another site in, write its `bridge.js` and add an entry to
 [src/platform/sites.toml](src/platform/sites.toml); no Rust change is
 needed (the steps are at the top of
 [src/platform/mod.rs](src/platform/mod.rs)). The menu bar, the tray and the
