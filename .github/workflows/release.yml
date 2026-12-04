@@ -19,7 +19,7 @@ jobs:
     name: Check the version and extract the release notes
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check that the tag matches Cargo.toml and CHANGELOG.md
         shell: pwsh
         run: |
@@ -35,7 +35,7 @@ jobs:
           $next = ($rest | Select-String -Pattern '^## \[' | Select-Object -First 1).LineNumber
           $section = if ($next) { $rest[0..($next - 2)] } else { $rest }
           $section | Set-Content -Encoding utf8 release-notes.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-notes
           path: release-notes.md
@@ -45,7 +45,7 @@ jobs:
     needs: notes
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Tests
         run: cargo test --locked
@@ -67,7 +67,7 @@ jobs:
           New-Item -ItemType Directory dist | Out-Null
           Copy-Item target/release/streamforge.exe "dist/streamforge-${{ github.ref_name }}-windows-x64.exe"
           Copy-Item installer/Output/*.exe dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/
@@ -84,7 +84,7 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System libraries for wry, tao and tray-icon
         run: |
           sudo apt-get update
@@ -114,7 +114,7 @@ jobs:
         run: |
           bash packaging/linux/build-appimage.sh target/release/streamforge \
             "dist/streamforge-${{ github.ref_name }}-linux-${{ matrix.arch }}.AppImage"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: dist/
@@ -124,8 +124,8 @@ jobs:
     needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Publish
