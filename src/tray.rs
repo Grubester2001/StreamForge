@@ -5,8 +5,10 @@
 //! * only created when `options.tray` is true;
 //! * left-click shows/hides the window, or toggles play/pause when
 //!   `options.trayClickPlayPause` is set;
-//! * right-click menu: Play/Pause, Next, Previous, ─, one `Open <site>`
-//!   entry per platform, Show, ─, Restart, ─, Quit;
+//! * right-click menu: Play/Pause, Next, Previous, Sleep timer ▸, ─, one
+//!   `Open <site>` entry per platform, Show, ─, Restart, ─, Quit;
+//! * Sleep timer ▸ Off / 15 / 30 / 60 / 90 minutes, the running one checked
+//!   (src/sleep_timer.rs);
 //! * the icon switches to a "paused" variant and the tooltip shows
 //!   "YouTube: Channel - Title" for whatever is playing.
 //!
@@ -16,8 +18,11 @@
 
 use crate::bridge::MediaInfo;
 use crate::platform::Platform;
+use crate::sleep_timer;
 use crate::window::APP_NAME;
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{
+    CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// What a tray menu entry asks the app to do.
@@ -26,6 +31,8 @@ pub enum TrayAction {
     PlayPause,
     Next,
     Previous,
+    /// Pause playback after this many minutes, or `None` to stop the timer.
+    Sleep(Option<u32>),
     /// Open this platform's home page.
     Open(Platform),
     Show,
@@ -41,6 +48,8 @@ pub struct Tray {
     paused_icon: Icon,
     /// Menu item ids, so events can be mapped back to actions.
     items: Vec<(MenuId, TrayAction)>,
+    /// The sleep timer's choices (`None` = Off), for their check marks.
+    sleep_items: Vec<(CheckMenuItem, Option<u32>)>,
     /// What the tray shows now; `None` before the first update.
     shown: Option<Shown>,
 }
@@ -120,6 +129,7 @@ impl Tray {
         ]);
         let menu = Menu::new();
         let mut items = Vec::new();
+        let mut sleep_items = Vec::new();
         for (label, action) in entries {
             // Separators before the site list, "Restart" and "Quit".
             let first_site = sites
@@ -131,6 +141,9 @@ impl Tray {
             let item = MenuItem::new(label, true, None);
             items.push((item.id().clone(), action));
             let _ = menu.append(&item);
+            if action == TrayAction::Previous {
+                let _ = menu.append(&sleep_submenu(&mut items, &mut sleep_items));
+            }
         }
 
         let icon = TrayIconBuilder::new()
@@ -147,8 +160,22 @@ impl Tray {
             playing_icon,
             paused_icon,
             items,
+            sleep_items,
             shown: None,
         })
+    }
+
+    /// Check the sleep timer's running choice (and only that one). muda
+    /// flips a check mark on every click, so this also undoes a click
+    /// that unchecked the running choice.
+    ///
+    /// # Arguments
+    ///
+    /// * `minutes` - The running length, or `None` for Off.
+    pub fn show_sleep(&self, minutes: Option<u32>) {
+        for (item, choice) in &self.sleep_items {
+            item.set_checked(*choice == minutes);
+        }
     }
 
     /// Which action a menu event refers to (None if it is not one of ours).
@@ -189,9 +216,60 @@ impl Tray {
     }
 }
 
+/// Sleep timer ▸ Off, 15 minutes, ...: Off checked, as the timer starts off.
+///
+/// # Arguments
+///
+/// * `items` - Gets each entry's action.
+/// * `sleep_items` - Gets each entry, for [`Tray::show_sleep`].
+///
+/// # Returns
+///
+/// The submenu, to be added to the tray menu.
+fn sleep_submenu(
+    items: &mut Vec<(MenuId, TrayAction)>,
+    sleep_items: &mut Vec<(CheckMenuItem, Option<u32>)>,
+) -> Submenu {
+    let submenu = Submenu::new("Sleep timer", true);
+    // `once(None).chain(...)`: Off first, then each length as `Some(m)`.
+    for choice in std::iter::once(None).chain(sleep_timer::CHOICES.map(Some)) {
+        let label = match choice {
+            Some(minutes) => format!("{minutes} minutes"),
+            None => "Off".to_owned(),
+        };
+        let item = CheckMenuItem::new(label, true, choice.is_none(), None);
+        items.push((item.id().clone(), TrayAction::Sleep(choice)));
+        let _ = submenu.append(&item);
+        sleep_items.push((item, choice));
+    }
+    submenu
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sleep_submenu_offers_off_and_every_length() {
+        let mut items = Vec::new();
+        let mut sleep_items = Vec::new();
+
+        sleep_submenu(&mut items, &mut sleep_items);
+
+        let actions: Vec<TrayAction> = items.iter().map(|(_, action)| *action).collect();
+        assert_eq!(
+            actions,
+            [
+                TrayAction::Sleep(None),
+                TrayAction::Sleep(Some(15)),
+                TrayAction::Sleep(Some(30)),
+                TrayAction::Sleep(Some(60)),
+                TrayAction::Sleep(Some(90)),
+            ]
+        );
+        let checked: Vec<bool> = sleep_items.iter().map(|(i, _)| i.is_checked()).collect();
+        assert_eq!(checked, [true, false, false, false, false]);
+    }
 
     #[test]
     fn embedded_tray_icons_decode() {

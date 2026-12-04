@@ -78,8 +78,9 @@ downloads the pinned linuxdeploy tools it uses.
   (or `f`) also makes the window fullscreen and hides the menu bar. Esc
   exits both.
 - **Tray icon**: left-click shows/hides the window. The right-click menu has
-  Play/Pause, Next, Previous, an "Open ..." entry per site, Show, Restart
-  and Quit. The tooltip shows the site, channel and title, such as
+  Play/Pause, Next, Previous, a **Sleep timer** (pause after 15, 30, 60 or
+  90 minutes; choosing again restarts it), an "Open ..." entry per site,
+  Show, Restart and Quit. The tooltip shows the site, channel and title, such as
   "Twitch: Streamer - Stream title", and the icon turns grey when paused.
   Closing the window quits the app. Set `closeToTray` to make the X button
   hide the window instead, with **audio still playing**; then use the

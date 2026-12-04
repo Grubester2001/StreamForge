@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Sleep timer** in the tray menu: pause after 15, 30, 60 or 90 minutes.
+  When the time is up, every site is paused, including one kept playing in
+  the background, and the timer shows Off again. Choosing a length again
+  restarts it.
+
 ## [1.10.0] - 2026-12-04
 
 ### Added

@@ -15,6 +15,7 @@ use crate::media_keys::MediaKeys;
 use crate::menu_bar::{MenuBar, MenuBarAction, MenuBarOptions};
 use crate::platform::Platform;
 use crate::player::PlayerCommand;
+use crate::sleep_timer::SleepTimer;
 use crate::tray::{Tray, TrayAction};
 use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, plan_open};
 use crate::{
@@ -77,6 +78,8 @@ pub struct App {
     betterttv: Option<String>,
     /// A BetterTTV download is under way.
     betterttv_loading: bool,
+    /// Tray → Sleep timer: when to pause every site.
+    sleep: SleepTimer,
     /// Set when the user really wants to quit (tray "Quit"), so the close
     /// handler does not just hide the window.
     quitting: bool,
@@ -236,6 +239,7 @@ impl App {
             reload_youtube_after_sync: false,
             betterttv: None,
             betterttv_loading,
+            sleep: SleepTimer::default(),
             quitting: false,
         })
     }
@@ -686,6 +690,7 @@ impl App {
             TrayAction::PlayPause => self.run_command(&PlayerCommand::PlayPause),
             TrayAction::Next => self.run_command(&PlayerCommand::Next),
             TrayAction::Previous => self.run_command(&PlayerCommand::Previous),
+            TrayAction::Sleep(minutes) => self.set_sleep(minutes),
             TrayAction::Open(platform) => {
                 self.open(platform, None);
                 show_window(&self.window);
@@ -696,6 +701,31 @@ impl App {
                 self.quitting = true;
                 self.exit(control_flow);
             }
+        }
+    }
+
+    /// Tray → Sleep timer: start, restart or stop it.
+    fn set_sleep(&mut self, minutes: Option<u32>) {
+        self.sleep.set(minutes, Instant::now());
+        match minutes {
+            Some(m) => log::info!(target: "sleep", "pausing in {m} minutes"),
+            None => log::info!(target: "sleep", "timer off"),
+        }
+        if let Some(tray) = &self.tray {
+            tray.show_sleep(self.sleep.minutes());
+        }
+    }
+
+    /// The sleep timer ran out: pause every site (the one on screen and
+    /// one kept playing in the background), and show the timer as off.
+    fn sleep_now(&self) {
+        log::info!(target: "sleep", "time is up; pausing");
+        let pause = PlayerCommand::Pause.to_js();
+        for view in self.views() {
+            run_script(&view.webview, &pause);
+        }
+        if let Some(tray) = &self.tray {
+            tray.show_sleep(self.sleep.minutes());
         }
     }
 
@@ -951,11 +981,15 @@ impl App {
         }
     }
 
-    /// Run what is due (a debounced save, an overdue start page), then sleep
-    /// until the next deadline or until something happens.
+    /// Run what is due (a debounced save, an overdue start page, the sleep
+    /// timer), then sleep until the next deadline or until something
+    /// happens.
     fn schedule_wake_up(&mut self, control_flow: &mut ControlFlow) {
         if self.saver.take_due() {
             self.save_now();
+        }
+        if self.sleep.take_due(Instant::now()) {
+            self.sleep_now();
         }
         // Extensions took too long (or their callback never came): load the
         // start page without waiting any longer.
@@ -975,6 +1009,7 @@ impl App {
             let deadline = [
                 self.saver.deadline(),
                 self.pending_start.as_ref().map(|(_, d)| *d),
+                self.sleep.deadline(),
             ]
             .into_iter()
             .flatten()

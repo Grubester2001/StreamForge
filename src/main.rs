@@ -41,6 +41,7 @@ mod logging;
 mod media_keys;
 mod menu_bar;
 mod player;
+mod sleep_timer;
 mod tray;
 mod views;
 mod window;
