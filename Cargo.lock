@@ -2860,6 +2860,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "soup3",
  "souvlaki",
  "tao",
  "tar",

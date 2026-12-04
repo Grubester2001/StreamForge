@@ -17,15 +17,20 @@
 //   * onContentLoaded     — keep Twitch from pausing in the background, and
 //                           keep volume/quality across player reloads.
 //
-//   Not ported: replacing Twitch's video Web Worker (Rust intercepts its
-//   requests in WebView2 instead), and the debug helpers simulateAds /
-//   allSegmentsAreAdSegments.
+//   * routeWorker         — Linux: wrap Twitch's video Web Worker so its
+//                           playlist requests reach Rust through the app's
+//                           URL scheme (Windows intercepts them in WebView2).
+//
+//   Not ported: the worker's own playlist processing (Rust does it), and
+//   the debug helpers simulateAds / allSegmentsAreAdSegments.
 //
 // Rust → page: window.__appTwitchAdblock.{setEnabled, banner, reloadPlayer,
 //              pauseResumePlayer}            (src/twitch_adblock/engine.rs)
 // Page → Rust: window.ipc.postMessage({type: 'twitch-session' | 'twitch-player-reloaded'})
 //                                            (src/bridge.rs)
 // Settings arrive as window.__appTwitchAdblockConfig (src/twitch_adblock/mod.rs).
+// Linux: the worker asks cfg.workerRoute + a playlist's address
+//                                            (src/twitch_adblock/route.rs)
 // =============================================================================
 (() => {
   'use strict';
@@ -325,6 +330,64 @@
   };
 
   // ---------------------------------------------------------------------------
+  // routeWorker (Linux): Twitch's video Web Worker fetches its playlists
+  // itself, and WebKitGTK gives the app no way to intercept them. So the
+  // worker is wrapped, as the original's hookWindowWorker does: its source
+  // is read and run behind a fetch hook that sends each playlist request to
+  // the app's URL scheme (cfg.workerRoute + the playlist's address). Rust
+  // answers it with the rewritten playlist (src/twitch_adblock/route.rs).
+  // Video segments still go straight to Twitch.
+  // ---------------------------------------------------------------------------
+  const routeWorker = (route, domains) => {
+    const hook = `(() => {
+      const route = ${JSON.stringify(route)};
+      const domains = ${JSON.stringify(domains)};
+      const isPlaylist = (address) => {
+        try {
+          const url = new URL(address);
+          const host = url.hostname;
+          return url.protocol === 'https:' && url.pathname.endsWith('.m3u8') &&
+            domains.some((d) => host === d || host.endsWith('.' + d));
+        } catch {
+          return false;
+        }
+      };
+      const realFetch = self.fetch;
+      self.fetch = function (input, init) {
+        const address = input instanceof Request ? input.url : String(input);
+        if (!isPlaylist(address)) return realFetch.apply(this, arguments);
+        const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        return realFetch.call(this, route + encodeURIComponent(address), { signal });
+      };
+    })();
+`;
+    /** The worker's own source (same origin: a blob: or twitch.tv address). */
+    const sourceOf = (url) => {
+      try {
+        if (new URL(url, location.href).origin !== location.origin) return null;
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', url, false); // synchronous: the constructor needs it now
+        xhr.send();
+        return xhr.status === 200 || xhr.status === 0 ? xhr.responseText : null;
+      } catch {
+        return null;
+      }
+    };
+    const RealWorker = window.Worker;
+    window.Worker = class extends RealWorker {
+      constructor(url, options) {
+        const source = sourceOf(url);
+        if (source === null) {
+          super(url, options);
+          return;
+        }
+        const blob = new Blob([hook, source], { type: 'text/javascript' });
+        super(URL.createObjectURL(blob), options);
+      }
+    };
+  };
+
+  // ---------------------------------------------------------------------------
   // Interface for Rust.
   // ---------------------------------------------------------------------------
   window.__appTwitchAdblock = {
@@ -340,6 +403,10 @@
     pauseResumePlayer: () => doTwitchPlayerTask(true, false),
   };
 
+  // The worker is always wrapped where it has to be, so switching blocking
+  // on later works too: while it is off, Rust passes the playlists through
+  // unchanged.
+  if (cfg.workerRoute) routeWorker(cfg.workerRoute, cfg.videoDomains || []);
   // The visibility and storage hooks are installed only if blocking was on
   // when the page loaded (as in the original, they cannot be undone).
   if (enabled) {

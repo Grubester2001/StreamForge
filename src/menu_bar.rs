@@ -240,11 +240,13 @@ impl MenuBar {
             ),
             Switch::FilterLists,
         ));
+        // Windows intercepts Twitch's video requests, Linux has its video
+        // worker route them to the app (src/twitch_adblock).
+        toggles.push((
+            CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
+            Switch::TwitchAdblock,
+        ));
         if cfg!(windows) {
-            toggles.push((
-                CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
-                Switch::TwitchAdblock,
-            ));
             for ext in Bundled::ALL {
                 let on = match ext {
                     Bundled::SponsorBlock => options.sponsorblock,
@@ -782,7 +784,7 @@ mod tests {
         assert_eq!(pages, expected);
         // Keep playing, the speed controls and the filter lists everywhere;
         // Twitch ad blocking, the bundled extension and BetterTTV on Windows.
-        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 3 });
+        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 4 });
     }
 
     #[test]

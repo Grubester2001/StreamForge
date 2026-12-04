@@ -24,6 +24,8 @@ use crate::{
 };
 use anyhow::Context;
 use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::event::{Event, WindowEvent};
@@ -61,6 +63,11 @@ pub struct App {
     tray: Option<Tray>,
     media_keys: Option<MediaKeys>,
     twitch_adblock: Option<Arc<twitch_adblock::Engine>>,
+    /// Answers the Twitch playlists routed to the app's URL scheme (Linux).
+    /// `Rc` (a single-threaded shared pointer) because the scheme handler
+    /// holds it too.
+    #[cfg(target_os = "linux")]
+    twitch_routes: Option<Rc<twitch_adblock::webkit::Interceptor>>,
     proxy: EventLoopProxy<UserEvent>,
     cfg: Config,
     saver: window::GeometrySaver,
@@ -164,6 +171,21 @@ impl App {
             .map(Arc::new)
             .map_err(|e| log::error!(target: "twitch-adblock", "could not start: {e}"))
             .ok();
+        // Linux: WebKitGTK cannot intercept requests, so Twitch's video
+        // worker sends its playlists to the app's URL scheme, served here
+        // for every view (src/twitch_adblock/route.rs).
+        #[cfg(target_os = "linux")]
+        let twitch_routes = twitch_adblock.as_ref().map(|engine| {
+            let p = proxy.clone();
+            Rc::new(twitch_adblock::webkit::Interceptor::new(
+                Arc::clone(engine),
+                move |done| {
+                    let _ = p.send_event(UserEvent::TwitchRouted(done));
+                },
+            ))
+        });
+        #[cfg(target_os = "linux")]
+        crate::serve_app_scheme(&webview, &proxy, twitch_routes.clone());
         // Filter lists: loaded now, so the first page is already filtered
         // once the engine is ready (seconds on a first run, instant later).
         let filter_lists = cfg
@@ -224,6 +246,8 @@ impl App {
             tray,
             media_keys,
             twitch_adblock,
+            #[cfg(target_os = "linux")]
+            twitch_routes,
             proxy,
             cfg,
             saver: window::GeometrySaver::default(),
@@ -341,6 +365,12 @@ impl App {
                     for action in interceptor.complete(done) {
                         run_script(&site.webview, &action.to_js());
                     }
+                }
+            }
+            #[cfg(target_os = "linux")]
+            UserEvent::TwitchRouted(done) => {
+                if let Some(routes) = &self.twitch_routes {
+                    routes.complete(done);
                 }
             }
             #[cfg(windows)]

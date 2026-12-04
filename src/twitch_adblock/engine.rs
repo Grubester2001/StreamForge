@@ -59,7 +59,7 @@ const PLAYBACK_ACCESS_TOKEN_HASH: &str =
     "ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9";
 
 /// Content type of HLS playlists.
-const PLAYLIST_CONTENT_TYPE: &str = "application/vnd.apple.mpegurl";
+pub const PLAYLIST_CONTENT_TYPE: &str = "application/vnd.apple.mpegurl";
 
 /// What kind of request a URL is, for the interceptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

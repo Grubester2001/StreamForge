@@ -17,10 +17,12 @@ pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 **Platforms.** Windows 10/11 is the supported platform; it needs the
 WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
-menu bar, Jellyfin and the media keys (through MPRIS, which needs a D-Bus
-session bus, as every desktop session has) and YouTube's tweaks, but without the
-browser extensions (SponsorBlock, BetterTTV), Twitch ad blocking, filter
-lists or saving the zoom level, which use WebView2. Building there needs
+menu bar, Jellyfin, the media keys (through MPRIS, which needs a D-Bus
+session bus, as every desktop session has), YouTube's tweaks, Twitch ad
+blocking and the filter lists, but without the browser extensions
+(SponsorBlock, BetterTTV) or saving the zoom level, which use WebView2.
+Video needs GStreamer's codecs (`gstreamer1.0-plugins-good`, `-bad` and
+`gstreamer1.0-libav` on Debian and Ubuntu). Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev` and `libxdo-dev`.
 
@@ -96,8 +98,9 @@ downloads the pinned linuxdeploy tools it uses.
 - **Twitch ad blocking** (on by default; **menu bar → Settings → Block
   Twitch ads** switches it live): a Rust port of
   [TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions)'
-  `vaft` script. When an ad starts, the stream is swapped for an ad-free
-  copy, and a "Blocking ads" notice shows over the player. See
+  `vaft` script, on Windows and Linux. When an ad starts, the stream is
+  swapped for an ad-free copy, and a "Blocking ads" notice shows over the
+  player. See
   [Twitch ad blocking](#twitch-ad-blocking) below.
 - **Filter lists** (on by default; **menu bar → Settings → Block ads with
   filter lists** switches it live): the lists uBlock Origin uses (EasyList,
@@ -261,12 +264,17 @@ inserts ads into the video stream on its servers, so they cannot be
 filtered out of the page like YouTube's. Instead:
 
 1. Twitch's video player fetches *playlists* (lists of 2-second video
-   segments) every couple of seconds. The app intercepts those requests in
-   WebView2 and answers them itself, from Rust.
+   segments) every couple of seconds. The app answers those requests
+   itself, from Rust. On Windows it intercepts them in WebView2. WebKitGTK
+   (Linux) cannot intercept a page's requests, so there adblock.js wraps
+   the player's Web Worker, as the original script does, and the worker
+   asks the app's own URL scheme for each playlist
+   (`streamforge://localhost/twitch-adblock/playlist?url=...`).
 2. When a playlist contains an ad, Rust asks Twitch for the same stream as
    a different kind of player (`embed`, `popout`, `autoplay`), which Twitch
    usually serves without ads, and gives the player that playlist instead.
-3. Ad segments that still get through are answered with a blank video.
+3. Ad segments that still get through are answered with a blank video (on
+   Linux, the playlist points them at the app's blank video instead).
 4. When the ad ends, the player is reloaded back onto the normal stream.
 
 | File | Ports |
@@ -274,10 +282,12 @@ filtered out of the page like YouTube's. Instead:
 | [src/twitch_adblock/engine.rs](src/twitch_adblock/engine.rs) | `processM3U8`, the master-playlist hook, `getAccessToken`, the backup-stream loop |
 | [src/twitch_adblock/m3u8.rs](src/twitch_adblock/m3u8.rs) | `parseAttributes`, `stripAdSegments`, `getStreamUrlForResolution`, server time, the HEVC swap (unit-tested) |
 | [src/twitch_adblock/options.rs](src/twitch_adblock/options.rs) | `declareOptions`: every setting, with its original name and default |
-| [src/twitch_adblock/webview.rs](src/twitch_adblock/webview.rs) | replaces the script's Web Worker hijack: WebView2 request interception |
+| [src/twitch_adblock/webview.rs](src/twitch_adblock/webview.rs) | Windows: replaces the script's Web Worker hijack with WebView2 request interception |
+| [src/twitch_adblock/route.rs](src/twitch_adblock/route.rs) | Linux: the routed playlist addresses and pointing ad segments at the blank video (unit-tested) |
+| [src/twitch_adblock/webkit.rs](src/twitch_adblock/webkit.rs) | Linux: answers the routed playlists through the engine |
 | [src/http.rs](src/http.rs) | (new) the network, behind a trait so the engine is tested against a scripted fake Twitch |
 | [src/twitch_adblock/pool.rs](src/twitch_adblock/pool.rs) | (new) the four worker threads that make the blocking requests |
-| [src/platform/twitch/adblock.js](src/platform/twitch/adblock.js) | the page-side parts: API header capture, `popout` player type, player reload, banner, buffering fix |
+| [src/platform/twitch/adblock.js](src/platform/twitch/adblock.js) | the page-side parts: API header capture, `popout` player type, player reload, banner, buffering fix, and on Linux the Web Worker wrapper |
 
 **Changing it**: every setting is in `config.json` under `twitch.adblock`
 (field docs in [options.rs](src/twitch_adblock/options.rs)). The logic

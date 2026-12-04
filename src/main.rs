@@ -155,6 +155,10 @@ enum UserEvent {
     /// background thread.
     #[cfg(windows)]
     TwitchAdblock(ViewId, twitch_adblock::webview::Completion),
+    /// The Twitch ad blocker finished a routed playlist request on a
+    /// background thread (Linux, see src/twitch_adblock/route.rs).
+    #[cfg(target_os = "linux")]
+    TwitchRouted(twitch_adblock::webkit::Completion),
     /// The filter lists finished loading on their background thread (on
     /// Linux, also: WebKit finished compiling them).
     FilterListsReady,
@@ -342,7 +346,6 @@ fn build_webview(spec: &SiteViewSpec<'_>, web_context: &mut WebContext) -> wry::
     let (view, proxy) = (spec.id, spec.proxy);
     let ipc_proxy = proxy.clone();
     let title_proxy = proxy.clone();
-    let page_proxy = proxy.clone();
 
     let mut builder = with_shared_settings(
         WebViewBuilder::new_with_web_context(web_context),
@@ -382,13 +385,79 @@ fn build_webview(spec: &SiteViewSpec<'_>, web_context: &mut WebContext) -> wry::
         })
         .with_document_title_changed_handler(move |title| {
             let _ = title_proxy.send_event(UserEvent::TitleChanged(view, title));
-        })
-        // The app's own pages (Jellyfin's connect and setup pages).
-        .with_custom_protocol(jellyfin::SCHEME.to_owned(), move |_id, request| {
+        });
+    // The app's own pages (Jellyfin's connect and setup pages). On Linux
+    // the scheme is served once for every view instead ([`serve_app_scheme`]):
+    // WebKitGTK registers a scheme for the whole browser profile, and wry
+    // refuses to register it a second time.
+    #[cfg(not(target_os = "linux"))]
+    {
+        let page_proxy = proxy.clone();
+        builder = builder.with_custom_protocol(jellyfin::SCHEME.to_owned(), move |_id, request| {
             app_page(&request.uri().to_string(), &page_proxy)
         });
+    }
 
     attach_site_view(builder, spec.window)
+}
+
+/// Serve the app's URL scheme for every web view of `webview`'s browser
+/// profile (Linux): the app's own pages, and the Twitch ad blocker's routed
+/// playlists. Call once, right after the first view is built and before
+/// the event loop runs, so its first page can already use it.
+///
+/// # Arguments
+///
+/// * `webview` - Any web view of the profile.
+/// * `proxy` - Wakes the event loop for the pages' actions.
+/// * `twitch` - Answers the routed playlists; `None` without the Twitch
+///   ad blocker (its threads could not start).
+#[cfg(target_os = "linux")]
+fn serve_app_scheme(
+    webview: &WebView,
+    proxy: &EventLoopProxy<UserEvent>,
+    twitch: Option<std::rc::Rc<twitch_adblock::webkit::Interceptor>>,
+) {
+    // Traits that add WebKitGTK's methods to its objects, and wry's
+    // `webview()` accessor to its web view.
+    use webkit2gtk::{SecurityManagerExt, URISchemeRequestExt, WebContextExt, WebViewExt};
+    use wry::WebViewExtUnix;
+
+    let Some(context) = webview.webview().context() else {
+        log::error!(target: "webview", "no web context: the app's pages are unavailable");
+        return;
+    };
+    if let Some(security) = context.security_manager() {
+        // A secure context, as https pages are, and (for Twitch's video
+        // worker) one that pages of other origins may fetch from, subject
+        // to the CORS headers of each answer.
+        security.register_uri_scheme_as_secure(jellyfin::SCHEME);
+        security.register_uri_scheme_as_cors_enabled(jellyfin::SCHEME);
+    }
+    let proxy = proxy.clone();
+    context.register_uri_scheme(jellyfin::SCHEME, move |request| {
+        use std::borrow::Cow;
+        use twitch_adblock::webkit::finish;
+
+        let Some(url) = request.uri().and_then(|uri| url::Url::parse(&uri).ok()) else {
+            return finish(request, 400, &[], Cow::Borrowed(b""));
+        };
+        if twitch_adblock::route::is_routed(&url) {
+            match &twitch {
+                Some(twitch) => twitch.handle(request, &url),
+                None => finish(request, 502, &[], Cow::Borrowed(b"")),
+            }
+            return;
+        }
+        // `into_parts` splits the response, so the body moves on uncopied.
+        let (page, body) = app_page(url.as_str(), &proxy).into_parts();
+        let headers: Vec<(&str, &str)> = page
+            .headers
+            .iter()
+            .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
+            .collect();
+        finish(request, page.status.as_u16(), &headers, body);
+    });
 }
 
 /// Create the site web view `builder` describes, filling `window`.

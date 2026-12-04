@@ -31,6 +31,11 @@ All notable changes to this project are documented here. The format follows
   Windows. The compiled filter is saved, so only the first start (and one
   a week later) takes the few seconds to build it. **Settings → Block ads
   with filter lists** now shows on Linux too.
+- **Twitch ad blocking on Linux**: WebKitGTK cannot intercept a page's
+  requests, so the page script wraps Twitch's video Web Worker and the
+  worker asks the app's own URL scheme for its playlists, which the same
+  Rust engine as on Windows answers (ad segments point at a blank video).
+  **Settings → Block Twitch ads** now shows on Linux too.
 
 ### Changed
 
@@ -54,6 +59,13 @@ All notable changes to this project are documented here. The format follows
   settings stay in the profile, unused), and `youtube.improvedTube` leaves
   config.json. Set the quality, theme and hidden parts again under
   **Settings → YouTube**.
+
+### Fixed
+
+- **Linux: opening another site while one plays** failed to create the
+  second view ("Duplicate custom protocol"), because each view registered
+  the app's URL scheme on the shared browser profile. The scheme is now
+  served once for every view.
 
 ## [1.10.0] - 2026-12-04
 

@@ -13,7 +13,8 @@
 
 use super::{Blocklist, CACHE_FILE, DOWNLOAD_TIMEOUT, REMOVE_HIDING_JS, ResourceKind};
 use crate::http::UreqClient;
-use crate::twitch_adblock::webview::{is_video_host, read_string};
+use crate::twitch_adblock::is_video_host;
+use crate::twitch_adblock::webview::read_string;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;

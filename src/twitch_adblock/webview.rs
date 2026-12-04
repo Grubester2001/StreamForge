@@ -11,7 +11,6 @@
 //!   it later on the UI thread (WebView2 objects may only be used there).
 
 use super::engine::{Engine, PageAction, Reply, RequestKind};
-use crate::platform::Platform;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -167,7 +166,7 @@ impl Interceptor {
         // Ad segments may come from hosts the filters do not cover yet.
         for host in self.engine.take_new_ad_hosts() {
             let filter = format!("*://{host}/*");
-            if !is_video_host(&host) {
+            if !super::is_video_host(&host) {
                 log::info!(target: "twitch-adblock", "watching ad host {host}");
                 if let Err(e) = add_filter(&self.webview, &filter) {
                     log::warn!(target: "twitch-adblock", "could not watch {host}: {e}");
@@ -186,24 +185,6 @@ fn add_filter(webview: &ICoreWebView2, filter: &str) -> windows::core::Result<()
             COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
         )
     }
-}
-
-/// Whether `host` serves Twitch video (a subdomain of one of
-/// [`super::VIDEO_DOMAINS`]). The filter lists leave these requests to this
-/// module.
-///
-/// # Arguments
-///
-/// * `host` - A request's host name.
-///
-/// # Returns
-///
-/// `true` for the playlist and segment hosts.
-pub(crate) fn is_video_host(host: &str) -> bool {
-    super::VIDEO_DOMAINS.iter().any(|domain| {
-        host.strip_suffix(domain)
-            .is_some_and(|rest| rest.ends_with('.'))
-    })
 }
 
 /// Read a string a WebView2 getter writes through an out-pointer (C style).
@@ -242,13 +223,8 @@ unsafe fn request_details(
     }
 }
 
-/// CORS headers for a reply to a request sent from `origin`.
-///
-/// Twitch's video worker fetches playlists across origins, so its pages
-/// need these headers to read the answers. Only Twitch's own pages
-/// (`https://*.twitch.tv`) get them; for any other origin none are sent, and
-/// the browser withholds the response from that page. A request without an
-/// `Origin` header is not a cross-origin read, so `*` is harmless there.
+/// CORS header lines for a reply to a request sent from `origin`, from
+/// [`super::allowed_origin`].
 ///
 /// # Arguments
 ///
@@ -258,26 +234,13 @@ unsafe fn request_details(
 ///
 /// Header lines, each starting with CR LF; empty for a foreign origin.
 fn cors_headers(origin: Option<&str>) -> Cow<'static, str> {
-    match origin {
-        None => Cow::Borrowed("\r\nAccess-Control-Allow-Origin: *"),
-        Some(origin) if is_twitch_origin(origin) => Cow::Owned(format!(
+    match super::allowed_origin(origin) {
+        None => Cow::Borrowed(""),
+        Some("*") => Cow::Borrowed("\r\nAccess-Control-Allow-Origin: *"),
+        Some(origin) => Cow::Owned(format!(
             "\r\nAccess-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Credentials: true"
         )),
-        Some(origin) => {
-            log::debug!(target: "twitch-adblock", "no CORS headers for origin {origin}");
-            Cow::Borrowed("")
-        }
     }
-}
-
-/// `https://` plus `twitch.tv` or one of its subdomains.
-fn is_twitch_origin(origin: &str) -> bool {
-    url::Url::parse(origin).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url
-                .host_str()
-                .is_some_and(|h| Platform::Twitch.owns_host(h))
-    })
 }
 
 /// Answer a request with `reply`, with CORS headers from [`cors_headers`].
@@ -320,14 +283,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn filter_host_matching() {
-        assert!(is_video_host("video-edge-1.abs.hls.ttvnw.net"));
-        assert!(!is_video_host("ads.example.com"));
-        assert!(is_video_host("video-weaver.fra05.hls.ttvnw.net"));
-        assert!(is_video_host("d1m7jfoe9zdc1j.live-video.net"));
-        assert!(!is_video_host("www.twitch.tv"));
-        assert!(!is_video_host("evilttvnw.net"));
-        // Every watched host family is one of the video domains.
+    fn every_filter_covers_a_video_domain() {
         for filter in FILTERS {
             let domain = filter.trim_start_matches("*.").trim_end_matches("/*");
             assert!(super::super::VIDEO_DOMAINS.contains(&domain), "{filter}");
@@ -340,10 +296,8 @@ mod tests {
         assert!(allowed.contains("Access-Control-Allow-Origin: https://www.twitch.tv"));
         assert!(cors_headers(Some("https://player.twitch.tv")).contains("player.twitch.tv"));
 
+        assert!(allowed.contains("Access-Control-Allow-Credentials: true"));
         assert_eq!(cors_headers(Some("https://evil.example")), "");
-        assert_eq!(cors_headers(Some("https://twitch.tv.evil.example")), "");
-        assert_eq!(cors_headers(Some("http://www.twitch.tv")), "");
-        assert_eq!(cors_headers(Some("null")), "");
         assert!(cors_headers(None).contains("Access-Control-Allow-Origin: *"));
     }
 }
