@@ -14,7 +14,7 @@
 //! | Rust → page player commands               | [`player`]                     |
 //! | Settings file                             | [`config`]                     |
 //! | Menu bar (switch site, extension settings)| [`menu_bar`]                   |
-//! | Bundled browser extensions (ImprovedTube) | [`extensions`]                 |
+//! | Browser extensions (bundled; BetterTTV)   | [`extensions`], [`betterttv`]  |
 //! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
 //! | Filter-list ad blocking, every site       | [`blocklist`]                  |
 //! | Jellyfin servers and the app's own pages  | [`jellyfin`]                   |
@@ -36,7 +36,6 @@
 
 mod app;
 mod bridge;
-mod extensions;
 mod instance;
 mod logging;
 mod media_keys;
@@ -49,7 +48,9 @@ mod window;
 // The platform-independent core is the `streamforge` library (src/lib.rs).
 // Importing its modules here makes them reachable as `crate::config` etc.
 // from every module of the app, as if they were declared here.
-use streamforge::{config, http, jellyfin, platform, random, twitch_adblock};
+use streamforge::{
+    betterttv, config, extensions, http, jellyfin, platform, random, twitch_adblock,
+};
 // Only the WebView2 code (app.rs) uses the filter lists.
 #[cfg(windows)]
 use streamforge::blocklist;
@@ -144,8 +145,12 @@ enum UserEvent {
     LoadUrl(String),
     /// The page title of a site view changed.
     TitleChanged(ViewId, String),
-    /// WebView2 finished installing (or removing) the bundled extensions.
-    ExtensionsReady(extensions::SyncResult),
+    /// WebView2 finished installing (or disabling) the bundled extensions;
+    /// these are installed and enabled.
+    ExtensionsReady(extensions::Installed),
+    /// The BetterTTV download finished: the release tag of the copy on
+    /// disk, or why there is none.
+    BetterTtvReady(Result<String, String>),
     /// The Twitch ad blocker finished a request of a site view on a
     /// background thread.
     #[cfg(windows)]
@@ -509,7 +514,7 @@ fn with_shared_settings<'a>(
     #[cfg(windows)]
     {
         use wry::WebViewBuilderExtWindows;
-        // Always on, even when ImprovedTube is off, so the environment
+        // Always on, even with every extension off, so the environment
         // options never change between runs or between web views.
         builder = builder.with_browser_extensions_enabled(true);
         if let Some(args) = browser_args(cfg) {
@@ -519,21 +524,41 @@ fn with_shared_settings<'a>(
     builder
 }
 
-/// Open ImprovedTube's settings page (its toolbar popup in Chrome) in a
-/// small window of its own. Same profile as the main view, so settings
-/// changes reach the YouTube page right away through `chrome.storage`.
+/// Open a bundled extension's settings page in a window of its own. Same
+/// profile as the main view, so settings changes reach the YouTube page
+/// right away through `chrome.storage`.
+///
+/// # Arguments
+///
+/// * `target` - Creates the window.
+/// * `ext` - Whose settings.
+/// * `extension_id` - The id WebView2 gave the extension.
+/// * `cfg` - The shared web view settings.
+/// * `proxy` - Where links from the page go.
+/// * `web_context` - The main view's profile.
+///
+/// # Returns
+///
+/// The window and its web view, or `None` if either could not be created
+/// (logged).
 fn open_settings(
     target: &EventLoopWindowTarget<UserEvent>,
+    ext: extensions::Bundled,
     extension_id: &str,
     cfg: &Config,
     proxy: &EventLoopProxy<UserEvent>,
     web_context: &mut WebContext,
 ) -> Option<(Window, WebView)> {
-    // ImprovedTube's settings are a fixed 320 x 584 panel (its popup in
-    // Chrome; its CSS caps `body` at that size even in a tab), so the
-    // window is made exactly that size.
-    let settings_window = window::create_secondary(target, "ImprovedTube settings", 320.0, 584.0)?;
-    let page = extensions::page_url(extension_id, extensions::IMPROVEDTUBE_SETTINGS_PAGE);
+    let settings_page = ext.settings_page();
+    let title = format!("{} settings", ext.display_name());
+    let settings_window = window::create_secondary(
+        target,
+        &title,
+        settings_page.width,
+        settings_page.height,
+        settings_page.resizable,
+    )?;
+    let page = extensions::page_url(extension_id, settings_page.path);
     let own_origin = extensions::page_url(extension_id, "");
     let nav_proxy = proxy.clone();
     let builder = with_shared_settings(
@@ -563,7 +588,7 @@ fn open_settings(
             Some((settings_window, view))
         }
         Err(e) => {
-            log::warn!(target: "extensions", "could not open the ImprovedTube settings: {e}");
+            log::warn!(target: "extensions", "could not open the {title}: {e}");
             None
         }
     }
@@ -630,6 +655,11 @@ fn app_page(
     uri: &str,
     proxy: &EventLoopProxy<UserEvent>,
 ) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    if let Ok(url) = url::Url::parse(uri)
+        && url.path().starts_with(betterttv::URL_PATH)
+    {
+        return betterttv_file(url.path());
+    }
     let (status, html) = match jellyfin::page(uri) {
         jellyfin::PageAction::Show(html) => (200, html),
         jellyfin::PageAction::Connect { html, resume } => {
@@ -656,11 +686,42 @@ fn app_page(
             ),
         )
         .body(std::borrow::Cow::Owned(html.into_bytes()))
-        .unwrap_or_else(|_| {
-            // Only reachable with an invalid header value, which the
-            // constant ones above are not.
-            wry::http::Response::new(std::borrow::Cow::Borrowed(b"".as_slice()))
-        })
+        .unwrap_or_else(|_| empty_response())
+}
+
+/// BetterTTV's downloaded copy, kept in the app's data folder.
+static BETTERTTV_DIR: LazyLock<std::path::PathBuf> =
+    LazyLock::new(|| betterttv::install_dir(&config::data_dir()));
+
+/// Answer a request for one of BetterTTV's files (see src/betterttv.rs).
+///
+/// # Arguments
+///
+/// * `path` - The URL's path, starting with [`betterttv::URL_PATH`].
+///
+/// # Returns
+///
+/// The file, or a 404 when it is not one of BetterTTV's.
+fn betterttv_file(path: &str) -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    let Some(file) = betterttv::serve(&BETTERTTV_DIR, path) else {
+        return wry::http::Response::builder()
+            .status(404)
+            .body(std::borrow::Cow::Borrowed(b"Not found".as_slice()))
+            .unwrap_or_else(|_| empty_response());
+    };
+    wry::http::Response::builder()
+        .header("Content-Type", file.content_type)
+        // Twitch's page loads the script, and its CSS the fonts, from
+        // another origin; fonts need CORS to be used.
+        .header("Access-Control-Allow-Origin", "*")
+        .body(std::borrow::Cow::Owned(file.body))
+        .unwrap_or_else(|_| empty_response())
+}
+
+/// An empty answer, for a response that could not be built. Only reachable
+/// with an invalid header value, which the constant ones used are not.
+fn empty_response() -> wry::http::Response<std::borrow::Cow<'static, [u8]>> {
+    wry::http::Response::new(std::borrow::Cow::Borrowed(b"".as_slice()))
 }
 
 /// Where a link should open.

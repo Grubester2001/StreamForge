@@ -46,6 +46,11 @@ anyhow = "1.0.105"
 # `single-thread` feature, so the engine can be built on a background thread
 # and then shared with the UI thread.
 adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# Unpack BetterTTV's release (betterttv.tar.gz), which the app downloads
+# rather than bundles (src/betterttv.rs). flate2's default backend is pure
+# Rust (miniz_oxide), so no C library is needed on any system.
+flate2 = "1.1.11"
+tar = { version = "0.4.46", default-features = false }
 
 # WebView2 COM interfaces for the bundled browser extensions
 # (src/extensions.rs) and Twitch request interception

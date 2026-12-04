@@ -18,13 +18,14 @@ pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
 menu bar, Jellyfin and the media keys (through MPRIS, which needs a D-Bus
-session bus, as every desktop session has) but without ImprovedTube, Twitch ad blocking, filter
+session bus, as every desktop session has) but without the browser extensions
+(ImprovedTube, SponsorBlock, BetterTTV), Twitch ad blocking, filter
 lists or saving the zoom level, which use WebView2. Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev` and `libxdo-dev`.
 
 The finished program is `target\release\streamforge.exe` (about 10 MB,
-with the bundled ImprovedTube extension inside).
+with the bundled ImprovedTube and SponsorBlock extensions inside).
 
 **Installing.** Each GitHub release has:
 
@@ -97,6 +98,14 @@ changelog section as its notes. To build the installer locally (with
   appear under the player, and **Settings → ImprovedTube…** opens its
   settings (themes, player, shortcuts, playlist, channel, blocklist, ...).
   See [ImprovedTube](#improvedtube) below.
+- **SponsorBlock** (on by default): the
+  [SponsorBlock](https://sponsor.ajay.app/) extension skips sponsor
+  segments, intros and other parts of YouTube videos that its users have
+  marked. **Settings → SponsorBlock…** opens its options. See
+  [SponsorBlock and BetterTTV](#sponsorblock-and-betterttv) below.
+- **BetterTTV** (off by default; **Settings → BetterTTV on Twitch**): more
+  emotes and chat features on Twitch. Switching it on downloads it from its
+  official release.
 - **Jellyfin** at home and away: enter your server's addresses once
   (**Settings → Jellyfin servers…**), for example the home network address
   and then the Tailscale address. Opening Jellyfin uses the first that
@@ -152,7 +161,8 @@ changes are overwritten when the app saves on exit.
   "youtube": {
     "lastUrl": "https://www.youtube.com/watch?v=...",  // updated automatically
     "adblock": true,                 // strip ads from YouTube's player data
-    "improvedTube": true             // run the bundled ImprovedTube extension
+    "improvedTube": true,            // run the bundled ImprovedTube extension
+    "sponsorBlock": true             // run the bundled SponsorBlock extension
   },
   "twitch": {
     "lastUrl": "https://www.twitch.tv/somechannel",    // updated automatically
@@ -165,7 +175,8 @@ changes are overwritten when the app saves on exit.
       "adStripping": true,
       "playerBufferingFix": true
       // ...and the rest of the script's settings, see below
-    }
+    },
+    "betterTtv": false                 // download and run BetterTTV (menu bar → Settings)
   },
   "kick": {
     "lastUrl": "https://kick.com/somechannel"         // updated automatically
@@ -196,7 +207,7 @@ changes are overwritten when the app saves on exit.
 }
 ```
 
-Login cookies, the WebView2 cache and ImprovedTube's own settings live in
+Login cookies, the WebView2 cache and the extensions' own settings live in
 `%LOCALAPPDATA%\streamforge\webview`.
 
 The app was called `ai_youtube_twitch` up to version 1.0.1 and Duostream
@@ -302,9 +313,10 @@ exactly as in a browser: its content scripts on youtube.com, its background
 service worker, and its settings page, which opens in a small window from
 the menu bar. Changes made there apply to the YouTube page immediately.
 
-- **Turning it off**: quit the app, set `"improvedTube": false`, restart.
-  The extension is *disabled*, not removed, so its settings come back
-  when you turn it on again.
+- **Turning it off**: **Settings → ImprovedTube on YouTube** (or
+  `"improvedTube": false`). The open YouTube pages reload without it. The
+  extension is *disabled*, not removed, so its settings come back when you
+  turn it on again.
 - **Updating it**: download the repository again and replace the files in
   `extensions/improvedtube` (see [extensions/README.md](extensions/README.md)),
   then rebuild. The app reinstalls it on the next start and keeps its
@@ -316,6 +328,31 @@ the menu bar. Changes made there apply to the YouTube page immediately.
 - **License**: ImprovedTube's own license applies to the files in
   `extensions/improvedtube` (see its `LICENSE`; contributions are under GNU
   AGPL-3.0). Keep that in mind if you distribute the app.
+
+## SponsorBlock and BetterTTV
+
+**SponsorBlock** is bundled like ImprovedTube: its unmodified release
+files live in [extensions/sponsorblock](extensions/sponsorblock), are
+compiled into the `.exe`, and are installed into WebView2 on first run.
+**Settings → SponsorBlock on YouTube** switches it (`"sponsorBlock"`), and
+**Settings → SponsorBlock…** opens its options page in a window. Each
+extension is reinstalled only when its own files change, so updating one
+keeps the other's settings. SponsorBlock is GPL-3.0; its source is at
+<https://github.com/ajayyy/SponsorBlock>.
+
+**BetterTTV** is not bundled: its license does not allow redistributing it.
+Switching on **Settings → BetterTTV on Twitch** (`"betterTtv"`) makes the
+app download the latest `betterttv.tar.gz` from
+[its GitHub releases](https://github.com/night/betterttv/releases) to
+`%LOCALAPPDATA%\streamforge\betterttv` ([src/betterttv.rs](src/betterttv.rs)),
+and checks for a newer release at each start (the saved copy is used when
+offline). The app serves those files from its own address and adds
+BetterTTV's script to Twitch's pages, as BetterTTV's own browser extension
+does. Its settings are in Twitch's chat settings, under BetterTTV. Switching
+it off reloads the Twitch pages without it.
+
+Both are Windows-only for now: SponsorBlock needs WebView2's extension
+support, and BetterTTV has not been tried with WebKitGTK yet.
 
 ## Playback speed
 
@@ -402,11 +439,12 @@ config code never need to know which site is open.
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
 | [src/views.rs](src/views.rs) | the site views: which one is shown, kept playing or closed |
 | [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: one entry per site, and Settings on the right |
-| [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled ImprovedTube extension |
+| [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled extensions (ImprovedTube, SponsorBlock) |
+| [src/betterttv.rs](src/betterttv.rs) | downloads BetterTTV and serves its files to Twitch |
 | [src/twitch_adblock/](src/twitch_adblock) | Twitch ad blocking (see [above](#twitch-ad-blocking)) |
 | [src/blocklist/](src/blocklist) | filter-list ad blocking on every site (see [above](#filter-lists)) |
 | [src/http.rs](src/http.rs) | the HTTP client both ad blockers use, behind a trait for tests |
-| [extensions/improvedtube/](extensions/improvedtube) | ImprovedTube's files, unmodified |
+| [extensions/improvedtube/](extensions/improvedtube), [extensions/sponsorblock/](extensions/sponsorblock) | the extensions' files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
 
 To add another site, follow the steps at the top of
@@ -447,7 +485,11 @@ at your option.
 The bundled extension in `extensions/improvedtube` keeps its own license
 (see [ImprovedTube](#improvedtube) above), and that license applies to those
 files inside the built `.exe` too: unmodified copies may be shared, but
-modified or commercial use of them needs the authors' permission. The Twitch
+modified or commercial use of them needs the authors' permission. The
+bundled SponsorBlock in `extensions/sponsorblock` is under GPL-3.0 (its
+`LICENSE` is next to it, and its source is at
+<https://github.com/ajayyy/SponsorBlock>). BetterTTV is not part of the app:
+it is downloaded from its publisher when switched on. The Twitch
 ad blocker is a port of
 [TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions)' `vaft`
 script, under the MIT License. The filter-list engine is Brave's `adblock`

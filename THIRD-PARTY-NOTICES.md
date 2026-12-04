@@ -50,3 +50,20 @@ when it runs, and they remain under their own licenses.
 <https://github.com/code-charity/youtube>. Its license is in
 `extensions/improvedtube/LICENSE`, which is embedded in the app and unpacked
 next to the extension files. Contributions to it are under GNU AGPL-3.0.
+
+## SponsorBlock
+
+`extensions/sponsorblock/` holds the unmodified files of SponsorBlock
+release 6.1.7 (`ChromeExtension.zip`), by Ajay Ramachandran and
+contributors. It is licensed under the GNU General Public License v3.0; the
+license text is in `extensions/sponsorblock/LICENSE`, which is embedded in
+the app and unpacked next to the extension files. The complete source code
+of this release is available at
+<https://github.com/ajayyy/SponsorBlock/releases/tag/6.1.7>.
+
+## BetterTTV
+
+BetterTTV is not distributed with StreamForge. When the user switches it on,
+the app downloads its official release from
+<https://github.com/night/betterttv/releases> onto that computer, and it
+remains under its own license.

@@ -7,6 +7,8 @@
 //! [`apply_bridge_message`], which needs no window, so it is unit tested.
 //! Which site view is shown, kept or closed is decided in src/views.rs.
 
+#[cfg(windows)]
+use crate::blocklist;
 use crate::bridge::BridgeMessage;
 use crate::config::Config;
 use crate::media_keys::MediaKeys;
@@ -16,12 +18,10 @@ use crate::player::PlayerCommand;
 use crate::tray::{Tray, TrayAction};
 use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, plan_open};
 use crate::{
-    RESTARTED_FLAG, SiteViewSpec, UserEvent, build_webview, create_webview_with_retry, extensions,
-    forward_os_events, jellyfin, open_settings, platform_for_url, twitch_adblock, url_from_args,
-    window,
+    RESTARTED_FLAG, SiteViewSpec, UserEvent, betterttv, build_webview, config,
+    create_webview_with_retry, extensions, forward_os_events, jellyfin, open_settings,
+    platform_for_url, twitch_adblock, url_from_args, window,
 };
-#[cfg(windows)]
-use crate::{blocklist, config};
 use anyhow::Context;
 use std::path::Path;
 use std::sync::Arc;
@@ -43,8 +43,8 @@ const EXTENSION_WAIT: Duration = Duration::from_secs(5);
 /// Rust drops fields in the order they are declared, so the web views come
 /// before the profile and the windows that host them.
 pub struct App {
-    /// ImprovedTube's settings window, while it is open.
-    settings: Option<(Window, WebView)>,
+    /// A bundled extension's settings window, while it is open.
+    settings: Option<(extensions::Bundled, Window, WebView)>,
     /// The site view on screen.
     active: SiteView,
     /// A site view kept playing, hidden, while another site is shown.
@@ -67,8 +67,16 @@ pub struct App {
     saver: window::GeometrySaver,
     /// The start page, while it waits for extensions (until the deadline).
     pending_start: Option<(String, Instant)>,
-    /// ImprovedTube's extension id, once installed.
-    improvedtube_id: Option<String>,
+    /// The bundled extensions WebView2 has installed and enabled, with
+    /// their ids (for their settings windows).
+    extension_ids: extensions::Installed,
+    /// Reload the YouTube views once the extensions are synced (after a
+    /// Settings switch, so the change shows without a restart).
+    reload_youtube_after_sync: bool,
+    /// The BetterTTV release on disk, once ready to load into Twitch pages.
+    betterttv: Option<String>,
+    /// A BetterTTV download is under way.
+    betterttv_loading: bool,
     /// Set when the user really wants to quit (tray "Quit"), so the close
     /// handler does not just hide the window.
     quitting: bool,
@@ -116,6 +124,8 @@ impl App {
                 keep_playing: cfg.options().keep_playing_across_sites,
                 speed_controller: cfg.options().speed_controller,
                 improvedtube: cfg.youtube().improved_tube,
+                sponsorblock: cfg.youtube().sponsor_block,
+                betterttv: cfg.twitch().better_ttv,
                 twitch_adblock: cfg.twitch().adblock.enabled,
                 filter_lists: cfg.filter_lists().enabled,
                 visible_sites: &sites,
@@ -125,19 +135,15 @@ impl App {
         // A URL on the command line (e.g. from a shortcut) wins over the config.
         let start_url = url_from_args(args).unwrap_or_else(|| cfg.start_url());
 
-        // ImprovedTube: unpack the embedded copy (only rewritten when it changed).
-        let improvedtube = if cfg.youtube().improved_tube {
-            extensions::unpack(&app_data.join("extensions"), extensions::IMPROVEDTUBE_DIR)
-                .map_err(|e| log::warn!(target: "extensions", "could not unpack ImprovedTube: {e}"))
-                .ok()
-        } else {
-            None
-        };
+        // The bundled extensions: unpack the embedded copies of those switched
+        // on (only rewritten when they changed).
+        let wanted = wanted_extensions(&cfg, app_data);
 
         let mut web_context = WebContext::new(Some(app_data.join("webview")));
         // With an extension to install, the first page waits for it (see
         // `pending_start`), so its content scripts run on that page too.
-        let defer_start = improvedtube.is_some();
+        // (Only WebView2 installs extensions.)
+        let defer_start = cfg!(windows) && wanted.iter().any(|(_, folder)| folder.is_some());
         let first = ViewId::FIRST;
         let spec = SiteViewSpec {
             window: &window,
@@ -167,9 +173,14 @@ impl App {
             log::info!(target: "filter-lists", "not available on this system yet (needs WebView2)");
         }
         let p = proxy.clone();
-        extensions::sync(&webview, improvedtube.as_ref(), move |result| {
-            let _ = p.send_event(UserEvent::ExtensionsReady(result));
+        extensions::sync(&webview, wanted, move |installed| {
+            let _ = p.send_event(UserEvent::ExtensionsReady(installed));
         });
+        // BetterTTV: only offered on Windows so far (not yet tried with WebKitGTK).
+        let betterttv_loading = cfg!(windows) && cfg.twitch().better_ttv;
+        if betterttv_loading {
+            start_betterttv_download(app_data, &proxy);
+        }
         let active = into_site_view(
             webview,
             first,
@@ -221,7 +232,10 @@ impl App {
             cfg,
             saver: window::GeometrySaver::default(),
             pending_start: defer_start.then(|| (start_url, Instant::now() + EXTENSION_WAIT)),
-            improvedtube_id: None,
+            extension_ids: Vec::new(),
+            reload_youtube_after_sync: false,
+            betterttv: None,
+            betterttv_loading,
             quitting: false,
         })
     }
@@ -253,7 +267,7 @@ impl App {
             } if self
                 .settings
                 .as_ref()
-                .is_some_and(|(w, _)| w.id() == window_id) =>
+                .is_some_and(|(_, w, _)| w.id() == window_id) =>
             {
                 self.settings = None;
             }
@@ -316,7 +330,8 @@ impl App {
             UserEvent::SecondInstance(args) => self.on_second_instance(&args),
             UserEvent::LoadUrl(url) => self.open_url(&url),
             UserEvent::TitleChanged(view, title) => self.on_title_changed(view, title),
-            UserEvent::ExtensionsReady(result) => self.on_extensions_ready(result),
+            UserEvent::ExtensionsReady(installed) => self.on_extensions_ready(installed),
+            UserEvent::BetterTtvReady(result) => self.on_betterttv_ready(result),
             #[cfg(windows)]
             UserEvent::TwitchAdblock(view, done) => {
                 let site = self.views().find(|v| v.id == view);
@@ -379,6 +394,8 @@ impl App {
                 return;
             }
         };
+        // A fresh Twitch page: BetterTTV (when on) starts in it.
+        let twitch_ready = platform == Platform::Twitch && matches!(msg, BridgeMessage::Ready);
         let on_screen = view == self.active.id;
         // Fields borrowed one by one (not through a `&mut self` method), so
         // the view and the config can be changed at the same time.
@@ -400,6 +417,9 @@ impl App {
                 on_screen,
             },
         );
+        if twitch_ready && let Some(site) = self.views().find(|v| v.id == view) {
+            self.load_betterttv(&site.webview);
+        }
         // The site on screen plays now: the one kept playing goes.
         if on_screen
             && self.active.now.is_playing()
@@ -607,7 +627,9 @@ impl App {
     ) {
         match action {
             MenuBarAction::Open(platform) => self.open(platform, None),
-            MenuBarAction::ImprovedTubeSettings => self.show_improvedtube_settings(target),
+            MenuBarAction::ExtensionSettings(ext) => self.show_extension_settings(ext, target),
+            MenuBarAction::Extension(ext, on) => self.set_extension(ext, on),
+            MenuBarAction::BetterTtv(on) => self.set_betterttv(on),
             MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
             MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
             MenuBarAction::KeepPlaying(on) => self.set_keep_playing(on),
@@ -729,15 +751,120 @@ impl App {
         load_url(&view.webview, jellyfin::rebase(last, server).as_str());
     }
 
-    /// Bring the settings window forward, or open it.
-    fn show_improvedtube_settings(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
-        if let Some((window, _)) = &self.settings {
+    /// Bring `ext`'s settings window forward, or open it (closing another
+    /// extension's).
+    fn show_extension_settings(
+        &mut self,
+        ext: extensions::Bundled,
+        target: &EventLoopWindowTarget<UserEvent>,
+    ) {
+        if let Some((open, window, _)) = &self.settings
+            && *open == ext
+        {
             show_window(window);
-        } else if let Some(id) = &self.improvedtube_id {
-            self.settings =
-                open_settings(target, id, &self.cfg, &self.proxy, &mut self.web_context);
-        } else {
-            log::warn!(target: "extensions", "ImprovedTube is not installed (see the log above)");
+            return;
+        }
+        let Some((_, id)) = self.extension_ids.iter().find(|(e, _)| *e == ext) else {
+            log::warn!(
+                target: "extensions",
+                "{} is not installed (see the log above)",
+                ext.display_name()
+            );
+            return;
+        };
+        self.settings = open_settings(
+            target,
+            ext,
+            id,
+            &self.cfg,
+            &self.proxy,
+            &mut self.web_context,
+        )
+        .map(|(window, view)| (ext, window, view));
+    }
+
+    /// Settings → a bundled extension's switch: install or enable it, or
+    /// disable it, now. The YouTube views reload once WebView2 is done, so
+    /// the change shows right away.
+    fn set_extension(&mut self, ext: extensions::Bundled, on: bool) {
+        log::info!(
+            target: "extensions",
+            "{} turned {}",
+            ext.display_name(),
+            if on { "on" } else { "off" }
+        );
+        self.cfg.set_extension(ext, on);
+        self.save_now();
+        if !on
+            && self
+                .settings
+                .as_ref()
+                .is_some_and(|(open, _, _)| *open == ext)
+        {
+            self.settings = None;
+        }
+        self.reload_youtube_after_sync = true;
+        let wanted = wanted_extensions(&self.cfg, &config::data_dir());
+        let proxy = self.proxy.clone();
+        extensions::sync(&self.active.webview, wanted, move |installed| {
+            let _ = proxy.send_event(UserEvent::ExtensionsReady(installed));
+        });
+    }
+
+    /// Settings → BetterTTV on Twitch. Switched on, it is loaded into the
+    /// open Twitch pages (after downloading it, the first time); switched
+    /// off, those pages reload without it.
+    fn set_betterttv(&mut self, on: bool) {
+        log::info!(target: "betterttv", "turned {}", if on { "on" } else { "off" });
+        self.cfg.set_better_ttv(on);
+        self.save_now();
+        if !on {
+            for view in self.views().filter(|v| v.now.platform == Platform::Twitch) {
+                if let Err(e) = view.webview.reload() {
+                    log::warn!(target: "betterttv", "could not reload Twitch: {e}");
+                }
+            }
+        } else if self.betterttv.is_some() {
+            self.load_betterttv_everywhere();
+        } else if !self.betterttv_loading {
+            self.betterttv_loading = true;
+            start_betterttv_download(&config::data_dir(), &self.proxy);
+        }
+    }
+
+    /// The BetterTTV download finished.
+    fn on_betterttv_ready(&mut self, result: Result<String, String>) {
+        self.betterttv_loading = false;
+        match result {
+            Ok(version) => {
+                log::info!(target: "betterttv", "{version} ready");
+                self.betterttv = Some(version);
+                if self.cfg.twitch().better_ttv {
+                    self.load_betterttv_everywhere();
+                }
+            }
+            Err(e) => log::warn!(target: "betterttv", "not available: {e}"),
+        }
+    }
+
+    /// Start BetterTTV in every open Twitch page.
+    fn load_betterttv_everywhere(&self) {
+        for view in self.views().filter(|v| v.now.platform == Platform::Twitch) {
+            self.load_betterttv(&view.webview);
+        }
+    }
+
+    /// Start BetterTTV in `webview`'s page, if it is switched on and
+    /// downloaded. Does nothing on pages that are not Twitch's, or where it
+    /// already runs.
+    fn load_betterttv(&self, webview: &WebView) {
+        if let Some(version) = self.betterttv.as_deref()
+            && self.cfg.twitch().better_ttv
+        {
+            run_script(
+                webview,
+                &betterttv::loader_js(jellyfin::PAGES_ORIGIN, version),
+            );
         }
     }
 
@@ -803,13 +930,24 @@ impl App {
         show_window(&self.window);
     }
 
-    /// WebView2 finished installing the extensions: the start page can load.
-    fn on_extensions_ready(&mut self, result: extensions::SyncResult) {
-        if let extensions::SyncResult::Installed(id) = result {
-            self.improvedtube_id = Some(id);
+    /// WebView2 finished installing the extensions: the start page can load
+    /// (or, after a Settings switch, the YouTube pages reload).
+    fn on_extensions_ready(&mut self, installed: extensions::Installed) {
+        self.extension_ids = installed;
+        if let Some(bar) = &self.menu_bar {
+            let exts: Vec<extensions::Bundled> =
+                self.extension_ids.iter().map(|(ext, _)| *ext).collect();
+            bar.set_installed(&exts);
         }
         if let Some((url, _)) = self.pending_start.take() {
             load_url(&self.active.webview, &url);
+        }
+        if std::mem::take(&mut self.reload_youtube_after_sync) {
+            for view in self.views().filter(|v| v.now.platform == Platform::YouTube) {
+                if let Err(e) = view.webview.reload() {
+                    log::warn!(target: "extensions", "could not reload YouTube: {e}");
+                }
+            }
         }
     }
 
@@ -931,6 +1069,69 @@ fn start_filter_lists(
     blocklist::webview::FilterLists::start(cfg.filter_lists().lists.clone(), app_data, move || {
         let _ = p.send_event(UserEvent::FilterListsReady);
     })
+}
+
+/// Every bundled extension, with its unpacked folder when it is switched on
+/// (`None` when off, or when unpacking failed, which is logged).
+///
+/// # Arguments
+///
+/// * `cfg` - Says which extensions are switched on.
+/// * `app_data` - The app's data folder; they unpack into `extensions/`.
+fn wanted_extensions(
+    cfg: &Config,
+    app_data: &Path,
+) -> Vec<(extensions::Bundled, Option<extensions::Unpacked>)> {
+    let root = app_data.join("extensions");
+    extensions::Bundled::ALL
+        .into_iter()
+        .map(|ext| {
+            // `bool::then` + `and_then`: `Some(folder)` only when switched on
+            // and unpacked, like Python's `x if cond else None`.
+            let folder = cfg
+                .extension(ext)
+                .then(|| extensions::unpack(&root, ext))
+                .and_then(|result| {
+                    result
+                        .map_err(|e| {
+                            log::error!(
+                                target: "extensions",
+                                "could not unpack {}: {e}",
+                                ext.display_name()
+                            );
+                        })
+                        .ok()
+                });
+            (ext, folder)
+        })
+        .collect()
+}
+
+/// Download (or update) BetterTTV on a background thread;
+/// [`UserEvent::BetterTtvReady`] carries its version, or why it is not
+/// available.
+///
+/// # Arguments
+///
+/// * `app_data` - The app's data folder, where it is kept.
+/// * `proxy` - Wakes the event loop with the result.
+fn start_betterttv_download(app_data: &Path, proxy: &EventLoopProxy<UserEvent>) {
+    let dir = betterttv::install_dir(app_data);
+    let thread_proxy = proxy.clone();
+    // `move` hands `dir` and `thread_proxy` to the thread (Rust closures
+    // borrow by default; a thread may outlive this function, so it must own
+    // them).
+    let spawned = std::thread::Builder::new()
+        .name("betterttv".into())
+        .spawn(move || {
+            let result = betterttv::prepare(&crate::http::UreqClient::default(), &dir)
+                .map_err(|e| e.to_string());
+            let _ = thread_proxy.send_event(UserEvent::BetterTtvReady(result));
+        });
+    if let Err(e) = spawned {
+        let reason = format!("could not start the download: {e}");
+        let _ = proxy.send_event(UserEvent::BetterTtvReady(Err(reason)));
+    }
 }
 
 /// Block `webview`'s requests with `lists`.

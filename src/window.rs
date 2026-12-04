@@ -66,19 +66,31 @@ pub fn create<T: 'static>(
     Ok(window)
 }
 
-/// A small fixed-size extra window (e.g. ImprovedTube's settings), with the
-/// app icons. Created hidden; the caller shows it once its content exists.
+/// An extra window (e.g. an extension's settings), with the app icons.
+/// Created hidden; the caller shows it once its content exists.
+///
+/// # Arguments
+///
+/// * `target` - The event loop that owns the window.
+/// * `title` - The title bar text.
+/// * `width`, `height` - The initial inner size, in logical pixels.
+/// * `resizable` - Whether it can be resized and maximized.
+///
+/// # Returns
+///
+/// The window, or `None` if the system refused it (logged).
 pub fn create_secondary<T: 'static>(
     target: &EventLoopWindowTarget<T>,
     title: &str,
     width: f64,
     height: f64,
+    resizable: bool,
 ) -> Option<Window> {
     with_icons(WindowBuilder::new())
         .with_title(title)
         .with_inner_size(LogicalSize::new(width, height))
-        .with_resizable(false)
-        .with_maximizable(false)
+        .with_resizable(resizable)
+        .with_maximizable(resizable)
         .with_visible(false)
         .build(target)
         .map_err(|e| log::warn!(target: "window", "could not create {title:?}: {e}"))

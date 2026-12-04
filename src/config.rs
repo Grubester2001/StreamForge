@@ -15,8 +15,10 @@
 //!   "platform": "youtube",
 //!   "options": { "tray": true, ... },
 //!   "shortcuts": { "mediaKeys": true },
-//!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true },
-//!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... } },
+//!   "youtube": { "lastUrl": "...", "adblock": true, "improvedTube": true,
+//!                "sponsorBlock": true },
+//!   "twitch": { "lastUrl": "...", "adblock": { "enabled": true, ... },
+//!               "betterTtv": false },
 //!   "kick": { "lastUrl": "..." },
 //!   "rumble": { "lastUrl": "..." },
 //!   "pluto": { "lastUrl": "..." },
@@ -29,6 +31,7 @@
 //!
 //! Each platform gets its own top-level section, see src/platform/mod.rs.
 
+use crate::extensions::Bundled;
 use crate::platform::Platform;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -280,6 +283,11 @@ pub struct YouTubeConfig {
     /// window (menu bar → Settings → ImprovedTube…), not here.
     pub improved_tube: bool,
 
+    /// Run the bundled SponsorBlock browser extension on YouTube, which skips
+    /// sponsor segments (see src/extensions.rs). Its own settings are changed
+    /// in its settings window (menu bar → Settings → SponsorBlock…).
+    pub sponsor_block: bool,
+
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -290,6 +298,7 @@ impl Default for YouTubeConfig {
             last_url: String::new(),
             adblock: true,
             improved_tube: true,
+            sponsor_block: true,
             extra: Map::new(),
         }
     }
@@ -305,6 +314,11 @@ pub struct TwitchConfig {
 
     /// The ad blocker (src/twitch_adblock), with all of its tunables.
     pub adblock: crate::twitch_adblock::Options,
+
+    /// Run BetterTTV on Twitch, downloaded from its official release (see
+    /// src/betterttv.rs). Off by default, as switching it on downloads it.
+    /// Its own settings are in Twitch's chat settings, under "BetterTTV".
+    pub better_ttv: bool,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -717,6 +731,40 @@ impl Config {
     /// * `on` - The new state.
     pub fn set_keep_playing_across_sites(&mut self, on: bool) {
         self.options.keep_playing_across_sites = on;
+    }
+
+    /// Switch a bundled browser extension on or off (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `ext` - Which extension.
+    /// * `on` - The new state.
+    pub fn set_extension(&mut self, ext: Bundled, on: bool) {
+        match ext {
+            Bundled::ImprovedTube => self.youtube.improved_tube = on,
+            Bundled::SponsorBlock => self.youtube.sponsor_block = on,
+        }
+    }
+
+    /// Whether a bundled browser extension is switched on.
+    ///
+    /// # Arguments
+    ///
+    /// * `ext` - Which extension.
+    pub fn extension(&self, ext: Bundled) -> bool {
+        match ext {
+            Bundled::ImprovedTube => self.youtube.improved_tube,
+            Bundled::SponsorBlock => self.youtube.sponsor_block,
+        }
+    }
+
+    /// Switch BetterTTV on Twitch on or off (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
+    pub fn set_better_ttv(&mut self, on: bool) {
+        self.twitch.better_ttv = on;
     }
 
     /// Switch Twitch ad blocking on or off (menu bar).

@@ -5,11 +5,15 @@
 //!                               ┌──────────────────────────────────────────┐
 //!                               │ Jellyfin servers…                        │
 //!                               │ ImprovedTube…                            │
+//!                               │ SponsorBlock…                            │
 //!                               │──────────────────────────────────────────│
 //!                               │ ✓ Keep playing when switching sites      │
 //!                               │ ✓ Speed controls on videos (at restart)  │
 //!                               │ ✓ Block Twitch ads                       │
 //!                               │ ✓ Block ads with filter lists            │
+//!                               │ ✓ ImprovedTube on YouTube                │
+//!                               │ ✓ SponsorBlock on YouTube                │
+//!                               │   BetterTTV on Twitch                    │
 //!                               │──────────────────────────────────────────│
 //!                               │ Sites                                  ▸ │
 //!                               │ Restart to apply                         │
@@ -17,8 +21,9 @@
 //! ```
 //!
 //! One entry per platform opens that site's home page. "Settings", on the
-//! right, holds the Jellyfin server page, ImprovedTube's settings window
-//! (when that extension is enabled), switches, and the sites to show. The
+//! right, holds the Jellyfin server page, the bundled extensions' settings
+//! windows (usable while that extension is installed), switches, and the
+//! sites to show. The
 //! speed controls and the sites apply at the next start, hence "Restart to
 //! apply"; the other switches take effect immediately.
 //!
@@ -27,18 +32,24 @@
 //! main.rs). The bar is hidden while a video is fullscreen.
 //!
 //! On Linux the bar is a GTK menu bar at the top of the window's GTK box.
-//! Its Settings menu leaves out ImprovedTube and both ad blockers, which
-//! need WebView2.
+//! Its Settings menu leaves out the bundled extensions, both ad blockers
+//! (they need WebView2) and BetterTTV (not yet tried with WebKitGTK).
 
+use crate::extensions::Bundled;
 use crate::platform::Platform;
 use tao::window::Window;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem};
 
 /// What a menu-bar entry asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuBarAction {
     Open(Platform),
-    ImprovedTubeSettings,
+    /// Open a bundled extension's settings window.
+    ExtensionSettings(Bundled),
+    /// A bundled extension's checkbox now reads `on`.
+    Extension(Bundled, bool),
+    /// The "BetterTTV on Twitch" checkbox now reads `on`.
+    BetterTtv(bool),
     /// The "Block Twitch ads" checkbox now reads `on`.
     TwitchAdblock(bool),
     /// The "Block ads with filter lists" checkbox now reads `on`.
@@ -62,6 +73,8 @@ enum Switch {
     SpeedController,
     TwitchAdblock,
     FilterLists,
+    Extension(Bundled),
+    BetterTtv,
     /// Whether this site is in the menu bar and the tray.
     Site(Platform),
 }
@@ -74,6 +87,8 @@ impl Switch {
             Switch::SpeedController => MenuBarAction::SpeedController(on),
             Switch::TwitchAdblock => MenuBarAction::TwitchAdblock(on),
             Switch::FilterLists => MenuBarAction::FilterLists(on),
+            Switch::Extension(ext) => MenuBarAction::Extension(ext, on),
+            Switch::BetterTtv => MenuBarAction::BetterTtv(on),
             Switch::Site(platform) => MenuBarAction::SiteVisible(platform, on),
         }
     }
@@ -92,8 +107,12 @@ pub struct MenuBarOptions<'a> {
     pub keep_playing: bool,
     /// Initial state of "Speed controls on videos".
     pub speed_controller: bool,
-    /// Offer ImprovedTube's settings window.
+    /// Initial state of "ImprovedTube on YouTube".
     pub improvedtube: bool,
+    /// Initial state of "SponsorBlock on YouTube".
+    pub sponsorblock: bool,
+    /// Initial state of "BetterTTV on Twitch".
+    pub betterttv: bool,
     /// Initial state of "Block Twitch ads".
     pub twitch_adblock: bool,
     /// Initial state of "Block ads with filter lists".
@@ -108,6 +127,9 @@ pub struct MenuBar {
     menu: Menu,
     items: Vec<(MenuId, MenuBarAction)>,
     toggles: Vec<Toggle>,
+    /// The bundled extensions' settings entries, usable only while that
+    /// extension is installed (see [`MenuBar::set_installed`]).
+    extension_pages: Vec<(MenuItem, Bundled)>,
 }
 
 impl MenuBar {
@@ -135,7 +157,7 @@ impl MenuBar {
     /// Entries this system cannot act on (everything that needs WebView2)
     /// are left out.
     fn build(options: MenuBarOptions<'_>) -> Self {
-        use tray_icon::menu::{MenuItem, PredefinedMenuItem, Submenu};
+        use tray_icon::menu::{PredefinedMenuItem, Submenu};
 
         let menu = Menu::new();
         let mut items = Vec::new();
@@ -147,9 +169,6 @@ impl MenuBar {
             }
         }
 
-        // `cfg!(windows)` is a plain `bool` constant, unlike `#[cfg(windows)]`
-        // the code behind it is still compiled (and checked) everywhere.
-        let improvedtube = options.improvedtube && cfg!(windows);
         // muda flips the check mark itself on click; `action_for` reads it.
         let mut toggles: Vec<Toggle> = vec![
             (
@@ -185,6 +204,21 @@ impl MenuBar {
                 ),
                 Switch::FilterLists,
             ));
+            for ext in Bundled::ALL {
+                let on = match ext {
+                    Bundled::ImprovedTube => options.improvedtube,
+                    Bundled::SponsorBlock => options.sponsorblock,
+                };
+                let label = format!("{} on YouTube", ext.display_name());
+                toggles.push((
+                    CheckMenuItem::new(label, true, on, None),
+                    Switch::Extension(ext),
+                ));
+            }
+            toggles.push((
+                CheckMenuItem::new("BetterTTV on Twitch", true, options.betterttv, None),
+                Switch::BetterTtv,
+            ));
         }
 
         let settings = Submenu::new("Settings", true);
@@ -192,10 +226,23 @@ impl MenuBar {
         let jellyfin = MenuItem::new("Jellyfin servers…", true, None);
         items.push((jellyfin.id().clone(), MenuBarAction::JellyfinServers));
         let _ = settings.append(&jellyfin);
-        if improvedtube {
-            let item = MenuItem::new("ImprovedTube…", true, None);
-            items.push((item.id().clone(), MenuBarAction::ImprovedTubeSettings));
-            let _ = settings.append(&item);
+        // `cfg!(windows)` is a plain `bool` constant: unlike `#[cfg(windows)]`
+        // the code behind it is still compiled (and checked) everywhere.
+        // Disabled until WebView2 reports the extension installed.
+        let extension_pages: Vec<(MenuItem, Bundled)> = if cfg!(windows) {
+            Bundled::ALL
+                .into_iter()
+                .map(|ext| {
+                    let label = format!("{}…", ext.display_name());
+                    (MenuItem::new(label, false, None), ext)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for (item, ext) in &extension_pages {
+            items.push((item.id().clone(), MenuBarAction::ExtensionSettings(*ext)));
+            let _ = settings.append(item);
         }
         let _ = settings.append(&PredefinedMenuItem::separator());
         for (item, _) in &toggles {
@@ -215,6 +262,7 @@ impl MenuBar {
             menu,
             items,
             toggles,
+            extension_pages,
         }
     }
 
@@ -243,6 +291,18 @@ impl MenuBar {
             .find(|(_, switch)| *switch == Switch::Site(platform))
         {
             item.set_checked(checked);
+        }
+    }
+
+    /// Make the settings entries of exactly the `installed` extensions
+    /// usable.
+    ///
+    /// # Arguments
+    ///
+    /// * `installed` - The extensions WebView2 has installed and enabled.
+    pub fn set_installed(&self, installed: &[Bundled]) {
+        for (item, ext) in &self.extension_pages {
+            item.set_enabled(installed.contains(ext));
         }
     }
 
@@ -550,6 +610,8 @@ mod tests {
         keep_playing: true,
         speed_controller: true,
         improvedtube: true,
+        sponsorblock: true,
+        betterttv: true,
         twitch_adblock: true,
         filter_lists: true,
         visible_sites: Platform::ALL,
@@ -582,13 +644,30 @@ mod tests {
     fn settings_only_where_webview2_backs_them() {
         let bar = MenuBar::build(ALL_ON);
 
-        let has_improvedtube = bar
+        let pages: Vec<Bundled> = bar
             .items
             .iter()
-            .any(|(_, action)| *action == MenuBarAction::ImprovedTubeSettings);
-        assert_eq!(has_improvedtube, cfg!(windows));
-        // Keep playing and the speed controls everywhere, the blockers on Windows.
-        assert_eq!(other_switches(&bar), if cfg!(windows) { 4 } else { 2 });
+            .filter_map(|(_, action)| match action {
+                MenuBarAction::ExtensionSettings(ext) => Some(*ext),
+                _ => None,
+            })
+            .collect();
+        let expected: &[Bundled] = if cfg!(windows) { &Bundled::ALL } else { &[] };
+        assert_eq!(pages, expected);
+        // Keep playing and the speed controls everywhere; the blockers, the
+        // bundled extensions and BetterTTV on Windows.
+        assert_eq!(other_switches(&bar), if cfg!(windows) { 7 } else { 2 });
+    }
+
+    #[test]
+    fn extension_settings_follow_what_is_installed() {
+        let bar = MenuBar::build(ALL_ON);
+
+        bar.set_installed(&[Bundled::SponsorBlock]);
+
+        for (item, ext) in &bar.extension_pages {
+            assert_eq!(item.is_enabled(), *ext == Bundled::SponsorBlock);
+        }
     }
 
     #[test]
@@ -624,6 +703,8 @@ mod tests {
     fn jellyfin_servers_entry_is_everywhere() {
         let bar = MenuBar::build(MenuBarOptions {
             improvedtube: false,
+            sponsorblock: false,
+            betterttv: false,
             twitch_adblock: false,
             filter_lists: false,
             ..ALL_ON

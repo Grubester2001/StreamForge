@@ -7,16 +7,20 @@
 //!
 //! | Module              | What it holds                                      |
 //! |---------------------|----------------------------------------------------|
+//! | [`betterttv`]       | BetterTTV on Twitch: download, serve, load         |
 //! | [`blocklist`]       | Filter-list ad and tracker blocking, on all sites  |
 //! | [`config`]          | The settings file                                  |
+//! | [`extensions`]      | Browser extensions bundled with the app (WebView2) |
 //! | [`http`]            | The HTTP client the ad blockers share              |
 //! | [`jellyfin`]        | Jellyfin servers: addresses, setup page, choosing  |
 //! | [`platform`]        | Which sites exist and what differs between them    |
 //! | [`random`]          | Random identifiers                                 |
 //! | [`twitch_adblock`]  | Twitch ad blocking (a port of `vaft`)              |
 
+pub mod betterttv;
 pub mod blocklist;
 pub mod config;
+pub mod extensions;
 pub mod http;
 pub mod jellyfin;
 pub mod platform;

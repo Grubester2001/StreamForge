@@ -2,7 +2,8 @@
 //!
 //! 1. **Embed the bundled browser extensions** (`extensions/*`) into the
 //!    binary. It writes `$OUT_DIR/extensions.rs`, a list of
-//!    `(relative path, include_bytes!(...))` pairs plus a content hash,
+//!    `(relative path, include_bytes!(...))` pairs plus a content hash per
+//!    extension folder,
 //!    which src/extensions.rs unpacks at runtime. This keeps the app a
 //!    single portable `.exe`.
 //!
@@ -65,7 +66,10 @@ fn embed_extensions() {
     // the OS lists directories in.
     files.sort();
 
-    let mut hash = Fnv::new();
+    // One hash per extension folder, so changing one extension does not make
+    // the app reinstall the others (which would lose their settings).
+    // `BTreeMap` keeps the folders sorted, for a stable generated file.
+    let mut hashes: std::collections::BTreeMap<String, Fnv> = std::collections::BTreeMap::new();
     let mut out = String::from("/// (path relative to `extensions/`, file contents)\n");
     out.push_str("pub static FILES: &[(&str, &[u8])] = &[\n");
     for path in &files {
@@ -75,6 +79,8 @@ fn embed_extensions() {
             .to_string_lossy()
             .replace('\\', "/");
         let bytes = std::fs::read(path).expect("read extension file");
+        let folder = rel.split('/').next().unwrap_or_default().to_owned();
+        let hash = hashes.entry(folder).or_insert_with(Fnv::new);
         hash.write(rel.as_bytes());
         hash.write(&bytes);
         // `{:?}` produces an escaped string literal, safe for any file name.
@@ -87,12 +93,14 @@ fn embed_extensions() {
         .unwrap();
     }
     out.push_str("];\n");
-    writeln!(
-        out,
-        "/// Changes whenever any embedded file changes.\npub const STAMP: &str = \"{:016x}\";",
-        hash.0
-    )
-    .unwrap();
+    out.push_str(
+        "/// (extension folder, a stamp that changes whenever one of its files \
+         changes)\npub static STAMPS: &[(&str, &str)] = &[\n",
+    );
+    for (folder, hash) in &hashes {
+        writeln!(out, "    ({folder:?}, \"{:016x}\"),", hash.0).unwrap();
+    }
+    out.push_str("];\n");
 
     let dest = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("extensions.rs");
     std::fs::write(dest, out).expect("write extensions.rs");

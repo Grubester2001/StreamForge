@@ -26,8 +26,24 @@ All notable changes to this project are documented here. The format follows
   settings and sign-ins. The portable `.exe` is still published.
 - **Linux downloads**: a `.deb` package (with a desktop entry and icon) and
   a `.tar.gz`, for x86-64 and ARM64, attached to every release.
+- **SponsorBlock** for YouTube, bundled (release 6.1.7, GPL-3.0), on by
+  default: skips sponsor segments and other marked parts of videos.
+  **Settings → SponsorBlock…** opens its options in a resizable window.
+- **BetterTTV** for Twitch, off by default. Switching it on downloads its
+  official release from GitHub (its license does not allow bundling it),
+  checks for updates at each start, and runs it in every Twitch page.
+  Windows only for now.
+- **Settings switches for the extensions**: ImprovedTube, SponsorBlock and
+  BetterTTV are switched on and off from the menu bar, immediately; the
+  open YouTube or Twitch pages reload to apply it. The extensions' settings
+  entries are available once the extension is installed.
 - Tests for the Windows media-key bindings, malformed and oversized bridge
   messages, and an extension unpack that was interrupted before finishing.
+
+### Changed
+
+- Each bundled extension is reinstalled only when its own files change, so
+  updating one keeps the other's settings.
 
 ## [1.9.0] - 2026-12-02
 

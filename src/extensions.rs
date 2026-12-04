@@ -1,24 +1,33 @@
 //! Browser extensions bundled with the app, run by WebView2 itself.
 //!
-//! Currently one: **ImprovedTube** (`extensions/improvedtube`, see
-//! extensions/README.md), enabled with `"youtube": { "improvedTube": true }`.
-//! The extension's own files run unchanged, as in Chrome or Edge: its
-//! content scripts on youtube.com, its background service worker, and its
-//! settings page (`menu/index.html`), which the app opens in a separate
-//! window (see `open_settings` in main.rs).
+//! Two, both on YouTube (see extensions/README.md):
 //!
-//! How it gets there:
-//! 1. build.rs embeds every file under `extensions/` into the binary.
-//! 2. [`unpack`] writes them to `%LOCALAPPDATA%\streamforge\extensions\`
-//!    whenever the embedded files changed (tracked by a stamp file).
+//! * **ImprovedTube** (`extensions/improvedtube`), switched with
+//!   `"youtube": { "improvedTube": true }`.
+//! * **SponsorBlock** (`extensions/sponsorblock`), switched with
+//!   `"youtube": { "sponsorBlock": true }`.
+//!
+//! The extensions' own files run unchanged, as in Chrome or Edge: their
+//! content scripts on youtube.com, their background service workers, and
+//! their settings pages, which the app opens in a window of their own (see
+//! `open_settings` in main.rs).
+//!
+//! How they get there:
+//! 1. build.rs embeds every file under `extensions/` into the binary, with a
+//!    stamp per extension that changes whenever one of its files does.
+//! 2. [`unpack`] writes an extension to `%LOCALAPPDATA%\streamforge\extensions\`
+//!    whenever its embedded files changed (tracked by its stamp file).
 //! 3. [`sync`] makes the WebView2 profile match the config (installed and
-//!    enabled, or disabled) and reports the extension id, which the settings
-//!    window needs for its `chrome-extension://<id>/` URL.
+//!    enabled, or disabled) and reports the extensions' ids, which their
+//!    settings windows need for their `chrome-extension://<id>/` URLs.
 //!
-//! WebView2 supports most extension APIs ImprovedTube relies on
-//! (`chrome.storage`, `chrome.runtime` messaging, content scripts). It has no
-//! browser toolbar, so features tied to it (the toolbar popup, right-click on
-//! the toolbar icon, the side panel) are not available.
+//! WebView2 supports most extension APIs they rely on (`chrome.storage`,
+//! `chrome.runtime` messaging, content scripts). It has no browser toolbar,
+//! so features tied to it (the toolbar popup, right-click on the toolbar
+//! icon, the side panel) are not available.
+//!
+//! BetterTTV, on Twitch, is not one of these: its licence does not allow
+//! bundling it, so the app downloads it instead (see src/betterttv.rs).
 
 use std::fs;
 use std::io;
@@ -28,14 +37,89 @@ mod embedded {
     include!(concat!(env!("OUT_DIR"), "/extensions.rs"));
 }
 
-/// Folder name of ImprovedTube under `extensions/`.
-pub const IMPROVEDTUBE_DIR: &str = "improvedtube";
-
-/// ImprovedTube's settings page, relative to its extension root.
-pub const IMPROVEDTUBE_SETTINGS_PAGE: &str = "menu/index.html";
-
-/// Written next to the unpacked files; holds [`embedded::STAMP`].
+/// Written next to the unpacked files; holds the extension's stamp.
 const STAMP_FILE: &str = ".streamforge_stamp";
+
+/// A browser extension bundled with the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bundled {
+    ImprovedTube,
+    SponsorBlock,
+}
+
+/// Where an extension's settings page is and how big its window is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingsPage {
+    /// The page, relative to the extension's root.
+    pub path: &'static str,
+    /// Window size in logical pixels.
+    pub width: f64,
+    pub height: f64,
+    /// Whether the user may resize the window: a full options page may, a
+    /// fixed-size popup panel may not.
+    pub resizable: bool,
+}
+
+impl Bundled {
+    /// Every bundled extension, in menu order.
+    pub const ALL: [Bundled; 2] = [Bundled::ImprovedTube, Bundled::SponsorBlock];
+
+    /// Its folder under `extensions/` (and under the unpack root).
+    pub fn dir(self) -> &'static str {
+        match self {
+            Bundled::ImprovedTube => "improvedtube",
+            Bundled::SponsorBlock => "sponsorblock",
+        }
+    }
+
+    /// Its name in menus and logs.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Bundled::ImprovedTube => "ImprovedTube",
+            Bundled::SponsorBlock => "SponsorBlock",
+        }
+    }
+
+    /// Its settings page: ImprovedTube's toolbar popup (a fixed 320 x 584
+    /// panel; its CSS caps `body` at that size even in a tab), or
+    /// SponsorBlock's full options page.
+    pub fn settings_page(self) -> SettingsPage {
+        match self {
+            Bundled::ImprovedTube => SettingsPage {
+                path: "menu/index.html",
+                width: 320.0,
+                height: 584.0,
+                resizable: false,
+            },
+            Bundled::SponsorBlock => SettingsPage {
+                path: "options/options.html",
+                width: 1000.0,
+                height: 760.0,
+                resizable: true,
+            },
+        }
+    }
+
+    /// True if `name`, as the WebView2 profile reports it, is this
+    /// extension's: ImprovedTube's manifest name is "'Improve YouTube!' 🎧
+    /// (for YouTube & Videos)", SponsorBlock's "SponsorBlock for YouTube -
+    /// Skip Sponsorships".
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn owns_name(self, name: &str) -> bool {
+        match self {
+            Bundled::ImprovedTube => name.contains("Improve YouTube"),
+            Bundled::SponsorBlock => name.contains("SponsorBlock"),
+        }
+    }
+
+    /// The stamp of the embedded files (empty if it is not embedded).
+    fn stamp(self) -> &'static str {
+        embedded::STAMPS
+            .iter()
+            .find(|(folder, _)| *folder == self.dir())
+            .map_or("", |(_, stamp)| stamp)
+    }
+}
 
 /// An extension folder on disk, from [`unpack`]. Only WebView2 installs it.
 #[derive(Debug)]
@@ -47,19 +131,34 @@ pub struct Unpacked {
     pub changed: bool,
 }
 
-/// Unpack the embedded extension `name` under `root` (if it is not already
+/// Unpack the embedded extension `ext` under `root` (if it is not already
 /// there in this exact version) and return its folder.
-pub fn unpack(root: &Path, name: &str) -> io::Result<Unpacked> {
-    let dir = root.join(name);
+///
+/// # Arguments
+///
+/// * `root` - The folder that holds every unpacked extension.
+/// * `ext` - Which extension.
+///
+/// # Returns
+///
+/// Its folder, and whether the files were written just now.
+///
+/// # Errors
+///
+/// Returns an I/O error if the files cannot be written, or `NotFound` if
+/// this build has no files for `ext`.
+pub fn unpack(root: &Path, ext: Bundled) -> io::Result<Unpacked> {
+    let dir = root.join(ext.dir());
     let stamp_path = dir.join(STAMP_FILE);
-    if fs::read_to_string(&stamp_path).is_ok_and(|s| s == embedded::STAMP) {
+    let stamp = ext.stamp();
+    if fs::read_to_string(&stamp_path).is_ok_and(|s| s == stamp) {
         return Ok(Unpacked {
             dir,
             changed: false,
         });
     }
 
-    let prefix = format!("{name}/");
+    let prefix = format!("{}/", ext.dir());
     let files: Vec<_> = embedded::FILES
         .iter()
         .filter(|(rel, _)| rel.starts_with(&prefix))
@@ -67,7 +166,7 @@ pub fn unpack(root: &Path, name: &str) -> io::Result<Unpacked> {
     if files.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("extension {name:?} is not embedded"),
+            format!("extension {:?} is not embedded", ext.dir()),
         ));
     }
 
@@ -84,22 +183,16 @@ pub fn unpack(root: &Path, name: &str) -> io::Result<Unpacked> {
         }
         fs::write(&path, bytes)?;
     }
-    fs::write(&stamp_path, embedded::STAMP)?;
+    fs::write(&stamp_path, stamp)?;
     Ok(Unpacked { dir, changed: true })
 }
 
-/// The result of [`sync`], delivered later on the event loop.
-#[derive(Debug)]
-pub enum SyncResult {
-    /// Installed and enabled; this is its id.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    Installed(String),
-    /// Not wanted (any installed copy was disabled), or installing failed.
-    None,
-}
+/// The extensions [`sync`] left installed and enabled, with their ids.
+pub type Installed = Vec<(Bundled, String)>;
 
-/// Make the web view's profile match the config: ImprovedTube installed and
-/// enabled when `wanted` is `Some`, disabled when `None`.
+/// Make the web view's profile match the config, for every bundled
+/// extension: installed and enabled when its entry in `wanted` has a folder,
+/// disabled when it has `None`.
 ///
 /// * Already installed and the files did not change: only make sure it is
 ///   enabled. (Adding the folder again would make WebView2 uninstall and
@@ -109,13 +202,22 @@ pub enum SyncResult {
 ///   again, no "uninstalled" page).
 ///
 /// WebView2 does this asynchronously; `done` is called once, on the UI
-/// thread, after the extension's state has actually changed (or on failure).
+/// thread, after every extension's state has actually changed (failures
+/// are logged and leave that extension out of the result).
+///
+/// # Arguments
+///
+/// * `webview` - Any web view of the profile.
+/// * `wanted` - Each extension, with its unpacked folder when it is wanted.
+/// * `done` - Receives the extensions that are installed and enabled.
 #[cfg(windows)]
 pub fn sync(
     webview: &wry::WebView,
-    wanted: Option<&Unpacked>,
-    done: impl FnOnce(SyncResult) + 'static,
+    wanted: Vec<(Bundled, Option<Unpacked>)>,
+    done: impl FnOnce(Installed) + 'static,
 ) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_13, ICoreWebView2Profile7};
     use webview2_com::ProfileGetBrowserExtensionsCompletedHandler;
     use windows::core::Interface;
@@ -134,24 +236,43 @@ pub fn sync(
         Ok(p) => p,
         Err(e) => {
             log::warn!(target: "extensions", "this WebView2 Runtime does not support extensions: {e}");
-            return done(SyncResult::None);
+            return done(Vec::new());
         }
     };
 
-    let wanted = wanted.map(|u| (u.dir.clone(), u.changed));
     let profile_for_add = profile.clone();
     let handler =
         ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
-            // SAFETY: called by WebView2 on the UI thread with a live list.
-            let existing = match (result, list) {
-                (Ok(()), Some(list)) => unsafe { find_improvedtube(&list) },
-                _ => None,
+            // `Rc<RefCell<..>>`: shared, mutable state for the completion
+            // handlers below, which all run later on this one thread (the
+            // single-threaded counterpart of `Arc<Mutex<..>>`).
+            let progress = Rc::new(RefCell::new(Progress {
+                left: wanted.len(),
+                installed: Vec::new(),
+                done: Some(Box::new(done)),
+            }));
+            if wanted.is_empty() {
+                Progress::finish_one(&progress, None);
+            }
+            let list = match result {
+                Ok(()) => list,
+                Err(_) => None,
             };
-            match (wanted, existing) {
-                (Some((_, false)), Some(ext)) => set_enabled(ext, true, done),
-                (Some((dir, _)), _) => add(&profile_for_add, &dir, done),
-                (None, Some(ext)) => set_enabled(ext, false, done),
-                (None, None) => done(SyncResult::None),
+            for (ext, folder) in wanted {
+                // SAFETY: called by WebView2 on the UI thread with a live list.
+                let existing = list.as_ref().and_then(|l| unsafe { find(l, ext) });
+                let progress = Rc::clone(&progress);
+                let finish = move |id: Option<String>| {
+                    Progress::finish_one(&progress, id.map(|id| (ext, id)));
+                };
+                match (folder, existing) {
+                    (Some(Unpacked { changed: false, .. }), Some(found)) => {
+                        set_enabled(found, true, finish);
+                    }
+                    (Some(Unpacked { dir, .. }), _) => add(&profile_for_add, &dir, finish),
+                    (None, Some(found)) => set_enabled(found, false, finish),
+                    (None, None) => finish(None),
+                }
             }
             Ok(())
         }));
@@ -161,22 +282,69 @@ pub fn sync(
     }
 }
 
+/// Make the web view's profile match the config. Only WebView2 runs
+/// browser extensions, so elsewhere nothing is installed.
+///
+/// # Arguments
+///
+/// * `_webview` - Unused.
+/// * `_wanted` - Unused.
+/// * `done` - Called at once with no extensions.
 #[cfg(not(windows))]
 pub fn sync(
     _webview: &wry::WebView,
-    _wanted: Option<&Unpacked>,
-    done: impl FnOnce(SyncResult) + 'static,
+    _wanted: Vec<(Bundled, Option<Unpacked>)>,
+    done: impl FnOnce(Installed) + 'static,
 ) {
-    done(SyncResult::None);
+    done(Vec::new());
+}
+
+/// How far a [`sync`] has got: it reports once every extension is done.
+#[cfg(windows)]
+struct Progress {
+    /// Extensions still waiting for WebView2.
+    left: usize,
+    installed: Installed,
+    /// `sync`'s callback, until it has been called.
+    done: Option<Box<dyn FnOnce(Installed)>>,
+}
+
+#[cfg(windows)]
+impl Progress {
+    /// Record one finished extension (`Some` if it is now enabled), and
+    /// report the result after the last one.
+    fn finish_one(
+        progress: &std::rc::Rc<std::cell::RefCell<Self>>,
+        enabled: Option<(Bundled, String)>,
+    ) {
+        // The borrow ends before `done` runs, so `done` may start another
+        // sync without a "already borrowed" panic.
+        let report = {
+            let mut p = progress.borrow_mut();
+            p.installed.extend(enabled);
+            p.left = p.left.saturating_sub(1);
+            if p.left == 0 {
+                p.done
+                    .take()
+                    .map(|done| (done, std::mem::take(&mut p.installed)))
+            } else {
+                None
+            }
+        };
+        if let Some((done, installed)) = report {
+            done(installed);
+        }
+    }
 }
 
 #[cfg(windows)]
 type Extension = webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BrowserExtension;
 
-/// The installed ImprovedTube, if any.
+/// The installed copy of `ext`, if any.
 #[cfg(windows)]
-unsafe fn find_improvedtube(
+unsafe fn find(
     list: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BrowserExtensionList,
+    ext: Bundled,
 ) -> Option<Extension> {
     let mut count = 0;
     // SAFETY: the caller guarantees a live list on the UI thread.
@@ -184,7 +352,7 @@ unsafe fn find_improvedtube(
         let _ = list.Count(&mut count);
         (0..count)
             .filter_map(|i| list.GetValueAtIndex(i).ok())
-            .find(|ext| is_improvedtube_name(&read_string(|p| ext.Name(p))))
+            .find(|found| ext.owns_name(&read_string(|p| found.Name(p))))
     }
 }
 
@@ -193,32 +361,44 @@ unsafe fn find_improvedtube(
 fn add(
     profile: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Profile7,
     dir: &Path,
-    done: impl FnOnce(SyncResult) + 'static,
+    done: impl FnOnce(Option<String>) + 'static,
 ) {
     use webview2_com::ProfileAddBrowserExtensionCompletedHandler;
     use windows::core::HSTRING;
 
+    // WebView2 may never call a handler it failed to start, so `done` is
+    // shared between the handler and the error path below; whichever runs
+    // takes it.
+    let done = std::rc::Rc::new(std::cell::Cell::new(Some(done)));
+    let done_later = std::rc::Rc::clone(&done);
     let handler =
         ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, extension| {
+            let Some(done) = done_later.take() else {
+                return Ok(());
+            };
             match (result, extension) {
                 (Ok(()), Some(ext)) => set_enabled(ext, true, done),
                 (Err(e), _) => {
                     log::warn!(target: "extensions", "install failed: {e}");
-                    done(SyncResult::None);
+                    done(None);
                 }
-                (Ok(()), None) => done(SyncResult::None),
+                (Ok(()), None) => done(None),
             }
             Ok(())
         }));
     // SAFETY: called on the UI thread that owns the profile.
     if let Err(e) = unsafe { profile.AddBrowserExtension(&HSTRING::from(dir), &handler) } {
         log::warn!(target: "extensions", "install failed: {e}");
+        if let Some(done) = done.take() {
+            done(None);
+        }
     }
 }
 
-/// Enable or disable `ext` if needed, then report the outcome via `done`.
+/// Enable or disable `ext` if needed, then report its id (when enabled)
+/// via `done`.
 #[cfg(windows)]
-fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(SyncResult) + 'static) {
+fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(Option<String>) + 'static) {
     use webview2_com::BrowserExtensionEnableCompletedHandler;
     use windows::core::BOOL;
 
@@ -232,13 +412,7 @@ fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(SyncResult) + 'st
             enabled.as_bool(),
         )
     };
-    let outcome = move || {
-        if enable {
-            SyncResult::Installed(id)
-        } else {
-            SyncResult::None
-        }
-    };
+    let outcome = move || enable.then_some(id);
 
     if is_enabled == enable {
         if enable {
@@ -250,18 +424,27 @@ fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(SyncResult) + 'st
     if enable {
         log::info!(target: "extensions", "enabling {name}");
     } else {
-        log::info!(target: "extensions", "disabling {name} (turned off in config)");
+        log::info!(target: "extensions", "disabling {name} (turned off)");
     }
+    // As in `add`: whichever of the handler and the error path runs calls
+    // `done`.
+    let done = std::rc::Rc::new(std::cell::Cell::new(Some((done, outcome))));
+    let done_later = std::rc::Rc::clone(&done);
     let handler = BrowserExtensionEnableCompletedHandler::create(Box::new(move |result| {
         if let Err(e) = result {
             log::warn!(target: "extensions", "could not change the extension's state: {e}");
         }
-        done(outcome());
+        if let Some((done, outcome)) = done_later.take() {
+            done(outcome());
+        }
         Ok(())
     }));
     // SAFETY: as above.
     if let Err(e) = unsafe { ext.Enable(enable, &handler) } {
         log::warn!(target: "extensions", "could not change the extension's state: {e}");
+        if let Some((done, _)) = done.take() {
+            done(None);
+        }
     }
 }
 
@@ -277,13 +460,7 @@ unsafe fn read_string(
     }
 }
 
-/// ImprovedTube's manifest name is "'Improve YouTube!' 🎧 (for YouTube & Videos)".
-#[cfg_attr(not(windows), allow(dead_code))]
-fn is_improvedtube_name(name: &str) -> bool {
-    name.contains("Improve YouTube")
-}
-
-/// `chrome-extension://<id>/<page>`, for the settings window.
+/// `chrome-extension://<id>/<page>`, for the settings windows.
 pub fn page_url(id: &str, page: &str) -> String {
     format!("chrome-extension://{id}/{page}")
 }
@@ -292,27 +469,53 @@ pub fn page_url(id: &str, page: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A fresh, empty unpack root for one test.
+    fn test_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("streamforge_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
     #[test]
-    fn improvedtube_is_embedded() {
-        let manifest = embedded::FILES
-            .iter()
-            .find(|(rel, _)| *rel == "improvedtube/manifest.json")
-            .expect("extensions/improvedtube/manifest.json is embedded");
-        let json: serde_json::Value = serde_json::from_slice(manifest.1).unwrap();
-        assert_eq!(json["manifest_version"], 3);
-        assert!(is_improvedtube_name(json["name"].as_str().unwrap()));
-        assert!(
-            embedded::FILES
+    fn every_extension_is_embedded_with_its_settings_page() {
+        for ext in Bundled::ALL {
+            let manifest = embedded::FILES
                 .iter()
-                .any(|(rel, _)| *rel == format!("improvedtube/{IMPROVEDTUBE_SETTINGS_PAGE}"))
-        );
+                .find(|(rel, _)| *rel == format!("{}/manifest.json", ext.dir()))
+                .expect("manifest.json is embedded");
+            let json: serde_json::Value = serde_json::from_slice(manifest.1).unwrap();
+
+            assert_eq!(json["manifest_version"], 3, "{ext:?}");
+            assert!(
+                embedded::FILES
+                    .iter()
+                    .any(|(rel, _)| *rel == format!("{}/{}", ext.dir(), ext.settings_page().path)),
+                "{ext:?} settings page"
+            );
+            assert!(!ext.stamp().is_empty(), "{ext:?} stamp");
+        }
+    }
+
+    #[test]
+    fn installed_names_are_told_apart() {
+        let improvedtube = "'Improve YouTube!' 🎧 (for YouTube & Videos)";
+        let sponsorblock = "SponsorBlock for YouTube - Skip Sponsorships";
+
+        assert!(Bundled::ImprovedTube.owns_name(improvedtube));
+        assert!(!Bundled::ImprovedTube.owns_name(sponsorblock));
+        assert!(Bundled::SponsorBlock.owns_name(sponsorblock));
+        assert!(!Bundled::SponsorBlock.owns_name(improvedtube));
+    }
+
+    #[test]
+    fn each_extension_has_its_own_stamp() {
+        assert_ne!(Bundled::ImprovedTube.stamp(), Bundled::SponsorBlock.stamp());
     }
 
     #[test]
     fn unpack_writes_once_per_version() {
-        let root = std::env::temp_dir().join(format!("streamforge_test_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let first = unpack(&root, IMPROVEDTUBE_DIR).unwrap();
+        let root = test_root("unpack");
+        let first = unpack(&root, Bundled::ImprovedTube).unwrap();
         assert!(first.changed);
         let dir = first.dir;
         assert!(dir.join("manifest.json").is_file());
@@ -320,14 +523,15 @@ mod tests {
 
         // A stray file is kept while the stamp matches (no rewrite)...
         fs::write(dir.join("stray.txt"), "x").unwrap();
-        assert!(!unpack(&root, IMPROVEDTUBE_DIR).unwrap().changed);
+        assert!(!unpack(&root, Bundled::ImprovedTube).unwrap().changed);
         assert!(dir.join("stray.txt").exists());
         // ...and cleared when the version changes.
         fs::write(dir.join(STAMP_FILE), "old").unwrap();
-        assert!(unpack(&root, IMPROVEDTUBE_DIR).unwrap().changed);
+        assert!(unpack(&root, Bundled::ImprovedTube).unwrap().changed);
         assert!(!dir.join("stray.txt").exists());
-
-        assert!(unpack(&root, "missing").is_err());
+        // The other extension is unpacked beside it, untouched by it.
+        assert!(unpack(&root, Bundled::SponsorBlock).unwrap().changed);
+        assert!(!unpack(&root, Bundled::ImprovedTube).unwrap().changed);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -335,17 +539,13 @@ mod tests {
     fn interrupted_unpack_is_redone_on_next_start() {
         // Arrange: an unpack that stopped before writing its stamp (the app
         // was closed or the disk filled), leaving a partial folder.
-        let root = std::env::temp_dir().join(format!(
-            "streamforge_test_interrupted_{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let dir = root.join(IMPROVEDTUBE_DIR);
+        let root = test_root("interrupted");
+        let dir = root.join(Bundled::ImprovedTube.dir());
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("manifest.json"), "{ truncated").unwrap();
 
         // Act
-        let unpacked = unpack(&root, IMPROVEDTUBE_DIR).unwrap();
+        let unpacked = unpack(&root, Bundled::ImprovedTube).unwrap();
 
         // Assert: rewritten whole, and stamped so the next start skips it.
         assert!(unpacked.changed);
@@ -353,9 +553,9 @@ mod tests {
         assert!(serde_json::from_slice::<serde_json::Value>(&manifest).is_ok());
         assert_eq!(
             fs::read_to_string(dir.join(STAMP_FILE)).unwrap(),
-            embedded::STAMP
+            Bundled::ImprovedTube.stamp()
         );
-        assert!(!unpack(&root, IMPROVEDTUBE_DIR).unwrap().changed);
+        assert!(!unpack(&root, Bundled::ImprovedTube).unwrap().changed);
         fs::remove_dir_all(&root).unwrap();
     }
 
