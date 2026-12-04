@@ -91,7 +91,8 @@ fn registry() -> &'static Registry {
 /// `home` and `domain` (see [`crate::config::Config::custom_sites`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomSite {
-    /// The entry's key: lowercase letters, digits and `-`.
+    /// The entry's key: lowercase letters, digits, `-` and `.` (so a
+    /// domain such as `ppv.st` works as one).
     pub id: String,
     /// Shown in the menus and the tray tooltip.
     pub name: String,
@@ -107,8 +108,9 @@ pub struct CustomSite {
 /// Why a [`CustomSite`] was left out.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CustomSiteError {
-    /// The id has characters other than lowercase letters, digits and `-`.
-    #[error("site \"{0}\": the id must be lowercase letters, digits and '-'")]
+    /// The id has characters other than lowercase letters, digits, `-` and
+    /// `.`.
+    #[error("site \"{0}\": the id must be lowercase letters, digits, '-' and '.'")]
     BadId(String),
     /// The id is a built-in site's.
     #[error("site \"{0}\" is built in; give the new site another id")]
@@ -162,7 +164,7 @@ fn validate(site: &CustomSite) -> Result<&CustomSite, CustomSiteError> {
     if id.is_empty()
         || !id
             .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
     {
         return Err(CustomSiteError::BadId(id.clone()));
     }
@@ -454,7 +456,8 @@ impl Platform {
 /// Every script a site web view runs on each page, in order: the scripts
 /// of all platforms (each returns early on hosts that are not its own, so
 /// switching site needs no web view rebuild), the volume memory for the
-/// sites that forget the volume, then the speed controller when
+/// sites that forget the volume, the click report (for side by side),
+/// then the speed controller when
 /// `options.speedController` is on.
 ///
 /// # Arguments
@@ -470,6 +473,7 @@ pub fn page_scripts(cfg: &Config) -> Vec<String> {
         .flat_map(|platform| platform.init_scripts(cfg))
         .collect();
     scripts.push(volume_memory_script());
+    scripts.push(include_str!("clicks.js").to_owned());
     if cfg.options().speed_controller {
         scripts.push(include_str!("speed_controller.js").to_owned());
     }
@@ -704,6 +708,7 @@ mod tests {
     #[test]
     fn a_custom_site_is_checked_before_it_is_added() {
         let good = custom("my-tv", "https://watch.example.com/live", "example.com");
+        let dotted = custom("ppv.st", "https://ppv.st/", "ppv.st");
         let bad_id = custom("My TV", "https://example.com/", "example.com");
         let built_in = custom("kick", "https://example.com/", "example.com");
         let bad_domain = custom("tv", "https://example.com/", "example");
@@ -711,6 +716,7 @@ mod tests {
         let not_http = custom("tv", "file:///C:/x.html", "example.com");
 
         assert_eq!(validate(&good), Ok(&good));
+        assert_eq!(validate(&dotted), Ok(&dotted));
         assert!(matches!(validate(&bad_id), Err(CustomSiteError::BadId(_))));
         assert!(matches!(
             validate(&built_in),

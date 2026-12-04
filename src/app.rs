@@ -93,9 +93,23 @@ pub struct App {
     sleep: SleepTimer,
     /// The mini player is on; holds the window geometry to restore.
     mini: Option<mini_player::Restore>,
+    /// Two sites side by side: the active view and the background one
+    /// both show.
+    side_by_side: Option<SideBySide>,
     /// Set when the user really wants to quit (tray "Quit"), so the close
     /// handler does not just hide the window.
     quitting: bool,
+}
+
+/// The state of side by side.
+#[derive(Debug, Clone, Copy)]
+struct SideBySide {
+    /// The view on the left (Windows; on Linux GTK keeps the order).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    left: ViewId,
+    /// The divider is being dragged (Windows).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    dragging: bool,
 }
 
 impl App {
@@ -149,6 +163,7 @@ impl App {
                 filter_lists: cfg.filter_lists().enabled,
                 youtube: cfg.youtube().tweaks,
                 visible_sites: &sites,
+                side_by_side: cfg.side_by_side().on,
             },
         );
 
@@ -249,7 +264,7 @@ impl App {
             None
         };
 
-        Ok(Self {
+        let mut app = Self {
             settings: None,
             active,
             background: None,
@@ -275,8 +290,13 @@ impl App {
             betterttv_loading,
             sleep: SleepTimer::default(),
             mini: None,
+            side_by_side: None,
             quitting: false,
-        })
+        };
+        if app.cfg.side_by_side().on {
+            app.set_side_by_side(true);
+        }
+        Ok(app)
     }
 
     /// Handle one event of the `tao` event loop, then decide when the loop
@@ -333,11 +353,9 @@ impl App {
             WindowEvent::Moved(_) if self.mini.is_none() => self.saver.on_moved(&self.window),
             // `_size` is only read on Windows; the underscore keeps Linux
             // builds free of an "unused" warning.
-            WindowEvent::Resized(_size) => {
+            WindowEvent::Resized(_) => {
                 #[cfg(not(target_os = "linux"))]
-                for view in self.views() {
-                    crate::fill_window(&view.webview, *_size);
-                }
+                self.place_views();
                 if self.mini.is_none() && self.saver.on_resized(&self.window, &mut self.cfg) {
                     self.save_now();
                 }
@@ -346,6 +364,16 @@ impl App {
             // the window gets it back (Alt+Tab, a click on the title bar).
             #[cfg(not(target_os = "linux"))]
             WindowEvent::Focused(true) => focus(&self.active.webview),
+            // Side by side, the window itself shows only in the divider
+            // between the views, so its mouse events are the divider's.
+            #[cfg(not(target_os = "linux"))]
+            WindowEvent::MouseInput {
+                state,
+                button: tao::event::MouseButton::Left,
+                ..
+            } => self.drag_divider(*state == tao::event::ElementState::Pressed),
+            #[cfg(not(target_os = "linux"))]
+            WindowEvent::CursorMoved { position, .. } => self.move_divider(position.x),
             _ => {}
         }
     }
@@ -455,6 +483,10 @@ impl App {
                 return;
             }
         };
+        if matches!(msg, BridgeMessage::Clicked) {
+            self.activate(view);
+            return;
+        }
         // A fresh Twitch page: BetterTTV (when on) starts in it.
         let twitch_ready = platform == Platform::Twitch && matches!(msg, BridgeMessage::Ready);
         let on_screen = view == self.active.id;
@@ -504,8 +536,10 @@ impl App {
         if let Some(video_id) = new_video {
             self.fetch_sponsor_segments(view, video_id);
         }
-        // The site on screen plays now: the one kept playing goes.
+        // The site on screen plays now: the one kept playing goes (unless
+        // both show, side by side).
         if on_screen
+            && self.side_by_side.is_none()
             && self.active.now.is_playing()
             && let Some(old) = self.background.take()
         {
@@ -532,6 +566,8 @@ impl App {
             if let Some(bar) = &self.menu_bar {
                 bar.set_visible(&self.window, !on);
             }
+            // Side by side, the fullscreen site takes the whole window.
+            self.layout();
         }
     }
 
@@ -586,16 +622,24 @@ impl App {
     fn open(&mut self, platform: Platform, url: Option<&str>) {
         let background = self.background.as_ref().map(|bg| &bg.now);
         let keep_playing = self.cfg.options().keep_playing_across_sites;
-        match plan_open(platform, &self.active.now, background, keep_playing) {
+        let side_by_side = self.side_by_side.is_some();
+        match plan_open(
+            platform,
+            &self.active.now,
+            background,
+            keep_playing,
+            side_by_side,
+        ) {
             OpenPlan::Navigate => self.navigate(platform, url.unwrap_or(platform.home_url())),
             OpenPlan::SwapIn => {
                 let Some(kept) = self.background.take() else {
                     return; // the plan is only SwapIn with a background view
                 };
                 let previous = std::mem::replace(&mut self.active, kept);
-                // `then_some` moves `previous` in; when it is not playing,
-                // the `None` result means it is dropped (closed) right here.
-                self.background = previous.now.is_playing().then_some(previous);
+                // `then_some` moves `previous` in; when it is not playing
+                // (and not shown beside), the `None` result means it is
+                // dropped (closed) right here.
+                self.background = (side_by_side || previous.now.is_playing()).then_some(previous);
                 if let Some(url) = url {
                     load_url(&self.active.webview, url);
                 }
@@ -663,16 +707,10 @@ impl App {
         ))
     }
 
-    /// Show the active view and hide the background one.
+    /// Show the active view, and the background one beside it or hidden
+    /// (see [`App::layout`]), and give the active one the focus.
     fn show_active(&self) {
-        if let Some(bg) = &self.background
-            && let Err(e) = bg.webview.set_visible(false)
-        {
-            log::warn!(target: "views", "could not hide a view: {e}");
-        }
-        if let Err(e) = self.active.webview.set_visible(true) {
-            log::warn!(target: "views", "could not show a view: {e}");
-        }
+        self.layout();
         if self.mini.is_some() {
             if let Some(bg) = &self.background {
                 run_script(&bg.webview, &mini_player::page_js(false));
@@ -683,12 +721,178 @@ impl App {
         self.show_title();
     }
 
+    /// Whether both views show: side by side, outside the mini player and
+    /// fullscreen, which show the active one alone.
+    fn shows_both(&self) -> bool {
+        self.side_by_side.is_some()
+            && self.background.is_some()
+            && self.mini.is_none()
+            && self.window.fullscreen().is_none()
+    }
+
+    /// Show the active view, and the background one when both show (else
+    /// hide it), then place them.
+    fn layout(&self) {
+        if let Some(bg) = &self.background
+            && let Err(e) = bg.webview.set_visible(self.shows_both())
+        {
+            log::warn!(target: "views", "could not show or hide a view: {e}");
+        }
+        if let Err(e) = self.active.webview.set_visible(true) {
+            log::warn!(target: "views", "could not show a view: {e}");
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.place_views();
+    }
+
+    /// Size the views to the window (Windows): side by side each on its
+    /// side of the divider, else each filling the window.
+    #[cfg(not(target_os = "linux"))]
+    fn place_views(&self) {
+        let size = self.window.inner_size();
+        let (Some(split), Some(bg), true) =
+            (self.side_by_side, &self.background, self.shows_both())
+        else {
+            for view in self.views() {
+                crate::place_view(&view.webview, 0, size.width, size.height);
+            }
+            return;
+        };
+        let panes = streamforge::split::panes(
+            size.width,
+            self.cfg.side_by_side().ratio,
+            self.divider_width(),
+        );
+        let (left, right) = if bg.id == split.left {
+            (bg, &self.active)
+        } else {
+            (&self.active, bg)
+        };
+        crate::place_view(&left.webview, 0, panes.left, size.height);
+        crate::place_view(&right.webview, panes.right_x, panes.right, size.height);
+    }
+
+    /// The divider's width in physical pixels at the window's scale.
+    #[cfg(not(target_os = "linux"))]
+    fn divider_width(&self) -> u32 {
+        // `as` from a float saturates; the value is a few pixels.
+        (streamforge::split::DIVIDER * self.window.scale_factor()).round() as u32
+    }
+
+    /// A left mouse button went down (`pressed`) or up on the window
+    /// itself, which side by side is the divider (Windows). Letting go
+    /// saves where it was put.
+    #[cfg(not(target_os = "linux"))]
+    fn drag_divider(&mut self, pressed: bool) {
+        let shows_both = self.shows_both();
+        let Some(split) = self.side_by_side.as_mut() else {
+            return;
+        };
+        if pressed && shows_both {
+            split.dragging = true;
+        } else if !pressed && split.dragging {
+            split.dragging = false;
+            self.saver.request_save();
+        }
+    }
+
+    /// The pointer moved to `x` over the window, or anywhere while it
+    /// drags the divider (the window holds on to the mouse meanwhile).
+    #[cfg(not(target_os = "linux"))]
+    fn move_divider(&mut self, x: f64) {
+        if !self.side_by_side.is_some_and(|split| split.dragging) {
+            return;
+        }
+        let ratio =
+            streamforge::split::ratio_at(x, self.window.inner_size().width, self.divider_width());
+        if self.cfg.set_side_by_side_ratio(ratio) {
+            self.place_views();
+        }
+    }
+
+    /// Settings → Side by side (or its shortcut): show a second site beside
+    /// the active one, or show the active one alone again.
+    ///
+    /// Switched on, the site kept in the background is the second one; with
+    /// none, the remembered (or another) site opens. Switched off, the other
+    /// side keeps playing in the background if it plays and
+    /// `keepPlayingAcrossSites` is on; otherwise it is closed.
+    fn set_side_by_side(&mut self, on: bool) {
+        if on == self.side_by_side.is_some() {
+            return;
+        }
+        if on {
+            if self.background.is_none() {
+                let platform = self.cfg.side_by_side_site(self.active.now.platform);
+                let url = self.cfg.start_url_for(platform);
+                let Some(view) = self.create_view(platform, &url) else {
+                    if let Some(bar) = &self.menu_bar {
+                        bar.set_side_by_side_checked(false);
+                    }
+                    return;
+                };
+                self.background = Some(view);
+            }
+            self.side_by_side = Some(SideBySide {
+                left: self.active.id,
+                dragging: false,
+            });
+            #[cfg(target_os = "linux")]
+            crate::set_split_ratio(&self.window, self.cfg.side_by_side().ratio);
+        } else {
+            self.side_by_side = None;
+            let keep = self.cfg.options().keep_playing_across_sites;
+            self.background = self
+                .background
+                .take()
+                .filter(|bg| keep && bg.now.is_playing());
+        }
+        // Side by side, the window shows only between the views: there
+        // the pointer is the divider's.
+        #[cfg(not(target_os = "linux"))]
+        self.window.set_cursor_icon(if on {
+            tao::window::CursorIcon::ColResize
+        } else {
+            tao::window::CursorIcon::Default
+        });
+        log::info!(target: "views", "side by side {}", if on { "on" } else { "off" });
+        if let Some(bar) = &self.menu_bar {
+            bar.set_side_by_side_checked(on);
+        }
+        let other = self.background.as_ref().map(|bg| bg.now.platform);
+        if self.cfg.set_side_by_side(on, other) {
+            self.save_now();
+        }
+        self.show_active();
+        self.show_now_playing();
+    }
+
+    /// Side by side, a click in `view`'s page makes it the active one:
+    /// the menus open sites there, and the window title and the tray
+    /// follow it. Nothing moves on screen.
+    fn activate(&mut self, view: ViewId) {
+        if self.side_by_side.is_none() || view == self.active.id {
+            return;
+        }
+        let Some(bg) = self.background.as_mut().filter(|bg| bg.id == view) else {
+            return;
+        };
+        // Swaps the two values in place, like `a, b = b, a` in Python.
+        std::mem::swap(&mut self.active, bg);
+        if self.cfg.set_platform(self.active.now.platform) {
+            self.saver.request_save();
+        }
+        self.show_title();
+        self.show_now_playing();
+    }
+
     /// A shortcut or media key was pressed.
     fn on_shortcut(&mut self, action: Action) {
         log::debug!(target: "shortcuts", "{action:?}");
         match action {
             Action::Player(cmd) => self.run_command(&cmd),
             Action::MiniPlayer => self.set_mini_player(self.mini.is_none()),
+            Action::SideBySide => self.set_side_by_side(self.side_by_side.is_none()),
             Action::ShowWindow => show_window(&self.window),
             Action::Open(platform) => self.open(platform, None),
         }
@@ -725,6 +929,8 @@ impl App {
             };
             run_script(&view.webview, js);
         }
+        // Side by side, the mini player shows the active site alone.
+        self.layout();
     }
 
     /// A left click on the tray icon: play/pause, or show/hide the window.
@@ -782,6 +988,7 @@ impl App {
                 self.save_now();
             }
             MenuBarAction::MiniPlayer => self.set_mini_player(true),
+            MenuBarAction::SideBySide(on) => self.set_side_by_side(on),
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }
@@ -827,7 +1034,10 @@ impl App {
     fn set_keep_playing(&mut self, on: bool) {
         self.cfg.set_keep_playing_across_sites(on);
         self.save_now();
-        if !on && let Some(old) = self.background.take() {
+        if !on
+            && self.side_by_side.is_none()
+            && let Some(old) = self.background.take()
+        {
             log::info!(
                 target: "views",
                 "keeping sites switched off; closing {} in the background",
@@ -1282,6 +1492,15 @@ impl App {
     fn save_now(&mut self) {
         self.saver.commit(&self.window, &mut self.cfg);
         capture_zoom(&self.active.webview, &mut self.cfg);
+        if self.side_by_side.is_some() {
+            let other = self.background.as_ref().map(|bg| bg.now.platform);
+            self.cfg.set_side_by_side(true, other);
+            // GTK moves its divider itself; read back where it is.
+            #[cfg(target_os = "linux")]
+            if let Some(ratio) = crate::split_ratio(&self.window) {
+                self.cfg.set_side_by_side_ratio(ratio);
+            }
+        }
         if let Err(e) = self.cfg.save() {
             log::error!(target: "config", "failed to save {}: {e}", Config::path().display());
         }
@@ -1553,6 +1772,8 @@ fn apply_bridge_message(
                 engine.player_reloaded();
             }
         }
+        // Handled by `App::on_bridge` before it gets here.
+        BridgeMessage::Clicked => {}
     }
     None
 }

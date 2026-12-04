@@ -580,7 +580,7 @@ fn serve_app_scheme(
 /// Create the site web view `builder` describes, filling `window`.
 ///
 /// Several site views share the main window (see src/views.rs), so on
-/// Windows each is a child view the app sizes itself ([`fill_window`]):
+/// Windows each is a child view the app places itself ([`place_view`]):
 /// wry's full-window views would each take over the window's resizing.
 ///
 /// # Errors
@@ -593,40 +593,137 @@ fn attach_site_view(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result
         .build_as_child(window)
 }
 
-/// Create the site web view `builder` describes, filling `window`. GTK
-/// lays out the views in the window's box itself, and gives the space of
-/// a hidden one to the others.
+/// Create the site web view `builder` describes, in the window's
+/// [`site_panes`]. GTK lays out the views itself: a hidden one gives its
+/// space to the other, and two shown ones share the width (side by side).
 ///
 /// # Errors
 ///
 /// Returns wry's error if the web view cannot be created.
 #[cfg(target_os = "linux")]
-fn attach_site_view<'a>(builder: WebViewBuilder<'a>, window: &'a Window) -> wry::Result<WebView> {
-    attach(builder, window)
+fn attach_site_view(builder: WebViewBuilder<'_>, window: &Window) -> wry::Result<WebView> {
+    use gtk::prelude::{ContainerExt, PanedExt};
+    use wry::WebViewBuilderExtUnix;
+    let panes = site_panes(window);
+    let webview = builder.build_gtk(&panes)?;
+    // Both sides grow with the window, keeping the split's ratio (by
+    // default only the right one would).
+    for child in panes.children() {
+        panes.set_child_resize(&child, true);
+    }
+    Ok(webview)
+}
+
+/// The two-pane box with a draggable divider that the site views go in
+/// (Linux), made inside the window's box the first time. It holds at most
+/// two views, which is all the app keeps (see src/views.rs).
+#[cfg(target_os = "linux")]
+fn site_panes(window: &Window) -> gtk::Paned {
+    use gtk::prelude::{BoxExt, Cast, ContainerExt, PanedExt, WidgetExt};
+    use tao::platform::unix::WindowExtUnix;
+    let vbox = window
+        .default_vbox()
+        .expect("tao windows are created with their default GTK box");
+    // `downcast` is a checked cast, like `isinstance` followed by a cast.
+    if let Some(paned) = vbox
+        .children()
+        .into_iter()
+        .find_map(|child| child.downcast::<gtk::Paned>().ok())
+    {
+        return paned;
+    }
+    let paned = gtk::Paned::new(gtk::Orientation::Horizontal);
+    // The default handle is a hairline, hard to catch with the mouse.
+    paned.set_wide_handle(true);
+    // Keep the divider in the range Windows keeps it in (src/split.rs):
+    // GTK lets a web view shrink to almost nothing. Setting the position
+    // notifies again, but then nothing changes, so this does not loop.
+    paned.connect_position_notify(|paned| {
+        let Some(width) = laid_out_width(paned) else {
+            return;
+        };
+        let ratio = streamforge::split::clamp_ratio(f64::from(paned.position()) / width);
+        // `as` from a float saturates; the value is within the width here.
+        let position = (width * ratio).round() as i32;
+        if position != paned.position() {
+            paned.set_position(position);
+        }
+    });
+    vbox.pack_start(&paned, true, true, 0);
+    paned.show();
+    paned
+}
+
+/// Put the divider between the site views at `ratio` of the window's
+/// width (Linux).
+///
+/// # Arguments
+///
+/// * `window` - The main window.
+/// * `ratio` - The left view's share of the width.
+#[cfg(target_os = "linux")]
+fn set_split_ratio(window: &Window, ratio: f64) {
+    use gtk::prelude::PanedExt;
+    // GTK counts in logical pixels. The window's size, as the box may not
+    // be laid out yet right after startup.
+    let width = window
+        .inner_size()
+        .to_logical::<f64>(window.scale_factor())
+        .width;
+    // `as` from a float saturates; a window is far narrower than i32::MAX.
+    site_panes(window).set_position((width * ratio).round() as i32);
+}
+
+/// The divider's place as a share of the width (Linux), or `None` before
+/// the views are laid out.
+#[cfg(target_os = "linux")]
+fn split_ratio(window: &Window) -> Option<f64> {
+    use gtk::prelude::PanedExt;
+    let panes = site_panes(window);
+    laid_out_width(&panes).map(|width| f64::from(panes.position()) / width)
+}
+
+/// The site panes' width in logical pixels, or `None` before GTK has laid
+/// them out (it reports a placeholder 1 x 1 size until then).
+#[cfg(target_os = "linux")]
+fn laid_out_width(panes: &gtk::Paned) -> Option<f64> {
+    use gtk::prelude::WidgetExt;
+    let width = panes.allocated_width();
+    (width > 1).then(|| f64::from(width))
 }
 
 /// The bounds that make a child view fill a window client area of `size`.
 #[cfg(not(target_os = "linux"))]
 fn window_bounds(size: tao::dpi::PhysicalSize<u32>) -> wry::Rect {
+    pane_bounds(0, size.width, size.height)
+}
+
+/// The bounds of a child view `width` wide at `x`, the full `height`
+/// tall (physical pixels).
+#[cfg(not(target_os = "linux"))]
+fn pane_bounds(x: u32, width: u32, height: u32) -> wry::Rect {
     wry::Rect {
-        position: wry::dpi::PhysicalPosition::new(0, 0).into(),
-        size: wry::dpi::PhysicalSize::new(size.width, size.height).into(),
+        position: wry::dpi::PhysicalPosition::new(x, 0).into(),
+        size: wry::dpi::PhysicalSize::new(width, height).into(),
     }
 }
 
-/// Make a site view fill the window's new client area `size`. (Not on
-/// Linux, where GTK resizes the views by itself.) A minimized window reports zero, which is
+/// Place a site view `width` wide at `x`, the full `height` of the
+/// window's client area (physical pixels). (Not on Linux, where GTK lays
+/// out the views by itself.) A minimized window reports zero, which is
 /// skipped so the page keeps its layout.
 ///
 /// # Arguments
 ///
 /// * `webview` - A site view.
-/// * `size` - The window's client area, from `WindowEvent::Resized`.
+/// * `x` - Its left edge.
+/// * `width` - Its width.
+/// * `height` - The client area's height.
 #[cfg(not(target_os = "linux"))]
-fn fill_window(webview: &WebView, size: tao::dpi::PhysicalSize<u32>) {
-    if size.width > 0
-        && size.height > 0
-        && let Err(e) = webview.set_bounds(window_bounds(size))
+fn place_view(webview: &WebView, x: u32, width: u32, height: u32) {
+    if width > 0
+        && height > 0
+        && let Err(e) = webview.set_bounds(pane_bounds(x, width, height))
     {
         log::warn!(target: "webview", "could not resize: {e}");
     }

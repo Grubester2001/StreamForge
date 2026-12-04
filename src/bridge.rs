@@ -28,6 +28,10 @@ pub enum BridgeMessage {
     /// button, `f`, Esc, double-click). The native window follows.
     Fullscreen { on: bool },
 
+    /// The page was clicked (platform/clicks.js): with two sites side by
+    /// side, its side becomes the active one.
+    Clicked,
+
     /// Twitch only (platform/twitch/adblock.js): headers of Twitch's own
     /// API requests, for the ad blocker's backup-stream requests. Only the
     /// values that changed are sent. Parsed straight into the engine's

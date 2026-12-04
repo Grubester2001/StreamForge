@@ -7,6 +7,10 @@
 //! so at most two views exist and only one of them plays. Opening the
 //! background view's site again brings that view back, still playing.
 //!
+//! Side by side (src/split.rs), both views show and both may play: the
+//! background one is never closed then, and a site opens in the active
+//! view (or makes the other side active, if it has that site).
+//!
 //! The decisions are plain functions of each view's [`NowPlaying`]
 //! ([`plan_open`], [`controls_background`]), so they are unit tested
 //! without a window.
@@ -95,6 +99,8 @@ pub enum OpenPlan {
 /// * `background` - The background view's state, if there is one.
 /// * `keep_playing` - `options.keepPlayingAcrossSites`; when off, a playing
 ///   site is replaced like any other.
+/// * `side_by_side` - Both views show: the site opens in one of them, as
+///   a third view would have no place.
 ///
 /// # Returns
 ///
@@ -104,10 +110,11 @@ pub fn plan_open(
     active: &NowPlaying,
     background: Option<&NowPlaying>,
     keep_playing: bool,
+    side_by_side: bool,
 ) -> OpenPlan {
     if active.platform != target && background.is_some_and(|b| b.platform == target) {
         OpenPlan::SwapIn
-    } else if keep_playing && active.platform != target && active.is_playing() {
+    } else if keep_playing && !side_by_side && active.platform != target && active.is_playing() {
         OpenPlan::NewView
     } else {
         OpenPlan::Navigate
@@ -143,7 +150,7 @@ mod tests {
         let active = NowPlaying::idle(Platform::Youtube);
 
         assert_eq!(
-            plan_open(Platform::Twitch, &active, None, true),
+            plan_open(Platform::Twitch, &active, None, true, false),
             OpenPlan::Navigate
         );
     }
@@ -153,12 +160,12 @@ mod tests {
         let active = playing(Platform::Youtube);
 
         assert_eq!(
-            plan_open(Platform::Twitch, &active, None, true),
+            plan_open(Platform::Twitch, &active, None, true, false),
             OpenPlan::NewView
         );
         // The same site's home page replaces it, as before.
         assert_eq!(
-            plan_open(Platform::Youtube, &active, None, true),
+            plan_open(Platform::Youtube, &active, None, true, false),
             OpenPlan::Navigate
         );
     }
@@ -168,7 +175,7 @@ mod tests {
         let active = playing(Platform::Youtube);
 
         assert_eq!(
-            plan_open(Platform::Twitch, &active, None, false),
+            plan_open(Platform::Twitch, &active, None, false, false),
             OpenPlan::Navigate
         );
     }
@@ -179,12 +186,27 @@ mod tests {
         let background = playing(Platform::Youtube);
 
         assert_eq!(
-            plan_open(Platform::Youtube, &active, Some(&background), true),
+            plan_open(Platform::Youtube, &active, Some(&background), true, false),
             OpenPlan::SwapIn
         );
         assert_eq!(
-            plan_open(Platform::Kick, &active, Some(&background), true),
+            plan_open(Platform::Kick, &active, Some(&background), true, false),
             OpenPlan::Navigate
+        );
+    }
+
+    #[test]
+    fn side_by_side_a_site_opens_in_one_of_the_two_views() {
+        let active = playing(Platform::Youtube);
+        let background = playing(Platform::Twitch);
+
+        assert_eq!(
+            plan_open(Platform::Kick, &active, Some(&background), true, true),
+            OpenPlan::Navigate
+        );
+        assert_eq!(
+            plan_open(Platform::Twitch, &active, Some(&background), true, true),
+            OpenPlan::SwapIn
         );
     }
 

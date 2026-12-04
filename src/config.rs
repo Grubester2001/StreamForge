@@ -129,6 +129,9 @@ pub struct Config {
     #[serde(rename = "filterLists")]
     filter_lists: FilterListsConfig,
 
+    #[serde(rename = "sideBySide")]
+    side_by_side: SideBySideConfig,
+
     /// Any other top-level keys (preserved on save, otherwise ignored).
     #[serde(flatten)]
     extra: Map<String, Value>,
@@ -154,6 +157,36 @@ impl Default for Config {
             twitch: TwitchConfig::default(),
             jellyfin: JellyfinConfig::default(),
             filter_lists: FilterListsConfig::default(),
+            side_by_side: SideBySideConfig::default(),
+            extra: Map::new(),
+        }
+    }
+}
+
+/// `sideBySide` section: two sites side by side (Settings → Side by side;
+/// see src/split.rs).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SideBySideConfig {
+    /// Show two sites side by side; restored at the next start.
+    pub on: bool,
+    /// The left side's share of the width, within
+    /// [`crate::split::RATIO_RANGE`]. Follows the divider.
+    pub ratio: f64,
+    /// The site of the side that was not active (a [`Platform::id`]),
+    /// opened beside the main one at the next start.
+    pub site: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Default for SideBySideConfig {
+    /// Off, half and half.
+    fn default() -> Self {
+        Self {
+            on: false,
+            ratio: 0.5,
+            site: String::new(),
             extra: Map::new(),
         }
     }
@@ -985,6 +1018,64 @@ impl Config {
         &self.options
     }
 
+    /// The side-by-side settings (read-only).
+    pub fn side_by_side(&self) -> &SideBySideConfig {
+        &self.side_by_side
+    }
+
+    /// Switch side by side on or off, and remember the other side's site.
+    ///
+    /// # Arguments
+    ///
+    /// * `on` - The new state.
+    /// * `other` - The site of the side that is not active, if there is one.
+    ///
+    /// # Returns
+    ///
+    /// Whether anything changed.
+    pub fn set_side_by_side(&mut self, on: bool, other: Option<Platform>) -> bool {
+        let site_changed = other.is_some_and(|site| self.side_by_side.site != site.id());
+        let changed = self.side_by_side.on != on || site_changed;
+        if let Some(site) = other.filter(|_| site_changed) {
+            site.id().clone_into(&mut self.side_by_side.site);
+        }
+        self.side_by_side.on = on;
+        changed
+    }
+
+    /// Move the divider between the two sides.
+    ///
+    /// # Arguments
+    ///
+    /// * `ratio` - The left side's share of the width; kept inside
+    ///   [`crate::split::RATIO_RANGE`].
+    ///
+    /// # Returns
+    ///
+    /// Whether the ratio changed.
+    pub fn set_side_by_side_ratio(&mut self, ratio: f64) -> bool {
+        let ratio = crate::split::clamp_ratio(ratio);
+        let changed = self.side_by_side.ratio != ratio;
+        self.side_by_side.ratio = ratio;
+        changed
+    }
+
+    /// The site to open beside `active` when side by side starts: the one
+    /// remembered, while it is still shown in the menus and is not
+    /// `active`, else the first other site in the menus (or `active`
+    /// itself, as two of the same site work too).
+    ///
+    /// # Arguments
+    ///
+    /// * `active` - The site of the side that stays active.
+    pub fn side_by_side_site(&self, active: Platform) -> Platform {
+        let visible = self.visible_sites();
+        Platform::from_id(&self.side_by_side.site)
+            .filter(|&site| site != active && visible.contains(&site))
+            .or_else(|| visible.iter().copied().find(|&site| site != active))
+            .unwrap_or(active)
+    }
+
     /// Global media key settings (read-only).
     pub fn shortcuts(&self) -> &ShortcutsConfig {
         &self.shortcuts
@@ -1163,9 +1254,19 @@ impl Config {
         changed
     }
 
-    /// The URL to open at startup.
+    /// The URL to open at startup: [`Config::start_url_for`] the main site.
     pub fn start_url(&self) -> String {
-        let platform = self.platform();
+        self.start_url_for(self.platform())
+    }
+
+    /// Where `platform` opens at startup: its last page when
+    /// `options.resumeOnStart` is on and that page is still on the site,
+    /// else its home page.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site.
+    pub fn start_url_for(&self, platform: Platform) -> String {
         let last = self.last_url(platform);
         // Jellyfin always starts on the app's connect page, because which
         // address works is only known once the servers have been asked. The
@@ -1278,6 +1379,36 @@ mod tests {
         assert_eq!(json["sites"]["mytv"]["signIn"][0], "auth.example.net");
         assert!(json["sites"]["kick"].get("name").is_none());
         assert!(json["sites"]["kick"].get("signIn").is_none());
+    }
+
+    #[test]
+    fn side_by_side_remembers_the_other_site_and_a_sane_ratio() {
+        let mut cfg = Config::default();
+
+        assert!(!cfg.side_by_side().on);
+        assert_eq!(cfg.side_by_side_site(Platform::Youtube), Platform::Twitch);
+        assert!(cfg.set_side_by_side(true, Some(Platform::Kick)));
+        assert!(!cfg.set_side_by_side(true, None));
+        assert_eq!(cfg.side_by_side_site(Platform::Youtube), Platform::Kick);
+        // Not the same site twice while another one is shown.
+        assert_eq!(cfg.side_by_side_site(Platform::Kick), Platform::Youtube);
+        assert!(cfg.set_side_by_side_ratio(0.99));
+        assert_eq!(cfg.side_by_side().ratio, 0.8);
+        assert!(!cfg.set_side_by_side_ratio(0.9));
+
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["sideBySide"]["on"], true);
+        assert_eq!(json["sideBySide"]["site"], "kick");
+    }
+
+    #[test]
+    fn a_hidden_or_unknown_site_is_not_opened_beside() {
+        let mut cfg = Config::default();
+        cfg.set_side_by_side(true, Some(Platform::Kick));
+        cfg.set_site_visible(Platform::Kick, false);
+
+        assert_eq!(cfg.side_by_side_site(Platform::Youtube), Platform::Twitch);
+        assert_eq!(cfg.side_by_side_site(Platform::Twitch), Platform::Youtube);
     }
 
     #[test]

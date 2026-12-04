@@ -43,6 +43,8 @@ pub enum Action {
     Player(PlayerCommand),
     /// Switch the mini player on or off.
     MiniPlayer,
+    /// Switch side by side on or off.
+    SideBySide,
     /// Show the window and give it the focus.
     ShowWindow,
     /// Switch to a site.
@@ -55,8 +57,8 @@ impl Action {
     /// # Arguments
     ///
     /// * `name` - `playPause`, `next`, `previous`, `seekForward`,
-    ///   `seekBackward`, `mute`, `miniPlayer`, `showWindow`, or a site's id
-    ///   (`youtube`, `twitch`, ...) to switch to that site.
+    ///   `seekBackward`, `mute`, `miniPlayer`, `sideBySide`, `showWindow`,
+    ///   or a site's id (`youtube`, `twitch`, ...) to switch to that site.
     ///
     /// # Returns
     ///
@@ -70,6 +72,7 @@ impl Action {
             "seekBackward" => Action::Player(PlayerCommand::SeekBy(-SEEK_STEP)),
             "mute" => Action::Player(PlayerCommand::ToggleMute),
             "miniPlayer" => Action::MiniPlayer,
+            "sideBySide" => Action::SideBySide,
             "showWindow" => Action::ShowWindow,
             // `?` inside `Some(...)`: an unknown site id returns `None`.
             site => Action::Open(Platform::from_id(site)?),
@@ -212,6 +215,7 @@ mod tests {
             Some(Action::Player(PlayerCommand::SeekBy(-SEEK_STEP)))
         );
         assert_eq!(Action::from_name("miniPlayer"), Some(Action::MiniPlayer));
+        assert_eq!(Action::from_name("sideBySide"), Some(Action::SideBySide));
         assert_eq!(
             Action::from_name("twitch"),
             Some(Action::Open(Platform::Twitch))

@@ -69,6 +69,15 @@ downloads the pinned linuxdeploy tools it uses.
   on, the hidden one is closed. Play/Pause, Next and Previous (tray, media
   keys) go to the hidden one until then. Switch it off with **Settings →
   Keep playing when switching sites**.
+- **Two sites side by side** (**Settings → Side by side**): a stream and a
+  video, or a video and its chat, in two panes of the window, both
+  playing. Clicking a pane makes it the active one: the menu bar opens
+  sites there, the title follows it, and the tray and media keys control
+  it (or the other pane, while only that one plays). Drag the
+  divider between them to share the width differently (each pane keeps
+  at least a fifth). The split, its divider and the other site are
+  remembered between runs. The mini player and fullscreen show only the
+  active pane.
 - **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
   unchecked sites leave the menu bar and the tray after **Settings → Restart
   to apply**.
@@ -188,6 +197,11 @@ changes are overwritten when the app saves on exit.
     "zoomFactor": 1.0,
     "speedController": true,         // playback-speed keys and overlay (applied at restart)
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
+  },
+  "sideBySide": {                    // two sites at once (Settings → Side by side)
+    "on": false,
+    "ratio": 0.5,                    // the left pane's share of the width, 0.2 to 0.8
+    "site": "twitch"                 // the site beside the active one; updated automatically
   },
   "shortcuts": {
     "mediaKeys": true,               // answer the hardware media keys
@@ -387,7 +401,7 @@ a `domain` adds a site, after the built-in ones, at the next start:
 }
 ```
 
-The key (`odysee`) is the site's id: lowercase letters, digits and `-`,
+The key (`odysee`) is the site's id: lowercase letters, digits, `-` and `.`,
 and not a built-in site's. An entry the app cannot use is left out with a
 warning in the log.
 
@@ -424,6 +438,7 @@ anywhere, also while the window is hidden or another app has the focus
 | `seekForward`, `seekBackward` | move 10 seconds |
 | `mute` | mute or unmute |
 | `miniPlayer` | switch the mini player on or off |
+| `sideBySide` | switch side by side on or off |
 | `showWindow` | show the window (also from the tray) and focus it |
 | a site's id (`youtube`, `twitch`, `kick`, ...) | switch to that site |
 

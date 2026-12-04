@@ -8,6 +8,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Side by side** (**Settings → Side by side**, or the `sideBySide`
+  shortcut): two sites in one window, both playing, with a divider to
+  drag between them (each pane keeps 20 % to 80 % of the width). Clicking
+  a pane makes it the active one, which the menu bar and the title
+  follow, and which the tray and the media keys control while it plays.
+  The split, the divider's place and the other
+  site are saved in `sideBySide` in config.json and restored at start.
+  Site ids in `sites` may now contain dots, as in `ppv.st`.
 - **Sites of your own**: an entry under `sites` in config.json with a
   `name`, a `home` page and a `domain` adds a site to the menus and the
   tray at the next start, without a new build. A general page script

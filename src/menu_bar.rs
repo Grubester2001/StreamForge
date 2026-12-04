@@ -65,6 +65,8 @@ pub enum MenuBarAction {
     /// Switch to the mini player (the tray switches it back; the bar is
     /// hidden meanwhile).
     MiniPlayer,
+    /// The "Side by side" checkbox now reads `on`.
+    SideBySide(bool),
     /// A site's checkbox under Settings → Sites now reads `visible`.
     SiteVisible(Platform, bool),
     /// A checkbox under Settings → YouTube now reads `hidden`.
@@ -80,6 +82,7 @@ pub enum MenuBarAction {
 /// What a checkbox of the Settings menu switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Switch {
+    SideBySide,
     KeepPlaying,
     SpeedController,
     TwitchAdblock,
@@ -96,6 +99,7 @@ impl Switch {
     /// The action to report once the checkbox reads `on`.
     fn action(self, on: bool) -> MenuBarAction {
         match self {
+            Switch::SideBySide => MenuBarAction::SideBySide(on),
             Switch::KeepPlaying => MenuBarAction::KeepPlaying(on),
             Switch::SpeedController => MenuBarAction::SpeedController(on),
             Switch::TwitchAdblock => MenuBarAction::TwitchAdblock(on),
@@ -140,6 +144,8 @@ impl Choice {
 /// built without copying it.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MenuBarOptions<'a> {
+    /// Initial state of "Side by side".
+    pub side_by_side: bool,
     /// Initial state of "Keep playing when switching sites".
     pub keep_playing: bool,
     /// Initial state of "Speed controls on videos".
@@ -210,6 +216,10 @@ impl MenuBar {
 
         // muda flips the check mark itself on click; `action_for` reads it.
         let mut toggles: Vec<Toggle> = vec![
+            (
+                CheckMenuItem::new("Side by side", true, options.side_by_side, None),
+                Switch::SideBySide,
+            ),
             (
                 CheckMenuItem::new(
                     "Keep playing when switching sites",
@@ -337,6 +347,22 @@ impl MenuBar {
             .iter()
             .find(|(id, _)| *id == event.id)
             .map(|(_, a)| *a)
+    }
+
+    /// Set the "Side by side" checkbox (after a shortcut switched it, or
+    /// when it could not be switched on).
+    ///
+    /// # Arguments
+    ///
+    /// * `checked` - The state to show.
+    pub fn set_side_by_side_checked(&self, checked: bool) {
+        if let Some((item, _)) = self
+            .toggles
+            .iter()
+            .find(|(_, switch)| *switch == Switch::SideBySide)
+        {
+            item.set_checked(checked);
+        }
     }
 
     /// Set a site's checkbox under Settings → Sites (to undo a refused
@@ -726,6 +752,7 @@ mod tests {
     use super::*;
 
     const ALL_ON: MenuBarOptions<'static> = MenuBarOptions {
+        side_by_side: true,
         keep_playing: true,
         speed_controller: true,
         sponsorblock: true,
@@ -786,9 +813,9 @@ mod tests {
             .collect();
         let expected: &[Bundled] = if cfg!(windows) { &Bundled::ALL } else { &[] };
         assert_eq!(pages, expected);
-        // Keep playing, the speed controls, the filter lists, Twitch ad
+        // Side by side, keep playing, the speed controls, the filter lists, Twitch ad
         // blocking, SponsorBlock and BetterTTV: the same on every system.
-        assert_eq!(other_switches(&bar), 6);
+        assert_eq!(other_switches(&bar), 7);
     }
 
     #[test]
