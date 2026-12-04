@@ -249,7 +249,10 @@ changes are overwritten when the app saves on exit.
 StreamForge 2.0.0 changed the file's layout (version 2). A file from 1.x is
 converted when 2.0.0 first starts, and the original is kept beside it as
 `config.v1.json`; to go back to 1.x, quit and rename that copy to
-`config.json`.
+`config.json`. Without that copy, or to keep the settings made since,
+quit and run `streamforge --write-v1-config`: it writes the current
+settings to `config.v1.json` in 1.x's layout (never over a copy already
+there), to rename the same way.
 
 Login cookies, the WebView2 cache and the extensions' own settings live in
 `%LOCALAPPDATA%\streamforge\webview`.

@@ -31,6 +31,10 @@ All notable changes to this project are documented here. The format follows
   switching to a site a key that works from any app, e.g.
   `"playPause": "Ctrl+Alt+Space"`. None by default. On Linux they need an
   X11 session.
+- **`--write-v1-config`**: writes the current settings to
+  `config.v1.json` in 1.x's layout, for going back to 1.x when the copy
+  kept at the upgrade is gone or out of date. Other settings are kept, so
+  coming back to 2.x loses nothing.
 
 ### Changed
 

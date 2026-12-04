@@ -29,6 +29,7 @@
 //!
 //! A version 1 file (1.x, with no `version`) is converted on load by
 //! `migrate_v1`, and the original is kept beside it as `config.v1.json`.
+//! [`Config::write_v1_copy`] goes the other way, for going back to 1.x.
 
 use crate::extensions::Bundled;
 use crate::platform::Platform;
@@ -59,6 +60,25 @@ const V1_SITE_SECTIONS: [&str; 9] = [
 /// The version 1 sections that stay, for the settings of the app's own
 /// features; the others held nothing but `lastUrl` and move into `sites`.
 const V1_FEATURE_SECTIONS: [&str; 3] = ["youtube", "twitch", "jellyfin"];
+
+/// The copy of the config in the version 1 layout, beside config.json.
+pub const V1_COPY: &str = "config.v1.json";
+
+/// Why [`Config::write_v1_copy`] wrote nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum V1CopyError {
+    /// A copy is there already: the original from the upgrade to 2.0.0, or
+    /// one written before. It is never overwritten.
+    #[error("{} is there already; delete or rename it to write a new one", .0.display())]
+    Exists(PathBuf),
+    /// The copy could not be written.
+    #[error("cannot write {}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+}
 
 /// Folder name used under the OS config / data directories.
 pub const APP_DIR_NAME: &str = "streamforge";
@@ -526,6 +546,66 @@ fn migrate_v1(root: &mut Map<String, Value>) {
     root.insert("version".to_owned(), Value::from(VERSION));
 }
 
+/// The version 1 layout of a version 2 file: the inverse of [`migrate_v1`].
+///
+/// `window`'s keys go back to `window-size`, `window-position` and
+/// `window-maximized`, `site` to `platform`, and each `sites.<id>`
+/// entry into the section named by its id (`hidden` into
+/// `options.hiddenSites`). `version` goes, so the file is converted again
+/// when 2.x next reads it. Everything else stays: 1.x keeps keys it does
+/// not know, so the way back to 2.x loses nothing either.
+///
+/// # Arguments
+///
+/// * `root` - The file's top-level object.
+fn downgrade_to_v1(root: &mut Map<String, Value>) {
+    root.remove("version");
+    if let Some(Value::Object(mut window)) = root.remove("window") {
+        for (new, old) in [
+            ("size", "window-size"),
+            ("position", "window-position"),
+            ("maximized", "window-maximized"),
+        ] {
+            if let Some(value) = window.remove(new) {
+                root.insert(old.to_owned(), value);
+            }
+        }
+        if !window.is_empty() {
+            root.insert("window".to_owned(), Value::Object(window));
+        }
+    }
+    if let Some(site) = root.remove("site") {
+        root.insert("platform".to_owned(), site);
+    }
+    let Some(Value::Object(sites)) = root.remove("sites") else {
+        return;
+    };
+    let mut hidden = Vec::new();
+    for (id, site) in sites {
+        let Value::Object(mut site) = site else {
+            continue;
+        };
+        if site.remove("hidden") == Some(Value::Bool(true)) {
+            hidden.push(Value::String(id.clone()));
+        }
+        // Like `root.setdefault(id, {}).update(site)` in Python.
+        if let Some(section) = root
+            .entry(id)
+            .or_insert_with(|| Value::Object(Map::new()))
+            .as_object_mut()
+        {
+            section.extend(site);
+        }
+    }
+    if let Some(options) = root
+        .entry("options")
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+    {
+        options.insert("hiddenSites".to_owned(), Value::Array(hidden));
+    }
+}
+
 impl Config {
     /// `%APPDATA%\streamforge\config.json` on Windows
     /// (`~/.config/streamforge/config.json` on Linux).
@@ -642,6 +722,54 @@ impl Config {
             None => None,
         };
         Ok((serde_json::from_value(value)?, converted))
+    }
+
+    /// This config in the version 1 layout, which StreamForge 1.x reads
+    /// (see `downgrade_to_v1`).
+    ///
+    /// # Returns
+    ///
+    /// The file's JSON.
+    pub fn to_v1(&self) -> Value {
+        let mut value = serde_json::to_value(self).expect("plain fields always serialise");
+        if let Some(root) = value.as_object_mut() {
+            downgrade_to_v1(root);
+        }
+        value
+    }
+
+    /// Write [`Config::to_v1`] to [`V1_COPY`] beside `path`, for going
+    /// back to 1.x: quit, install 1.x, and rename the copy to config.json.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - The config file (config.json).
+    ///
+    /// # Returns
+    ///
+    /// Where the copy was written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`V1CopyError::Exists`] if a copy is there already (it is
+    /// kept), or [`V1CopyError::Io`] if it cannot be written.
+    pub fn write_v1_copy(&self, path: &Path) -> Result<PathBuf, V1CopyError> {
+        let copy = path.with_file_name(V1_COPY);
+        let text =
+            serde_json::to_string_pretty(&self.to_v1()).expect("JSON values always serialise");
+        // `create_new` refuses to overwrite, atomically.
+        let written = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy)
+            .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()));
+        match written {
+            Ok(()) => Ok(copy),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                Err(V1CopyError::Exists(copy))
+            }
+            Err(source) => Err(V1CopyError::Io { path: copy, source }),
+        }
     }
 
     /// Write the config to [`Config::path`]; see [`Config::save_to`].
@@ -1445,6 +1573,62 @@ mod tests {
         assert!(cfg.twitch().better_ttv);
         assert_eq!(cfg.jellyfin_servers().len(), 1);
         assert!(!cfg.filter_lists().enabled);
+    }
+
+    #[test]
+    fn the_version_1_layout_is_what_1x_reads() {
+        let (cfg, _) = Config::parse(V1_FILE).expect("valid config");
+
+        let v1 = cfg.to_v1();
+
+        assert!(v1.get("version").is_none());
+        assert!(v1.get("sites").is_none());
+        assert!(v1.get("window").is_none());
+        assert_eq!(v1["window-size"]["width"], 1600.0);
+        assert_eq!(v1["window-maximized"], true);
+        assert_eq!(v1["window-position"]["y"], 20.0);
+        assert_eq!(v1["platform"], "kick");
+        assert_eq!(
+            v1["options"]["hiddenSites"],
+            serde_json::json!(["rumble", "seeburg"])
+        );
+        assert_eq!(v1["kick"]["lastUrl"], "https://kick.com/y");
+        assert_eq!(v1["kick"]["handEdited"], 1);
+        assert_eq!(
+            v1["youtube"]["lastUrl"],
+            "https://www.youtube.com/watch?v=abc"
+        );
+        assert_eq!(v1["youtube"]["adblock"], false);
+        assert_eq!(v1["future"][0], 1);
+    }
+
+    #[test]
+    fn going_to_1x_and_back_loses_nothing() {
+        let (cfg, _) = Config::parse(V1_FILE).expect("valid config");
+
+        let text = serde_json::to_string(&cfg.to_v1()).expect("serialises");
+        let (back, converted) = Config::parse(&text).expect("valid config");
+
+        assert_eq!(converted, Some(1));
+        assert_eq!(
+            serde_json::to_value(&back).expect("serialises"),
+            serde_json::to_value(&cfg).expect("serialises")
+        );
+    }
+
+    #[test]
+    fn the_1x_copy_is_written_once() {
+        let base = temp_base("v1_copy");
+        let path = base.join("config.json");
+
+        let written = Config::default().write_v1_copy(&path).expect("written");
+        let again = Config::default().write_v1_copy(&path);
+
+        assert_eq!(written, base.join(V1_COPY));
+        let text = fs::read_to_string(&written).expect("copy");
+        assert!(text.contains("\"window-size\""));
+        assert!(matches!(again, Err(V1CopyError::Exists(p)) if p == written));
+        fs::remove_dir_all(&base).expect("clean up");
     }
 
     #[test]

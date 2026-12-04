@@ -74,6 +74,10 @@ use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 /// `app::restart`).
 const RESTARTED_FLAG: &str = "--restarted";
 
+/// Command-line flag: write the config in 1.x's layout beside config.json
+/// (see [`write_v1_config`]) and exit.
+const WRITE_V1_FLAG: &str = "--write-v1-config";
+
 /// User-Agent used when `options.overrideUserAgent` is on. Makes Google
 /// treat the window as normal desktop Chrome, which avoids "this browser may
 /// not be secure" on sign-in.
@@ -196,6 +200,10 @@ fn main() {
     // single rename, and does nothing once the new folder exists, so a
     // second launch running this too is harmless.
     let migrations = config::migrate_legacy_dirs();
+    if args.iter().any(|a| a == WRITE_V1_FLAG) {
+        write_v1_config();
+        return;
+    }
     let app_data = config::data_dir();
 
     // ---- 1. Single instance -------------------------------------------------
@@ -251,15 +259,52 @@ fn fatal(err: &anyhow::Error) -> ! {
     // `{:#}` prints the whole chain: "could not create the web view: <cause>".
     let message = format!("{err:#}");
     log::error!(target: "app", "cannot start: {message}");
-    show_error_box(&message);
+    show_message_box(&message, true);
     std::process::exit(1);
 }
 
-/// Show `message` in a native error dialog and wait for the user to close it.
+/// `--write-v1-config`: write the config in 1.x's layout to config.v1.json
+/// beside config.json, for going back to 1.x, and say where (or why not).
+/// Run while the app is closed, so the copy has its last settings.
+fn write_v1_config() {
+    let path = Config::path();
+    let (message, failed) = match Config::load_from(&path).write_v1_copy(&path) {
+        Ok(copy) => (
+            format!(
+                "Wrote {}.\nTo go back to 1.x, install it and rename this file to config.json.",
+                copy.display()
+            ),
+            false,
+        ),
+        Err(err) => (err.to_string(), true),
+    };
+    // Shown in the terminal it was run from, and (Windows) in a dialog, as
+    // the release build has no console.
+    if failed {
+        eprintln!("{message}");
+    } else {
+        println!("{message}");
+    }
+    show_message_box(&message, failed);
+}
+
+/// Show `message` in a native dialog and wait for the user to close it.
+///
+/// # Arguments
+///
+/// * `message` - The text.
+/// * `error` - Show it as an error (`true`) or for information.
 #[cfg(windows)]
-fn show_error_box(message: &str) {
-    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+fn show_message_box(message: &str, error: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
+    };
     use windows::core::HSTRING;
+    let icon = if error {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
     // SAFETY: both `HSTRING`s are valid, NUL-terminated UTF-16 strings that
     // outlive the call, and a missing owner window (`None`) is allowed.
     unsafe {
@@ -267,7 +312,7 @@ fn show_error_box(message: &str) {
             None,
             &HSTRING::from(message),
             &HSTRING::from(window::APP_NAME),
-            MB_OK | MB_ICONERROR,
+            MB_OK | icon,
         );
     }
 }
@@ -275,7 +320,7 @@ fn show_error_box(message: &str) {
 /// Other platforms: started from a terminal or a desktop launcher, the
 /// message is in the log file (see src/logging.rs).
 #[cfg(not(windows))]
-fn show_error_box(_message: &str) {}
+fn show_message_box(_message: &str, _error: bool) {}
 
 /// Forward the callbacks of tray-icon, muda and the
 /// single-instance listener to the event loop, so all handling happens in
