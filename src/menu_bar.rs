@@ -5,17 +5,16 @@
 //!                               ┌──────────────────────────────────────────┐
 //!                               │ Mini player                              │
 //!                               │ Jellyfin servers…                        │
-//!                               │ ImprovedTube…                            │
 //!                               │ SponsorBlock…                            │
 //!                               │──────────────────────────────────────────│
 //!                               │ ✓ Keep playing when switching sites      │
 //!                               │ ✓ Speed controls on videos (at restart)  │
 //!                               │ ✓ Block Twitch ads                       │
 //!                               │ ✓ Block ads with filter lists            │
-//!                               │ ✓ ImprovedTube on YouTube                │
 //!                               │ ✓ SponsorBlock on YouTube                │
 //!                               │   BetterTTV on Twitch                    │
 //!                               │──────────────────────────────────────────│
+//!                               │ YouTube                                ▸ │
 //!                               │ Sites                                  ▸ │
 //!                               │ Restart to apply                         │
 //!                               └──────────────────────────────────────────┘
@@ -23,7 +22,8 @@
 //!
 //! One entry per platform opens that site's home page. "Settings", on the
 //! right, holds the Jellyfin server page, the bundled extensions' settings
-//! windows (usable while that extension is installed), switches, and the
+//! windows (usable while that extension is installed), switches, YouTube's
+//! tweaks (quality, theme and hidden parts; src/youtube_tweaks.rs), and the
 //! sites to show. The
 //! speed controls and the sites apply at the next start, hence "Restart to
 //! apply"; the other switches take effect immediately.
@@ -38,6 +38,7 @@
 
 use crate::extensions::Bundled;
 use crate::platform::Platform;
+use crate::youtube_tweaks::{Hide, Quality, Theme, Tweaks};
 use tao::window::Window;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem};
 
@@ -66,6 +67,12 @@ pub enum MenuBarAction {
     MiniPlayer,
     /// A site's checkbox under Settings → Sites now reads `visible`.
     SiteVisible(Platform, bool),
+    /// A checkbox under Settings → YouTube now reads `hidden`.
+    YoutubeHide(Hide, bool),
+    /// A quality was picked under Settings → YouTube → Quality.
+    YoutubeQuality(Quality),
+    /// A theme was picked under Settings → YouTube → Theme.
+    YoutubeTheme(Theme),
     /// Restart the app (to apply the speed controls and Settings → Sites).
     Restart,
 }
@@ -81,6 +88,8 @@ enum Switch {
     BetterTtv,
     /// Whether this site is in the menu bar and the tray.
     Site(Platform),
+    /// Whether this part of YouTube's pages is hidden.
+    YoutubeHide(Hide),
 }
 
 impl Switch {
@@ -94,12 +103,36 @@ impl Switch {
             Switch::Extension(ext) => MenuBarAction::Extension(ext, on),
             Switch::BetterTtv => MenuBarAction::BetterTtv(on),
             Switch::Site(platform) => MenuBarAction::SiteVisible(platform, on),
+            Switch::YoutubeHide(part) => MenuBarAction::YoutubeHide(part, on),
         }
     }
 }
 
 /// A checkbox of the Settings menu, and what it switches.
 type Toggle = (CheckMenuItem, Switch);
+
+/// One of a group of entries of which exactly one is checked (Settings →
+/// YouTube → Quality and Theme).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Quality(Quality),
+    Theme(Theme),
+}
+
+impl Choice {
+    /// True if `self` and `other` belong to the same group.
+    fn same_group(self, other: Choice) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
+    /// The action to report when it is picked.
+    fn action(self) -> MenuBarAction {
+        match self {
+            Choice::Quality(quality) => MenuBarAction::YoutubeQuality(quality),
+            Choice::Theme(theme) => MenuBarAction::YoutubeTheme(theme),
+        }
+    }
+}
 
 /// Which entries the bar offers, and the switches' initial states.
 ///
@@ -111,8 +144,6 @@ pub struct MenuBarOptions<'a> {
     pub keep_playing: bool,
     /// Initial state of "Speed controls on videos".
     pub speed_controller: bool,
-    /// Initial state of "ImprovedTube on YouTube".
-    pub improvedtube: bool,
     /// Initial state of "SponsorBlock on YouTube".
     pub sponsorblock: bool,
     /// Initial state of "BetterTTV on Twitch".
@@ -121,6 +152,8 @@ pub struct MenuBarOptions<'a> {
     pub twitch_adblock: bool,
     /// Initial state of "Block ads with filter lists".
     pub filter_lists: bool,
+    /// Initial state of Settings → YouTube.
+    pub youtube: Tweaks,
     /// The sites to show, in menu order; the others are only listed, unchecked,
     /// under Settings → Sites.
     pub visible_sites: &'a [Platform],
@@ -131,6 +164,8 @@ pub struct MenuBar {
     menu: Menu,
     items: Vec<(MenuId, MenuBarAction)>,
     toggles: Vec<Toggle>,
+    /// Settings → YouTube → Quality and Theme.
+    choices: Vec<(CheckMenuItem, Choice)>,
     /// The bundled extensions' settings entries, usable only while that
     /// extension is installed (see [`MenuBar::set_installed`]).
     extension_pages: Vec<(MenuItem, Bundled)>,
@@ -210,7 +245,6 @@ impl MenuBar {
             ));
             for ext in Bundled::ALL {
                 let on = match ext {
-                    Bundled::ImprovedTube => options.improvedtube,
                     Bundled::SponsorBlock => options.sponsorblock,
                 };
                 let label = format!("{} on YouTube", ext.display_name());
@@ -256,6 +290,12 @@ impl MenuBar {
             let _ = settings.append(item);
         }
         let _ = settings.append(&PredefinedMenuItem::separator());
+        let mut choices = Vec::new();
+        let _ = settings.append(&youtube_submenu(
+            &options.youtube,
+            &mut toggles,
+            &mut choices,
+        ));
         let _ = settings.append(&sites_submenu(options.visible_sites, &mut toggles));
         let restart = MenuItem::new("Restart to apply", true, None);
         items.push((restart.id().clone(), MenuBarAction::Restart));
@@ -269,6 +309,7 @@ impl MenuBar {
             menu,
             items,
             toggles,
+            choices,
             extension_pages,
         }
     }
@@ -277,6 +318,16 @@ impl MenuBar {
     pub fn action_for(&self, event: &MenuEvent) -> Option<MenuBarAction> {
         if let Some((item, switch)) = self.toggles.iter().find(|(item, _)| event.id == *item.id()) {
             return Some(switch.action(item.is_checked()));
+        }
+        if let Some(&(_, picked)) = self.choices.iter().find(|(item, _)| event.id == *item.id()) {
+            // muda flipped only the clicked entry; check it alone in its
+            // group, as a radio button would be.
+            for (item, choice) in &self.choices {
+                if choice.same_group(picked) {
+                    item.set_checked(*choice == picked);
+                }
+            }
+            return Some(picked.action());
         }
         self.items
             .iter()
@@ -324,6 +375,63 @@ impl MenuBar {
             log::warn!(target: "menu", "could not change menu bar visibility: {e}");
         }
     }
+}
+
+/// Settings → YouTube: Quality and Theme (each a group of which one is
+/// checked), then a checkbox per part of the page the tweaks can hide.
+/// Everything applies at once.
+///
+/// # Arguments
+///
+/// * `tweaks` - The settings now.
+/// * `toggles` - Gets the checkboxes.
+/// * `choices` - Gets the Quality and Theme entries.
+///
+/// # Returns
+///
+/// The submenu, to be added to Settings.
+fn youtube_submenu(
+    tweaks: &Tweaks,
+    toggles: &mut Vec<Toggle>,
+    choices: &mut Vec<(CheckMenuItem, Choice)>,
+) -> tray_icon::menu::Submenu {
+    use tray_icon::menu::{PredefinedMenuItem, Submenu};
+
+    // One submenu per group; `group` holds (label, choice, checked).
+    let mut group = |title: &str, entries: Vec<(&str, Choice, bool)>| {
+        let submenu = Submenu::new(title, true);
+        for (label, choice, checked) in entries {
+            let item = CheckMenuItem::new(label, true, checked, None);
+            let _ = submenu.append(&item);
+            choices.push((item, choice));
+        }
+        submenu
+    };
+    let quality = group(
+        "Quality",
+        Quality::ALL
+            .into_iter()
+            .map(|q| (q.label(), Choice::Quality(q), q == tweaks.quality))
+            .collect(),
+    );
+    let theme = group(
+        "Theme",
+        Theme::ALL
+            .into_iter()
+            .map(|t| (t.label(), Choice::Theme(t), t == tweaks.theme))
+            .collect(),
+    );
+
+    let youtube = Submenu::new("YouTube", true);
+    let _ = youtube.append(&quality);
+    let _ = youtube.append(&theme);
+    let _ = youtube.append(&PredefinedMenuItem::separator());
+    for part in Hide::ALL {
+        let item = CheckMenuItem::new(part.label(), true, tweaks.hides(part), None);
+        let _ = youtube.append(&item);
+        toggles.push((item, Switch::YoutubeHide(part)));
+    }
+    youtube
 }
 
 /// Settings → Sites: a checkbox per site (checked = in the menu bar and the
@@ -616,19 +724,28 @@ mod tests {
     const ALL_ON: MenuBarOptions<'static> = MenuBarOptions {
         keep_playing: true,
         speed_controller: true,
-        improvedtube: true,
         sponsorblock: true,
         betterttv: true,
         twitch_adblock: true,
         filter_lists: true,
+        youtube: Tweaks {
+            quality: Quality::Auto,
+            theme: Theme::Youtube,
+            hide_shorts: true,
+            hide_playables: true,
+            hide_ai: true,
+            hide_promotions: true,
+            hide_voice_search: true,
+            hide_end_frame: true,
+        },
         visible_sites: Platform::ALL,
     };
 
-    /// The checkboxes that switch something other than a site.
+    /// The checkboxes of the Settings menu itself (not of a submenu).
     fn other_switches(bar: &MenuBar) -> usize {
         bar.toggles
             .iter()
-            .filter(|(_, switch)| !matches!(switch, Switch::Site(_)))
+            .filter(|(_, switch)| !matches!(switch, Switch::Site(_) | Switch::YoutubeHide(_)))
             .count()
     }
 
@@ -663,7 +780,7 @@ mod tests {
         assert_eq!(pages, expected);
         // Keep playing and the speed controls everywhere; the blockers, the
         // bundled extensions and BetterTTV on Windows.
-        assert_eq!(other_switches(&bar), if cfg!(windows) { 7 } else { 2 });
+        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 2 });
     }
 
     #[test]
@@ -701,7 +818,7 @@ mod tests {
         }
         assert_eq!(
             bar.toggles.len() - other_switches(&bar),
-            Platform::ALL.len()
+            Platform::ALL.len() + Hide::ALL.len()
         );
         assert!(bar.items.iter().any(|(_, a)| *a == MenuBarAction::Restart));
     }
@@ -709,7 +826,6 @@ mod tests {
     #[test]
     fn jellyfin_servers_entry_is_everywhere() {
         let bar = MenuBar::build(MenuBarOptions {
-            improvedtube: false,
             sponsorblock: false,
             betterttv: false,
             twitch_adblock: false,
@@ -740,6 +856,37 @@ mod tests {
                 Some(switch.action(item.is_checked()))
             );
         }
+    }
+
+    #[test]
+    fn youtube_choices_check_one_entry_per_group() {
+        let bar = MenuBar::build(ALL_ON);
+        let id_of = |wanted: Choice| {
+            bar.choices
+                .iter()
+                .find(|(_, choice)| *choice == wanted)
+                .map(|(item, _)| item.id().clone())
+                .expect("every choice has an entry")
+        };
+
+        let picked = bar.action_for(&MenuEvent {
+            id: id_of(Choice::Quality(Quality::Hd1440)),
+        });
+
+        assert_eq!(picked, Some(MenuBarAction::YoutubeQuality(Quality::Hd1440)));
+        let checked: Vec<Choice> = bar
+            .choices
+            .iter()
+            .filter(|(item, _)| item.is_checked())
+            .map(|(_, choice)| *choice)
+            .collect();
+        assert_eq!(
+            checked,
+            [
+                Choice::Quality(Quality::Hd1440),
+                Choice::Theme(Theme::Youtube)
+            ]
+        );
     }
 
     #[test]

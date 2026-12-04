@@ -1,11 +1,12 @@
 //! Browser extensions bundled with the app, run by WebView2 itself.
 //!
-//! Two, both on YouTube (see extensions/README.md):
+//! One, on YouTube (see extensions/README.md): **SponsorBlock**
+//! (`extensions/sponsorblock`), switched with
+//! `"youtube": { "sponsorBlock": true }`.
 //!
-//! * **ImprovedTube** (`extensions/improvedtube`), switched with
-//!   `"youtube": { "improvedTube": true }`.
-//! * **SponsorBlock** (`extensions/sponsorblock`), switched with
-//!   `"youtube": { "sponsorBlock": true }`.
+//! Up to 1.x, ImprovedTube was bundled too. The app's own YouTube tweaks
+//! (src/youtube_tweaks.rs) replaced it, and [`sync`] switches off the copy
+//! an older version installed (see [`RETIRED`]).
 //!
 //! The extensions' own files run unchanged, as in Chrome or Edge: their
 //! content scripts on youtube.com, their background service workers, and
@@ -40,10 +41,15 @@ mod embedded {
 /// Written next to the unpacked files; holds the extension's stamp.
 const STAMP_FILE: &str = ".streamforge_stamp";
 
+/// Names (as the profile reports them) of extensions an older version
+/// bundled: ImprovedTube, "'Improve YouTube!' 🎧 (for YouTube & Videos)".
+/// [`sync`] disables them rather than removing them, as removing one opens
+/// its "uninstalled" page.
+pub const RETIRED: [&str; 1] = ["Improve YouTube"];
+
 /// A browser extension bundled with the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bundled {
-    ImprovedTube,
     SponsorBlock,
 }
 
@@ -62,12 +68,11 @@ pub struct SettingsPage {
 
 impl Bundled {
     /// Every bundled extension, in menu order.
-    pub const ALL: [Bundled; 2] = [Bundled::ImprovedTube, Bundled::SponsorBlock];
+    pub const ALL: [Bundled; 1] = [Bundled::SponsorBlock];
 
     /// Its folder under `extensions/` (and under the unpack root).
     pub fn dir(self) -> &'static str {
         match self {
-            Bundled::ImprovedTube => "improvedtube",
             Bundled::SponsorBlock => "sponsorblock",
         }
     }
@@ -75,22 +80,13 @@ impl Bundled {
     /// Its name in menus and logs.
     pub fn display_name(self) -> &'static str {
         match self {
-            Bundled::ImprovedTube => "ImprovedTube",
             Bundled::SponsorBlock => "SponsorBlock",
         }
     }
 
-    /// Its settings page: ImprovedTube's toolbar popup (a fixed 320 x 584
-    /// panel; its CSS caps `body` at that size even in a tab), or
-    /// SponsorBlock's full options page.
+    /// Its settings page: SponsorBlock's full options page.
     pub fn settings_page(self) -> SettingsPage {
         match self {
-            Bundled::ImprovedTube => SettingsPage {
-                path: "menu/index.html",
-                width: 320.0,
-                height: 584.0,
-                resizable: false,
-            },
             Bundled::SponsorBlock => SettingsPage {
                 path: "options/options.html",
                 width: 1000.0,
@@ -101,13 +97,11 @@ impl Bundled {
     }
 
     /// True if `name`, as the WebView2 profile reports it, is this
-    /// extension's: ImprovedTube's manifest name is "'Improve YouTube!' 🎧
-    /// (for YouTube & Videos)", SponsorBlock's "SponsorBlock for YouTube -
-    /// Skip Sponsorships".
+    /// extension's: SponsorBlock's manifest name is "SponsorBlock for
+    /// YouTube - Skip Sponsorships".
     #[cfg_attr(not(windows), allow(dead_code))]
     fn owns_name(self, name: &str) -> bool {
         match self {
-            Bundled::ImprovedTube => name.contains("Improve YouTube"),
             Bundled::SponsorBlock => name.contains("SponsorBlock"),
         }
     }
@@ -241,8 +235,8 @@ pub fn sync(
     };
 
     let profile_for_add = profile.clone();
-    let handler =
-        ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
+    let handler = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(
+        move |result, list| {
             // `Rc<RefCell<..>>`: shared, mutable state for the completion
             // handlers below, which all run later on this one thread (the
             // single-threaded counterpart of `Arc<Mutex<..>>`).
@@ -258,6 +252,13 @@ pub fn sync(
                 Ok(()) => list,
                 Err(_) => None,
             };
+            if let Some(list) = &list {
+                // SAFETY: as below.
+                for retired in unsafe { find_retired(list) } {
+                    log::info!(target: "extensions", "no longer bundled: switching off the copy installed before");
+                    set_enabled(retired, false, |_| ());
+                }
+            }
             for (ext, folder) in wanted {
                 // SAFETY: called by WebView2 on the UI thread with a live list.
                 let existing = list.as_ref().and_then(|l| unsafe { find(l, ext) });
@@ -275,7 +276,8 @@ pub fn sync(
                 }
             }
             Ok(())
-        }));
+        },
+    ));
     // SAFETY: see above.
     if let Err(e) = unsafe { profile.GetBrowserExtensions(&handler) } {
         log::warn!(target: "extensions", "could not list extensions: {e}");
@@ -356,6 +358,28 @@ unsafe fn find(
     }
 }
 
+/// The installed extensions whose names are in [`RETIRED`].
+#[cfg(windows)]
+unsafe fn find_retired(
+    list: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2BrowserExtensionList,
+) -> Vec<Extension> {
+    let mut count = 0;
+    // SAFETY: the caller guarantees a live list on the UI thread.
+    unsafe {
+        let _ = list.Count(&mut count);
+        (0..count)
+            .filter_map(|i| list.GetValueAtIndex(i).ok())
+            .filter(|found| is_retired(&read_string(|p| found.Name(p))))
+            .collect()
+    }
+}
+
+/// True if `name` is one of the [`RETIRED`] extensions'.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_retired(name: &str) -> bool {
+    RETIRED.iter().any(|retired| name.contains(retired))
+}
+
 /// Install the unpacked folder `dir`, then make sure it is enabled.
 #[cfg(windows)]
 fn add(
@@ -424,7 +448,7 @@ fn set_enabled(ext: Extension, enable: bool, done: impl FnOnce(Option<String>) +
     if enable {
         log::info!(target: "extensions", "enabling {name}");
     } else {
-        log::info!(target: "extensions", "disabling {name} (turned off)");
+        log::info!(target: "extensions", "disabling {name}");
     }
     // As in `add`: whichever of the handler and the error path runs calls
     // `done`.
@@ -501,37 +525,38 @@ mod tests {
         let improvedtube = "'Improve YouTube!' 🎧 (for YouTube & Videos)";
         let sponsorblock = "SponsorBlock for YouTube - Skip Sponsorships";
 
-        assert!(Bundled::ImprovedTube.owns_name(improvedtube));
-        assert!(!Bundled::ImprovedTube.owns_name(sponsorblock));
         assert!(Bundled::SponsorBlock.owns_name(sponsorblock));
         assert!(!Bundled::SponsorBlock.owns_name(improvedtube));
+        assert!(is_retired(improvedtube));
+        assert!(!is_retired(sponsorblock));
     }
 
     #[test]
-    fn each_extension_has_its_own_stamp() {
-        assert_ne!(Bundled::ImprovedTube.stamp(), Bundled::SponsorBlock.stamp());
+    fn retired_extensions_are_no_longer_embedded() {
+        assert!(
+            !embedded::FILES
+                .iter()
+                .any(|(rel, _)| rel.starts_with("improvedtube/"))
+        );
     }
 
     #[test]
     fn unpack_writes_once_per_version() {
         let root = test_root("unpack");
-        let first = unpack(&root, Bundled::ImprovedTube).unwrap();
+        let first = unpack(&root, Bundled::SponsorBlock).unwrap();
         assert!(first.changed);
         let dir = first.dir;
         assert!(dir.join("manifest.json").is_file());
-        assert!(dir.join("js&css/extension/core.js").is_file());
+        assert!(dir.join("options/options.html").is_file());
 
         // A stray file is kept while the stamp matches (no rewrite)...
         fs::write(dir.join("stray.txt"), "x").unwrap();
-        assert!(!unpack(&root, Bundled::ImprovedTube).unwrap().changed);
+        assert!(!unpack(&root, Bundled::SponsorBlock).unwrap().changed);
         assert!(dir.join("stray.txt").exists());
         // ...and cleared when the version changes.
         fs::write(dir.join(STAMP_FILE), "old").unwrap();
-        assert!(unpack(&root, Bundled::ImprovedTube).unwrap().changed);
-        assert!(!dir.join("stray.txt").exists());
-        // The other extension is unpacked beside it, untouched by it.
         assert!(unpack(&root, Bundled::SponsorBlock).unwrap().changed);
-        assert!(!unpack(&root, Bundled::ImprovedTube).unwrap().changed);
+        assert!(!dir.join("stray.txt").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -540,12 +565,12 @@ mod tests {
         // Arrange: an unpack that stopped before writing its stamp (the app
         // was closed or the disk filled), leaving a partial folder.
         let root = test_root("interrupted");
-        let dir = root.join(Bundled::ImprovedTube.dir());
+        let dir = root.join(Bundled::SponsorBlock.dir());
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("manifest.json"), "{ truncated").unwrap();
 
         // Act
-        let unpacked = unpack(&root, Bundled::ImprovedTube).unwrap();
+        let unpacked = unpack(&root, Bundled::SponsorBlock).unwrap();
 
         // Assert: rewritten whole, and stamped so the next start skips it.
         assert!(unpacked.changed);
@@ -553,9 +578,9 @@ mod tests {
         assert!(serde_json::from_slice::<serde_json::Value>(&manifest).is_ok());
         assert_eq!(
             fs::read_to_string(dir.join(STAMP_FILE)).unwrap(),
-            Bundled::ImprovedTube.stamp()
+            Bundled::SponsorBlock.stamp()
         );
-        assert!(!unpack(&root, Bundled::ImprovedTube).unwrap().changed);
+        assert!(!unpack(&root, Bundled::SponsorBlock).unwrap().changed);
         fs::remove_dir_all(&root).unwrap();
     }
 

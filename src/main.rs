@@ -51,7 +51,7 @@ mod window;
 // Importing its modules here makes them reachable as `crate::config` etc.
 // from every module of the app, as if they were declared here.
 use streamforge::{
-    betterttv, config, extensions, http, jellyfin, platform, random, twitch_adblock,
+    betterttv, config, extensions, http, jellyfin, platform, random, twitch_adblock, youtube_tweaks,
 };
 // Only the WebView2 code (app.rs) uses the filter lists.
 #[cfg(windows)]

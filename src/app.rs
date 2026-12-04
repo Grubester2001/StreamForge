@@ -21,7 +21,7 @@ use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, 
 use crate::{
     RESTARTED_FLAG, SiteViewSpec, UserEvent, betterttv, build_webview, config,
     create_webview_with_retry, extensions, forward_os_events, jellyfin, mini_player, open_settings,
-    platform_for_url, twitch_adblock, url_from_args, window,
+    platform_for_url, twitch_adblock, url_from_args, window, youtube_tweaks,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -128,11 +128,11 @@ impl App {
             MenuBarOptions {
                 keep_playing: cfg.options().keep_playing_across_sites,
                 speed_controller: cfg.options().speed_controller,
-                improvedtube: cfg.youtube().improved_tube,
                 sponsorblock: cfg.youtube().sponsor_block,
                 betterttv: cfg.twitch().better_ttv,
                 twitch_adblock: cfg.twitch().adblock.enabled,
                 filter_lists: cfg.filter_lists().enabled,
+                youtube: cfg.youtube().tweaks,
                 visible_sites: &sites,
             },
         );
@@ -712,6 +712,36 @@ impl App {
                 self.set_site_visible(platform, visible);
             }
             MenuBarAction::Restart => self.restart_app(control_flow),
+            MenuBarAction::YoutubeHide(part, hidden) => {
+                let mut tweaks = self.cfg.youtube().tweaks;
+                tweaks.set_hidden(part, hidden);
+                self.set_youtube_tweaks(tweaks);
+            }
+            MenuBarAction::YoutubeQuality(quality) => {
+                let tweaks = youtube_tweaks::Tweaks {
+                    quality,
+                    ..self.cfg.youtube().tweaks
+                };
+                self.set_youtube_tweaks(tweaks);
+            }
+            MenuBarAction::YoutubeTheme(theme) => {
+                let tweaks = youtube_tweaks::Tweaks {
+                    theme,
+                    ..self.cfg.youtube().tweaks
+                };
+                self.set_youtube_tweaks(tweaks);
+            }
+        }
+    }
+
+    /// Settings → YouTube: save the tweaks and hand them to the open pages,
+    /// which apply them at once (pages loaded later get them too).
+    fn set_youtube_tweaks(&mut self, tweaks: youtube_tweaks::Tweaks) {
+        self.cfg.set_youtube_tweaks(tweaks);
+        self.saver.request_save();
+        let js = youtube_tweaks::apply_js(&tweaks);
+        for view in self.views() {
+            run_script(&view.webview, &js);
         }
     }
 

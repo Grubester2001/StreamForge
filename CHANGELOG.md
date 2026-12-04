@@ -20,6 +20,11 @@ All notable changes to this project are documented here. The format follows
   their own default: the volume and mute state are saved when they change
   and given to each newly loaded video. The other sites already remember
   the volume and are left alone.
+- **YouTube tweaks** (**Settings → YouTube**), on Windows and Linux: the
+  video quality to play at, YouTube's dark theme or a black one, and
+  switches that hide Shorts, Playables, the AI summary and "Ask YouTube",
+  promotions, the voice search button and the video's last frame. Changes
+  apply to open pages at once. Promotions are hidden by default.
 
 ### Changed
 
@@ -34,6 +39,15 @@ All notable changes to this project are documented here. The format follows
 - **Sites are data**: src/platform/sites.toml lists every site's name, home
   page, domains and scripts, and the build turns it into the site table, so
   adding a site takes an entry there and its bridge script.
+
+### Removed
+
+- **ImprovedTube** is no longer bundled: the YouTube tweaks do what the app
+  used it for, also on Linux, where WebKitGTK runs no extensions. The copy
+  an older version installed is switched off on the first start (its
+  settings stay in the profile, unused), and `youtube.improvedTube` leaves
+  config.json. Set the quality, theme and hidden parts again under
+  **Settings → YouTube**.
 
 ## [1.10.0] - 2026-12-04
 

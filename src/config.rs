@@ -16,7 +16,7 @@
 //!   "options": { "tray": true, ... },
 //!   "shortcuts": { "mediaKeys": true },
 //!   "sites": { "kick": { "lastUrl": "...", "hidden": false }, ... },
-//!   "youtube": { "adblock": true, "improvedTube": true, "sponsorBlock": true },
+//!   "youtube": { "adblock": true, "sponsorBlock": true, "quality": "auto", ... },
 //!   "twitch": { "adblock": { "enabled": true, ... }, "betterTtv": false },
 //!   "jellyfin": { "servers": ["http://192.168.1.20:8096"] },
 //!   "filterLists": { "enabled": true, "lists": ["https://easylist.to/..."] }
@@ -309,15 +309,17 @@ pub struct YouTubeConfig {
     /// loading, try setting this to `false`.
     pub adblock: bool,
 
-    /// Run the bundled ImprovedTube browser extension on YouTube (see
-    /// src/extensions.rs). Its own settings are changed in its settings
-    /// window (menu bar → Settings → ImprovedTube…), not here.
-    pub improved_tube: bool,
-
     /// Run the bundled SponsorBlock browser extension on YouTube, which skips
     /// sponsor segments (see src/extensions.rs). Its own settings are changed
     /// in its settings window (menu bar → Settings → SponsorBlock…).
     pub sponsor_block: bool,
+
+    /// Quality, theme and hidden parts (src/youtube_tweaks.rs), written
+    /// beside the other keys (`"quality"`, `"theme"`, `"hideShorts"`,
+    /// ...). `flatten` reads them from this same object; it must come before
+    /// `extra`, which takes what is left.
+    #[serde(flatten)]
+    pub tweaks: crate::youtube_tweaks::Tweaks,
 
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -327,8 +329,8 @@ impl Default for YouTubeConfig {
     fn default() -> Self {
         Self {
             adblock: true,
-            improved_tube: true,
             sponsor_block: true,
+            tweaks: crate::youtube_tweaks::Tweaks::default(),
             extra: Map::new(),
         }
     }
@@ -445,6 +447,8 @@ fn migrate_dir(base: &Path) -> Option<io::Result<PathBuf>> {
 /// * `window-size`, `window-position` and `window-maximized` move into
 ///   `window` as `size`, `position` and `maximized`.
 /// * `platform` becomes `site`.
+/// * `youtube.improvedTube` goes: the bundled ImprovedTube was replaced by
+///   the app's own YouTube tweaks.
 /// * Each site section's `lastUrl` and `options.hiddenSites` move into
 ///   `sites.<id>` as `lastUrl` and `hidden`. The sections that held only
 ///   that (`kick`, `rumble`, ...) go, any other keys in them moving along;
@@ -491,6 +495,7 @@ fn migrate_v1(root: &mut Map<String, Value>) {
             let Some(Value::Object(section)) = root.get_mut(id) else {
                 continue;
             };
+            section.remove("improvedTube");
             if let Some(url) = section.remove("lastUrl") {
                 sites
                     .entry(id.to_owned())
@@ -876,6 +881,15 @@ impl Config {
         self.options.keep_playing_across_sites = on;
     }
 
+    /// Change YouTube's tweaks (menu bar → Settings → YouTube).
+    ///
+    /// # Arguments
+    ///
+    /// * `tweaks` - The new settings.
+    pub fn set_youtube_tweaks(&mut self, tweaks: crate::youtube_tweaks::Tweaks) {
+        self.youtube.tweaks = tweaks;
+    }
+
     /// Switch a bundled browser extension on or off (menu bar).
     ///
     /// # Arguments
@@ -884,7 +898,6 @@ impl Config {
     /// * `on` - The new state.
     pub fn set_extension(&mut self, ext: Bundled, on: bool) {
         match ext {
-            Bundled::ImprovedTube => self.youtube.improved_tube = on,
             Bundled::SponsorBlock => self.youtube.sponsor_block = on,
         }
     }
@@ -896,7 +909,6 @@ impl Config {
     /// * `ext` - Which extension.
     pub fn extension(&self, ext: Bundled) -> bool {
         match ext {
-            Bundled::ImprovedTube => self.youtube.improved_tube,
             Bundled::SponsorBlock => self.youtube.sponsor_block,
         }
     }
@@ -1068,7 +1080,10 @@ mod tests {
         assert_eq!(json["options"]["closeToTray"], false);
         assert_eq!(json["shortcuts"]["mediaKeys"], true);
         assert_eq!(json["youtube"]["adblock"], true);
-        assert_eq!(json["youtube"]["improvedTube"], true);
+        assert_eq!(json["youtube"]["sponsorBlock"], true);
+        assert_eq!(json["youtube"]["quality"], "auto");
+        assert_eq!(json["youtube"]["hidePromotions"], true);
+        assert!(json["youtube"].get("tweaks").is_none());
         assert_eq!(json["twitch"]["adblock"]["enabled"], true);
         assert_eq!(json["twitch"]["adblock"]["backupPlayerTypes"][0], "embed");
         assert_eq!(json["filterLists"]["enabled"], true);
@@ -1103,6 +1118,23 @@ mod tests {
         assert_eq!(back["options"]["future"][0], 1);
         assert_eq!(back["twitch"]["x"], 1);
         assert_eq!(back["youtube"]["y"], 2);
+    }
+
+    #[test]
+    fn youtube_tweaks_sit_beside_the_other_keys_once() {
+        let src = r#"{ "youtube": { "quality": "hd1440", "hideShorts": true, "y": 2 } }"#;
+
+        let cfg: Config = serde_json::from_str(src).expect("valid config");
+        let text = serde_json::to_string(&cfg).expect("serialises");
+
+        assert_eq!(
+            cfg.youtube().tweaks.quality,
+            crate::youtube_tweaks::Quality::Hd1440
+        );
+        assert!(cfg.youtube().tweaks.hide_shorts);
+        assert!(!cfg.youtube().extra.contains_key("quality"));
+        assert_eq!(text.matches(r#""quality":"hd1440""#).count(), 1);
+        assert_eq!(text.matches(r#""y":2"#).count(), 1);
     }
 
     #[test]
@@ -1356,7 +1388,7 @@ mod tests {
         "window-position": { "x": 10.0, "y": 20.0 },
         "platform": "kick",
         "options": { "tray": false, "hiddenSites": ["Rumble", "seeburg"], "zoomFactor": 1.5 },
-        "youtube": { "lastUrl": "https://www.youtube.com/watch?v=abc", "adblock": false },
+        "youtube": { "lastUrl": "https://www.youtube.com/watch?v=abc", "adblock": false, "improvedTube": true },
         "twitch": { "lastUrl": "https://www.twitch.tv/x", "betterTtv": true },
         "kick": { "lastUrl": "https://kick.com/y", "handEdited": 1 },
         "pluto": { "lastUrl": "" },
@@ -1422,6 +1454,7 @@ mod tests {
         }
         assert!(json["options"].get("hiddenSites").is_none());
         assert!(json["youtube"].get("lastUrl").is_none());
+        assert!(json["youtube"].get("improvedTube").is_none());
         assert!(json["jellyfin"].get("lastUrl").is_none());
     }
 

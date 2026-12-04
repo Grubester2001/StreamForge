@@ -44,13 +44,6 @@ The filter lists themselves (EasyList, EasyPrivacy, uBlock Origin's lists)
 are not part of StreamForge. The app downloads them from their publishers
 when it runs, and they remain under their own licenses.
 
-## ImprovedTube
-
-`extensions/improvedtube/` holds unmodified files of ImprovedTube from
-<https://github.com/code-charity/youtube>. Its license is in
-`extensions/improvedtube/LICENSE`, which is embedded in the app and unpacked
-next to the extension files. Contributions to it are under GNU AGPL-3.0.
-
 ## SponsorBlock
 
 `extensions/sponsorblock/` holds the unmodified files of SponsorBlock

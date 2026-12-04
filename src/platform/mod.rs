@@ -98,6 +98,8 @@ impl Setting {
 enum Builtin {
     /// The Twitch ad blocker's page side, with the configured options.
     TwitchAdblock,
+    /// YouTube's tweaks, with the configured settings.
+    YoutubeTweaks,
 }
 
 impl Builtin {
@@ -105,6 +107,7 @@ impl Builtin {
     fn source(self, cfg: &Config) -> String {
         match self {
             Builtin::TwitchAdblock => crate::twitch_adblock::page_script(&cfg.twitch().adblock),
+            Builtin::YoutubeTweaks => crate::youtube_tweaks::page_script(&cfg.youtube().tweaks),
         }
     }
 }
@@ -435,8 +438,8 @@ mod tests {
         let on_scripts = Platform::Youtube.init_scripts(&Config::default());
         let off_scripts = Platform::Youtube.init_scripts(&off);
 
-        assert_eq!((on_scripts.len(), off_scripts.len()), (2, 1));
-        assert_eq!(on_scripts[1], off_scripts[0]);
+        assert_eq!((on_scripts.len(), off_scripts.len()), (3, 2));
+        assert_eq!(on_scripts[2], off_scripts[1]);
     }
 
     #[test]

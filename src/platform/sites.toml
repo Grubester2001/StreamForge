@@ -40,6 +40,8 @@ sign_in = ["youtu.be", "google.*"]
 scripts = [
     # Ad pruning first, so it is in place before YouTube parses player data.
     { file = "youtube/adblock.js", when = "youtube-adblock" },
+    # Quality, theme and hidden parts (src/youtube_tweaks.rs).
+    { builtin = "youtube-tweaks" },
     "youtube/bridge.js",
 ]
 

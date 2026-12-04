@@ -18,14 +18,14 @@ pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
 menu bar, Jellyfin and the media keys (through MPRIS, which needs a D-Bus
-session bus, as every desktop session has) but without the browser extensions
-(ImprovedTube, SponsorBlock, BetterTTV), Twitch ad blocking, filter
+session bus, as every desktop session has) and YouTube's tweaks, but without the
+browser extensions (SponsorBlock, BetterTTV), Twitch ad blocking, filter
 lists or saving the zoom level, which use WebView2. Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
 `libayatana-appindicator3-dev` and `libxdo-dev`.
 
 The finished program is `target\release\streamforge.exe` (about 10 MB,
-with the bundled ImprovedTube and SponsorBlock extensions inside).
+with the bundled SponsorBlock extension inside).
 
 **Installing.** Each GitHub release has:
 
@@ -104,12 +104,15 @@ downloads the pinned linuxdeploy tools it uses.
   EasyPrivacy, uBlock filters and uBlock privacy) block ad and tracker
   requests and hide ad elements on every site, with Brave's ad-block
   engine. See [Filter lists](#filter-lists) below.
-- **ImprovedTube** (on by default): the
-  [ImprovedTube](https://github.com/code-charity/youtube) browser extension
-  runs on YouTube, unmodified, as it does in Chrome or Edge. Its buttons
-  appear under the player, and **Settings → ImprovedTube…** opens its
-  settings (themes, player, shortcuts, playlist, channel, blocklist, ...).
-  See [ImprovedTube](#improvedtube) below.
+- **YouTube tweaks** (**Settings → YouTube**, applied at once, also on
+  Linux): the video quality to play at (the best the video has, up to the
+  one picked), YouTube's own dark theme or a black one, and switches that
+  hide Shorts, Playables, the AI summary and "Ask YouTube", promotions
+  (sponsored videos, banners, "Includes paid promotion", "View products",
+  the merch shelf, Premium pop-ups), the voice search button, and the
+  video's last frame when it ends. Promotions are hidden by default. They
+  replaced the bundled ImprovedTube extension in 2.0.0; see
+  [YouTube tweaks](#youtube-tweaks) below.
 - **SponsorBlock** (on by default): the
   [SponsorBlock](https://sponsor.ajay.app/) extension skips sponsor
   segments, intros and other parts of YouTube videos that its users have
@@ -185,8 +188,15 @@ changes are overwritten when the app saves on exit.
   },
   "youtube": {
     "adblock": true,                 // strip ads from YouTube's player data
-    "improvedTube": true,            // run the bundled ImprovedTube extension
-    "sponsorBlock": true             // run the bundled SponsorBlock extension
+    "sponsorBlock": true,            // run the bundled SponsorBlock extension
+    "quality": "auto",               // or "hd2160", "hd1440", "hd1080", "hd720", "large" (480p)
+    "theme": "youtube",              // or "dark", "black"
+    "hideShorts": false,             // the switches under Settings → YouTube
+    "hidePlayables": false,
+    "hideAi": false,
+    "hidePromotions": true,
+    "hideVoiceSearch": false,
+    "hideEndFrame": false
   },
   "twitch": {
     "adblock": {
@@ -319,37 +329,30 @@ engine (the one inside the Brave browser).
 | [src/blocklist/webview.rs](src/blocklist/webview.rs) | WebView2 request interception and the hiding script for new pages |
 | [src/blocklist/hiding.js](src/blocklist/hiding.js) | adds the hiding CSS for the site it runs on |
 
-## ImprovedTube
+## YouTube tweaks
 
-The extension's files live in [extensions/improvedtube](extensions/improvedtube)
-and are compiled into the `.exe` (see [build.rs](build.rs)). On first run,
-and whenever those files change, the app unpacks them to
-`%LOCALAPPDATA%\streamforge\extensions\improvedtube` and installs them
-into WebView2 ([src/extensions.rs](src/extensions.rs)). The extension runs
-exactly as in a browser: its content scripts on youtube.com, its background
-service worker, and its settings page, which opens in a small window from
-the menu bar. Changes made there apply to the YouTube page immediately.
+A page script, [src/platform/youtube/tweaks.js](src/platform/youtube/tweaks.js),
+written into every YouTube page with the settings from `config.json`
+([src/youtube_tweaks.rs](src/youtube_tweaks.rs)). Changing a setting under
+**Settings → YouTube** saves it and hands it to the open pages at once.
 
-- **Turning it off**: **Settings → ImprovedTube on YouTube** (or
-  `"improvedTube": false`). The open YouTube pages reload without it. The
-  extension is *disabled*, not removed, so its settings come back when you
-  turn it on again.
-- **Updating it**: download the repository again and replace the files in
-  `extensions/improvedtube` (see [extensions/README.md](extensions/README.md)),
-  then rebuild. The app reinstalls it on the next start and keeps its
-  settings.
-- **Not available in WebView2**: the toolbar button and its right-click
-  menu (there is no toolbar; Settings → ImprovedTube… replaces it), the side
-  panel, and **exporting settings to a file** (WebView2 has no `downloads`
-  API). Everything that runs on the YouTube page works.
-- **License**: ImprovedTube's own license applies to the files in
-  `extensions/improvedtube` (see its `LICENSE`; contributions are under GNU
-  AGPL-3.0). Keep that in mind if you distribute the app.
+- **Quality**: when a video loads, the player is set to the best quality the
+  video has, up to the one picked. "Auto" leaves it to YouTube.
+- **Theme**: Dark and Black switch YouTube to its own dark theme, for this
+  page and (through YouTube's appearance setting) the next ones; Black also
+  turns its greys black. "YouTube's own" leaves YouTube as you set it there.
+- **Hiding**: each switch hides its part of the pages with CSS. YouTube
+  changes its pages now and then; when a part comes back, its selector in
+  tweaks.js needs updating.
+
+Up to 1.x the app bundled the ImprovedTube extension for this. 2.0.0 does
+the few things it was used for itself, the same on Windows and Linux, and
+switches off the copy an older version installed (its settings are kept in
+the WebView2 profile, unused).
 
 ## SponsorBlock and BetterTTV
 
-**SponsorBlock** is bundled like ImprovedTube: its unmodified release
-files live in [extensions/sponsorblock](extensions/sponsorblock), are
+**SponsorBlock** is bundled: its unmodified release files live in [extensions/sponsorblock](extensions/sponsorblock), are
 compiled into the `.exe`, and are installed into WebView2 on first run.
 **Settings → SponsorBlock on YouTube** switches it (`"sponsorBlock"`), and
 **Settings → SponsorBlock…** opens its options page in a window. Each
@@ -463,12 +466,13 @@ config code never need to know which site is open.
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
 | [src/views.rs](src/views.rs) | the site views: which one is shown, kept playing or closed |
 | [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: one entry per site, and Settings on the right |
-| [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled extensions (ImprovedTube, SponsorBlock) |
+| [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled extension (SponsorBlock) |
+| [src/youtube_tweaks.rs](src/youtube_tweaks.rs), [src/platform/youtube/tweaks.js](src/platform/youtube/tweaks.js) | YouTube's quality, theme and hidden parts |
 | [src/betterttv.rs](src/betterttv.rs) | downloads BetterTTV and serves its files to Twitch |
 | [src/twitch_adblock/](src/twitch_adblock) | Twitch ad blocking (see [above](#twitch-ad-blocking)) |
 | [src/blocklist/](src/blocklist) | filter-list ad blocking on every site (see [above](#filter-lists)) |
 | [src/http.rs](src/http.rs) | the HTTP client both ad blockers use, behind a trait for tests |
-| [extensions/improvedtube/](extensions/improvedtube), [extensions/sponsorblock/](extensions/sponsorblock) | the extensions' files, unmodified |
+| [extensions/sponsorblock/](extensions/sponsorblock) | the extension's files, unmodified |
 | [src/tray.rs](src/tray.rs), [src/media_keys.rs](src/media_keys.rs), [src/instance.rs](src/instance.rs) | tray, media keys, single instance |
 
 To add another site, write its `bridge.js` and add an entry to
@@ -508,11 +512,7 @@ The app's own code is licensed under either of
 
 at your option.
 
-The bundled extension in `extensions/improvedtube` keeps its own license
-(see [ImprovedTube](#improvedtube) above), and that license applies to those
-files inside the built `.exe` too: unmodified copies may be shared, but
-modified or commercial use of them needs the authors' permission. The
-bundled SponsorBlock in `extensions/sponsorblock` is under GPL-3.0 (its
+The bundled SponsorBlock in `extensions/sponsorblock` is under GPL-3.0 (its
 `LICENSE` is next to it, and its source is at
 <https://github.com/ajayyy/SponsorBlock>). BetterTTV is not part of the app:
 it is downloaded from its publisher when switched on. The Twitch

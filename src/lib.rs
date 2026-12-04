@@ -16,6 +16,7 @@
 //! | [`platform`]        | Which sites exist and what differs between them    |
 //! | [`random`]          | Random identifiers                                 |
 //! | [`twitch_adblock`]  | Twitch ad blocking (a port of `vaft`)              |
+//! | [`youtube_tweaks`]  | YouTube's quality, theme and hidden parts          |
 
 pub mod betterttv;
 pub mod blocklist;
@@ -26,3 +27,4 @@ pub mod jellyfin;
 pub mod platform;
 pub mod random;
 pub mod twitch_adblock;
+pub mod youtube_tweaks;
