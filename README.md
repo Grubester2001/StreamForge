@@ -112,8 +112,9 @@ downloads the pinned linuxdeploy tools it uses.
   one picked), YouTube's own dark theme or a black one, and switches that
   hide Shorts, Playables, the AI summary and "Ask YouTube", promotions
   (sponsored videos, banners, "Includes paid promotion", "View products",
-  the merch shelf, Premium pop-ups), the voice search button, and the
-  video's last frame when it ends. Promotions are hidden by default. They
+  the merch shelf, Premium pop-ups), the voice search button, ambient mode
+  (the glow around the player in the dark theme), and the video's last
+  frame when it ends. Promotions are hidden by default. They
   replaced the bundled ImprovedTube extension in 2.0.0; see
   [YouTube tweaks](#youtube-tweaks) below.
 - **SponsorBlock** (on by default): the
@@ -199,6 +200,7 @@ changes are overwritten when the app saves on exit.
     "hideAi": false,
     "hidePromotions": true,
     "hideVoiceSearch": false,
+    "hideAmbient": false,
     "hideEndFrame": false
   },
   "twitch": {

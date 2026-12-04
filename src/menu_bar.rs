@@ -740,6 +740,7 @@ mod tests {
             hide_ai: true,
             hide_promotions: true,
             hide_voice_search: true,
+            hide_ambient: true,
             hide_end_frame: true,
         },
         visible_sites: Platform::ALL,

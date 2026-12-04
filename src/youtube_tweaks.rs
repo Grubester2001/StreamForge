@@ -1,6 +1,6 @@
 //! YouTube's tweaks: the preferred video quality, a dark or black theme, and
 //! hiding parts of the page (Shorts, Playables, the AI features, promotions,
-//! the voice search button, the video's last frame).
+//! the voice search button, ambient mode, the video's last frame).
 //!
 //! They replaced the bundled ImprovedTube extension in 2.0.0: a page script
 //! (src/platform/youtube/tweaks.js) does the few things the app used it
@@ -97,18 +97,22 @@ pub enum Hide {
     Promotions,
     /// The microphone button beside the search box.
     VoiceSearch,
+    /// Ambient mode: the glow of the video's colours around the player in
+    /// the dark theme.
+    Ambient,
     /// The last frame left behind the end screen when a video ends.
     EndFrame,
 }
 
 impl Hide {
     /// Every part, in menu order.
-    pub const ALL: [Hide; 6] = [
+    pub const ALL: [Hide; 7] = [
         Hide::Shorts,
         Hide::Playables,
         Hide::Ai,
         Hide::Promotions,
         Hide::VoiceSearch,
+        Hide::Ambient,
         Hide::EndFrame,
     ];
 
@@ -120,6 +124,7 @@ impl Hide {
             Hide::Ai => "Hide AI (summary, Ask YouTube)",
             Hide::Promotions => "Hide promotions",
             Hide::VoiceSearch => "Hide voice search",
+            Hide::Ambient => "Hide ambient mode",
             Hide::EndFrame => "Hide the last frame",
         }
     }
@@ -136,6 +141,7 @@ pub struct Tweaks {
     pub hide_ai: bool,
     pub hide_promotions: bool,
     pub hide_voice_search: bool,
+    pub hide_ambient: bool,
     pub hide_end_frame: bool,
 }
 
@@ -150,6 +156,7 @@ impl Default for Tweaks {
             hide_ai: false,
             hide_promotions: true,
             hide_voice_search: false,
+            hide_ambient: false,
             hide_end_frame: false,
         }
     }
@@ -184,6 +191,7 @@ impl Tweaks {
             Hide::Ai => &self.hide_ai,
             Hide::Promotions => &self.hide_promotions,
             Hide::VoiceSearch => &self.hide_voice_search,
+            Hide::Ambient => &self.hide_ambient,
             Hide::EndFrame => &self.hide_end_frame,
         }
     }
@@ -195,6 +203,7 @@ impl Tweaks {
             Hide::Ai => &mut self.hide_ai,
             Hide::Promotions => &mut self.hide_promotions,
             Hide::VoiceSearch => &mut self.hide_voice_search,
+            Hide::Ambient => &mut self.hide_ambient,
             Hide::EndFrame => &mut self.hide_end_frame,
         }
     }

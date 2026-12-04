@@ -23,7 +23,8 @@ All notable changes to this project are documented here. The format follows
 - **YouTube tweaks** (**Settings → YouTube**), on Windows and Linux: the
   video quality to play at, YouTube's dark theme or a black one, and
   switches that hide Shorts, Playables, the AI summary and "Ask YouTube",
-  promotions, the voice search button and the video's last frame. Changes
+  promotions, the voice search button, ambient mode and the video's last
+  frame. Changes
   apply to open pages at once. Promotions are hidden by default.
 - **Filter lists on Linux**: the lists are converted into WebKitGTK's
   content-blocker rules and compiled into a content filter, which blocks ad

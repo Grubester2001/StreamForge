@@ -3,8 +3,9 @@
 //
 // YouTube's tweaks (src/youtube_tweaks.rs): the preferred video quality, a
 // dark or black theme, and hiding Shorts, Playables, the AI features,
-// promotions, the voice search button and the video's last frame. The same
-// on every system, as it is a page script rather than a browser extension.
+// promotions, the voice search button, ambient mode and the video's last
+// frame. The same on every system, as it is a page script rather than a
+// browser extension.
 //
 // Rust writes the settings into `settings` below (from config.json, stamped with
 // the app's start time). Rust → page: window.__appYoutubeTweaks.apply(s)
@@ -61,6 +62,9 @@
       'yt-mealbar-promo-renderer',
     ],
     hideVoiceSearch: ['#voice-search-button'],
+    // Ambient mode: the canvases that paint the video's colours around the
+    // player, and their containers (the default and theater layouts).
+    hideAmbient: ['#cinematics', '#cinematics-container', '#cinematics-full-bleed-container'],
   };
 
   // After the video ends, YouTube leaves its last frame behind the end
