@@ -12,6 +12,10 @@ All notable changes to this project are documented here. The format follows
   When the time is up, every site is paused, including one kept playing in
   the background, and the timer shows Off again. Choosing a length again
   restarts it.
+- **Mini player** (tray, or **Settings → Mini player**): a small
+  always-on-top window in the bottom-right corner of the screen that shows
+  only the playing video. Unchecking it in the tray puts the window back as
+  it was.
 - **Volume remembered on Kick and Pluto TV**, which start every video at
   their own default: the volume and mute state are saved when they change
   and given to each newly loaded video. The other sites already remember

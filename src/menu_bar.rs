@@ -3,6 +3,7 @@
 //! ```text
 //! YouTube  Twitch  Kick  Rumble  Pluto TV  Jellyfin       Settings ▾
 //!                               ┌──────────────────────────────────────────┐
+//!                               │ Mini player                              │
 //!                               │ Jellyfin servers…                        │
 //!                               │ ImprovedTube…                            │
 //!                               │ SponsorBlock…                            │
@@ -60,6 +61,9 @@ pub enum MenuBarAction {
     SpeedController(bool),
     /// Open the page for changing the Jellyfin server addresses.
     JellyfinServers,
+    /// Switch to the mini player (the tray switches it back; the bar is
+    /// hidden meanwhile).
+    MiniPlayer,
     /// A site's checkbox under Settings → Sites now reads `visible`.
     SiteVisible(Platform, bool),
     /// Restart the app (to apply the speed controls and Settings → Sites).
@@ -222,6 +226,9 @@ impl MenuBar {
         }
 
         let settings = Submenu::new("Settings", true);
+        let mini = MenuItem::new("Mini player", true, None);
+        items.push((mini.id().clone(), MenuBarAction::MiniPlayer));
+        let _ = settings.append(&mini);
         // The "…" says it opens a page or window.
         let jellyfin = MenuItem::new("Jellyfin servers…", true, None);
         items.push((jellyfin.id().clone(), MenuBarAction::JellyfinServers));

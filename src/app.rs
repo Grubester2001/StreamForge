@@ -20,7 +20,7 @@ use crate::tray::{Tray, TrayAction};
 use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, plan_open};
 use crate::{
     RESTARTED_FLAG, SiteViewSpec, UserEvent, betterttv, build_webview, config,
-    create_webview_with_retry, extensions, forward_os_events, jellyfin, open_settings,
+    create_webview_with_retry, extensions, forward_os_events, jellyfin, mini_player, open_settings,
     platform_for_url, twitch_adblock, url_from_args, window,
 };
 use anyhow::Context;
@@ -80,6 +80,8 @@ pub struct App {
     betterttv_loading: bool,
     /// Tray → Sleep timer: when to pause every site.
     sleep: SleepTimer,
+    /// The mini player is on; holds the window geometry to restore.
+    mini: Option<mini_player::Restore>,
     /// Set when the user really wants to quit (tray "Quit"), so the close
     /// handler does not just hide the window.
     quitting: bool,
@@ -240,6 +242,7 @@ impl App {
             betterttv: None,
             betterttv_loading,
             sleep: SleepTimer::default(),
+            mini: None,
             quitting: false,
         })
     }
@@ -293,7 +296,9 @@ impl App {
                     self.exit(control_flow);
                 }
             }
-            WindowEvent::Moved(_) => self.saver.on_moved(&self.window),
+            // The mini player's size and place are not the window's own:
+            // they are never saved.
+            WindowEvent::Moved(_) if self.mini.is_none() => self.saver.on_moved(&self.window),
             // `_size` is only read on Windows; the underscore keeps Linux
             // builds free of an "unused" warning.
             WindowEvent::Resized(_size) => {
@@ -301,7 +306,7 @@ impl App {
                 for view in self.views() {
                     crate::fill_window(&view.webview, *_size);
                 }
-                if self.saver.on_resized(&self.window, &mut self.cfg) {
+                if self.mini.is_none() && self.saver.on_resized(&self.window, &mut self.cfg) {
                     self.save_now();
                 }
             }
@@ -401,6 +406,15 @@ impl App {
         // A fresh Twitch page: BetterTTV (when on) starts in it.
         let twitch_ready = platform == Platform::Twitch && matches!(msg, BridgeMessage::Ready);
         let on_screen = view == self.active.id;
+        // A new page or video on screen: the mini view must follow it.
+        let refresh_mini = on_screen
+            && self.mini.is_some()
+            && matches!(
+                msg,
+                BridgeMessage::Ready
+                    | BridgeMessage::MediaChanged { .. }
+                    | BridgeMessage::PlayState { .. }
+            );
         // Fields borrowed one by one (not through a `&mut self` method), so
         // the view and the config can be changed at the same time.
         let site = if on_screen {
@@ -437,7 +451,15 @@ impl App {
             );
         }
         self.show_now_playing();
-        if on_screen && let Some(on) = fullscreen {
+        if refresh_mini {
+            run_script(&self.active.webview, &mini_player::page_js(true));
+        }
+        // No fullscreen from the mini player: it would leave its size and
+        // place behind.
+        if on_screen
+            && self.mini.is_none()
+            && let Some(on) = fullscreen
+        {
             // Borderless on the window's current monitor, without the menu bar.
             self.window
                 .set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
@@ -585,8 +607,47 @@ impl App {
         if let Err(e) = self.active.webview.set_visible(true) {
             log::warn!(target: "views", "could not show a view: {e}");
         }
+        if self.mini.is_some() {
+            if let Some(bg) = &self.background {
+                run_script(&bg.webview, &mini_player::page_js(false));
+            }
+            run_script(&self.active.webview, &mini_player::page_js(true));
+        }
         focus(&self.active.webview);
         self.show_title();
+    }
+
+    /// Switch the mini player on or off (tray or menu bar).
+    fn set_mini_player(&mut self, on: bool) {
+        if on == self.mini.is_some() {
+            return;
+        }
+        if on {
+            // From a fullscreen video, back to the window first.
+            self.window.set_fullscreen(None);
+            self.mini = Some(mini_player::enter(&self.window));
+            show_window(&self.window);
+        } else if let Some(restore) = self.mini.take() {
+            mini_player::leave(&self.window, restore);
+        }
+        log::info!(target: "views", "mini player {}", if on { "on" } else { "off" });
+        if let Some(bar) = &self.menu_bar {
+            bar.set_visible(&self.window, !on);
+        }
+        if let Some(tray) = &self.tray {
+            tray.show_mini_player(on);
+        }
+        // Only the view on screen is shown small; any other is reset.
+        let on_screen_js = mini_player::page_js(on);
+        let off_js = mini_player::page_js(false);
+        for view in self.views() {
+            let js = if view.id == self.active.id {
+                &on_screen_js
+            } else {
+                &off_js
+            };
+            run_script(&view.webview, js);
+        }
     }
 
     /// A left click on the tray icon: play/pause, or show/hide the window.
@@ -643,6 +704,7 @@ impl App {
                 self.cfg.set_speed_controller(on);
                 self.save_now();
             }
+            MenuBarAction::MiniPlayer => self.set_mini_player(true),
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }
@@ -691,6 +753,7 @@ impl App {
             TrayAction::Next => self.run_command(&PlayerCommand::Next),
             TrayAction::Previous => self.run_command(&PlayerCommand::Previous),
             TrayAction::Sleep(minutes) => self.set_sleep(minutes),
+            TrayAction::MiniPlayer(on) => self.set_mini_player(on),
             TrayAction::Open(platform) => {
                 self.open(platform, None);
                 show_window(&self.window);

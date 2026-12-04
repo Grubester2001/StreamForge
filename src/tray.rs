@@ -5,8 +5,9 @@
 //! * only created when `options.tray` is true;
 //! * left-click shows/hides the window, or toggles play/pause when
 //!   `options.trayClickPlayPause` is set;
-//! * right-click menu: Play/Pause, Next, Previous, Sleep timer ▸, ─, one
-//!   `Open <site>` entry per platform, Show, ─, Restart, ─, Quit;
+//! * right-click menu: Play/Pause, Next, Previous, Sleep timer ▸, Mini
+//!   player, ─, one `Open <site>` entry per platform, Show, ─, Restart, ─,
+//!   Quit;
 //! * Sleep timer ▸ Off / 15 / 30 / 60 / 90 minutes, the running one checked
 //!   (src/sleep_timer.rs);
 //! * the icon switches to a "paused" variant and the tooltip shows
@@ -33,6 +34,8 @@ pub enum TrayAction {
     Previous,
     /// Pause playback after this many minutes, or `None` to stop the timer.
     Sleep(Option<u32>),
+    /// The "Mini player" check mark now reads `on`.
+    MiniPlayer(bool),
     /// Open this platform's home page.
     Open(Platform),
     Show,
@@ -50,6 +53,8 @@ pub struct Tray {
     items: Vec<(MenuId, TrayAction)>,
     /// The sleep timer's choices (`None` = Off), for their check marks.
     sleep_items: Vec<(CheckMenuItem, Option<u32>)>,
+    /// "Mini player", checked while it is on.
+    mini_item: CheckMenuItem,
     /// What the tray shows now; `None` before the first update.
     shown: Option<Shown>,
 }
@@ -130,6 +135,7 @@ impl Tray {
         let menu = Menu::new();
         let mut items = Vec::new();
         let mut sleep_items = Vec::new();
+        let mini_item = CheckMenuItem::new("Mini player", true, false, None);
         for (label, action) in entries {
             // Separators before the site list, "Restart" and "Quit".
             let first_site = sites
@@ -143,6 +149,7 @@ impl Tray {
             let _ = menu.append(&item);
             if action == TrayAction::Previous {
                 let _ = menu.append(&sleep_submenu(&mut items, &mut sleep_items));
+                let _ = menu.append(&mini_item);
             }
         }
 
@@ -161,8 +168,15 @@ impl Tray {
             paused_icon,
             items,
             sleep_items,
+            mini_item,
             shown: None,
         })
+    }
+
+    /// Show whether the mini player is on (it can also be switched from
+    /// the menu bar).
+    pub fn show_mini_player(&self, on: bool) {
+        self.mini_item.set_checked(on);
     }
 
     /// Check the sleep timer's running choice (and only that one). muda
@@ -180,6 +194,10 @@ impl Tray {
 
     /// Which action a menu event refers to (None if it is not one of ours).
     pub fn action_for_menu(&self, event: &MenuEvent) -> Option<TrayAction> {
+        // muda has already flipped the check mark: it reads the new state.
+        if event.id == *self.mini_item.id() {
+            return Some(TrayAction::MiniPlayer(self.mini_item.is_checked()));
+        }
         self.items
             .iter()
             .find(|(id, _)| *id == event.id)

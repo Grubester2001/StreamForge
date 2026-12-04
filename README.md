@@ -79,12 +79,18 @@ downloads the pinned linuxdeploy tools it uses.
   exits both.
 - **Tray icon**: left-click shows/hides the window. The right-click menu has
   Play/Pause, Next, Previous, a **Sleep timer** (pause after 15, 30, 60 or
-  90 minutes; choosing again restarts it), an "Open ..." entry per site,
-  Show, Restart and Quit. The tooltip shows the site, channel and title, such as
-  "Twitch: Streamer - Stream title", and the icon turns grey when paused.
-  Closing the window quits the app. Set `closeToTray` to make the X button
-  hide the window instead, with **audio still playing**; then use the
-  tray's Quit to exit.
+  90 minutes; choosing again restarts it), **Mini player**, an "Open ..."
+  entry per site, Show, Restart and Quit. The tooltip shows the site,
+  channel and title, such as "Twitch: Streamer - Stream title", and the
+  icon turns grey when paused. Closing the window quits the app. Set
+  `closeToTray` to make the X button hide the window instead, with **audio
+  still playing**; then use the tray's Quit to exit.
+- **Mini player** (tray, or **Settings → Mini player**): the window becomes
+  a small 480 x 270 window, always on top, in the bottom-right corner of
+  its screen, showing only the video that plays, without the menu bar.
+  Uncheck **Mini player** in the tray to get the window back as it was
+  (size, place, maximized). The mini window's own size and place are not
+  saved.
 - **YouTube ad blocking** (on by default), ported from ai_youtube_music: removes the
   ad entries from YouTube's player data so the player never schedules them.
 - **Twitch ad blocking** (on by default; **menu bar → Settings → Block

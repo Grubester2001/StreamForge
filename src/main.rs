@@ -40,6 +40,7 @@ mod instance;
 mod logging;
 mod media_keys;
 mod menu_bar;
+mod mini_player;
 mod player;
 mod sleep_timer;
 mod tray;
