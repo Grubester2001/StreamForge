@@ -196,8 +196,8 @@ impl App {
         extensions::sync(&webview, wanted, move |installed| {
             let _ = p.send_event(UserEvent::ExtensionsReady(installed));
         });
-        // BetterTTV: only offered on Windows so far (not yet tried with WebKitGTK).
-        let betterttv_loading = cfg!(windows) && cfg.twitch().better_ttv;
+        // BetterTTV: its saved copy is checked for a newer release.
+        let betterttv_loading = cfg.twitch().better_ttv;
         if betterttv_loading {
             start_betterttv_download(app_data, &proxy);
         }

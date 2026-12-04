@@ -257,12 +257,11 @@ impl MenuBar {
                 Switch::Extension(ext),
             ));
         }
-        if cfg!(windows) {
-            toggles.push((
-                CheckMenuItem::new("BetterTTV on Twitch", true, options.betterttv, None),
-                Switch::BetterTtv,
-            ));
-        }
+        // A page script served by the app itself, on every system.
+        toggles.push((
+            CheckMenuItem::new("BetterTTV on Twitch", true, options.betterttv, None),
+            Switch::BetterTtv,
+        ));
 
         let settings = Submenu::new("Settings", true);
         let mini = MenuItem::new("Mini player", true, None);
@@ -771,7 +770,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_only_where_webview2_backs_them() {
+    fn extension_windows_only_where_webview2_backs_them() {
         let bar = MenuBar::build(ALL_ON);
 
         let pages: Vec<Bundled> = bar
@@ -784,9 +783,9 @@ mod tests {
             .collect();
         let expected: &[Bundled] = if cfg!(windows) { &Bundled::ALL } else { &[] };
         assert_eq!(pages, expected);
-        // Keep playing, the speed controls and the filter lists everywhere;
-        // Twitch ad blocking, the bundled extension and BetterTTV on Windows.
-        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 5 });
+        // Keep playing, the speed controls, the filter lists, Twitch ad
+        // blocking, SponsorBlock and BetterTTV: the same on every system.
+        assert_eq!(other_switches(&bar), 6);
     }
 
     #[test]

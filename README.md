@@ -19,8 +19,8 @@ WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
 menu bar, Jellyfin, the media keys (through MPRIS, which needs a D-Bus
 session bus, as every desktop session has), YouTube's tweaks, Twitch ad
-blocking, the filter lists and SponsorBlock (as a page script), but without
-BetterTTV or saving the zoom level, which use WebView2.
+blocking, the filter lists, SponsorBlock (as a page script) and BetterTTV,
+but without saving the zoom level, which uses WebView2.
 Video needs GStreamer's codecs (`gstreamer1.0-plugins-good`, `-bad` and
 `gstreamer1.0-libav` on Debian and Ubuntu). Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
@@ -390,7 +390,8 @@ keeps the other's settings. SponsorBlock is GPL-3.0; its source is at
 Switching on **Settings → BetterTTV on Twitch** (`"betterTtv"`) makes the
 app download the latest `betterttv.tar.gz` from
 [its GitHub releases](https://github.com/night/betterttv/releases) to
-`%LOCALAPPDATA%\streamforge\betterttv` ([src/betterttv.rs](src/betterttv.rs)),
+`%LOCALAPPDATA%\streamforge\betterttv` (Linux: `~/.local/share/streamforge/betterttv`;
+[src/betterttv.rs](src/betterttv.rs)),
 and checks for a newer release at each start (the saved copy is used when
 offline). The app serves those files from its own address and adds
 BetterTTV's script to Twitch's pages, as BetterTTV's own browser extension
@@ -409,8 +410,6 @@ kinds of segment are skipped (`sponsor` by default; also `selfpromo`,
 `interaction`, `intro`, `outro`, `preview`, `filler`,
 `music_offtopic`). It has no options window, and it only skips: no seek
 bar marks and no submitting segments.
-
-BetterTTV is Windows-only for now: it has not been tried with WebKitGTK yet.
 
 ## Playback speed
 

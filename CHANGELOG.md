@@ -15,6 +15,9 @@ All notable changes to this project are documented here. The format follows
   one. **Settings → SponsorBlock on YouTube** now shows on Linux, and
   `youtube.sponsorBlockCategories` picks the kinds of segment to skip
   (sponsors only by default).
+- **BetterTTV on Linux**: the app already served BetterTTV from its own
+  address and added its script to Twitch's pages, which WebKitGTK runs as
+  well; **Settings → BetterTTV on Twitch** now shows on Linux too.
 
 ### Changed
 
