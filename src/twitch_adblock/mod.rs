@@ -6,7 +6,7 @@
 //! | Original (JavaScript)                         | Here                         |
 //! |-----------------------------------------------|------------------------------|
 //! | worker: `processM3U8`, `stripAdSegments`, ... | [`engine`] + [`m3u8`] (Rust) |
-//! | worker: replacing Twitch's video Web Worker   | [`webview`]: WebView2 request interception (Rust) |
+//! | worker: replacing Twitch's video Web Worker   | src/twitch_adblock/webview.rs: WebView2 request interception (Rust) |
 //! | page: GQL header capture, player-type swap, player reload, banner, buffering fix | `src/platform/twitch/adblock.js` |
 //! | `declareOptions`                              | [`options`] (config.json `twitch.adblock`) |
 //!
@@ -25,6 +25,11 @@ pub mod webview;
 
 pub use engine::Engine;
 pub use options::Options;
+
+/// The domains of the hosts that serve Twitch video: usher (master
+/// playlists), `*.playlist.ttvnw.net` (variants) and the segment CDNs.
+/// The filter lists leave requests to these to the ad blocker.
+pub const VIDEO_DOMAINS: [&str; 2] = ["ttvnw.net", "live-video.net"];
 
 /// The page half: adblock.js, preceded by its settings. Registered for every
 /// page; it returns early outside twitch.tv.

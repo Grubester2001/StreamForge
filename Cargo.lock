@@ -2868,6 +2868,8 @@ dependencies = [
  "tray-icon",
  "ureq",
  "url",
+ "webkit2gtk",
+ "webkit2gtk-sys",
  "webview2-com",
  "windows",
  "winresource",

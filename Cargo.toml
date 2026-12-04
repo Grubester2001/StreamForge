@@ -45,7 +45,9 @@ anyhow = "1.0.105"
 # answers "block this request?" (src/blocklist). Without its default
 # `single-thread` feature, so the engine can be built on a background thread
 # and then shared with the UI thread.
-adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+# `content-blocking` converts the lists into WebKit's content-blocker rules,
+# which is how they block on Linux (src/blocklist/webkit.rs).
+adblock = { version = "0.13.6", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "content-blocking"] }
 # Unpack BetterTTV's release (betterttv.tar.gz), which the app downloads
 # rather than bundles (src/betterttv.rs). flate2's default backend is pure
 # Rust (miniz_oxide), so no C library is needed on any system.
@@ -68,6 +70,11 @@ global-hotkey = "0.9.0"
 # wry and muda use, so it adds nothing to the build.
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
+# WebKitGTK's content filters, for the filter lists (src/blocklist/webkit.rs).
+# The versions wry pins, so they add nothing to the build either; the -sys
+# crate because the safe one does not wrap content filters.
+webkit2gtk = "2.0.2"
+webkit2gtk-sys = { version = "2.0.2", features = ["v2_24"] }
 # MPRIS over D-Bus: the desktop's media keys and "now playing" widget
 # (src/media_keys.rs). zbus instead of libdbus, so no extra system library.
 souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }

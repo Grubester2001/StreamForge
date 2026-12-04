@@ -33,7 +33,7 @@
 //! main.rs). The bar is hidden while a video is fullscreen.
 //!
 //! On Linux the bar is a GTK menu bar at the top of the window's GTK box.
-//! Its Settings menu leaves out the bundled extensions, both ad blockers
+//! Its Settings menu leaves out the bundled extension and Twitch ad blocking
 //! (they need WebView2) and BetterTTV (not yet tried with WebKitGTK).
 
 use crate::extensions::Bundled;
@@ -229,19 +229,21 @@ impl MenuBar {
                 Switch::SpeedController,
             ),
         ];
+        // Windows asks the lists about each request, Linux has WebKit apply
+        // them as a content filter (src/blocklist).
+        toggles.push((
+            CheckMenuItem::new(
+                "Block ads with filter lists",
+                true,
+                options.filter_lists,
+                None,
+            ),
+            Switch::FilterLists,
+        ));
         if cfg!(windows) {
             toggles.push((
                 CheckMenuItem::new("Block Twitch ads", true, options.twitch_adblock, None),
                 Switch::TwitchAdblock,
-            ));
-            toggles.push((
-                CheckMenuItem::new(
-                    "Block ads with filter lists",
-                    true,
-                    options.filter_lists,
-                    None,
-                ),
-                Switch::FilterLists,
             ));
             for ext in Bundled::ALL {
                 let on = match ext {
@@ -778,9 +780,9 @@ mod tests {
             .collect();
         let expected: &[Bundled] = if cfg!(windows) { &Bundled::ALL } else { &[] };
         assert_eq!(pages, expected);
-        // Keep playing and the speed controls everywhere; the blockers, the
-        // bundled extensions and BetterTTV on Windows.
-        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 2 });
+        // Keep playing, the speed controls and the filter lists everywhere;
+        // Twitch ad blocking, the bundled extension and BetterTTV on Windows.
+        assert_eq!(other_switches(&bar), if cfg!(windows) { 6 } else { 3 });
     }
 
     #[test]

@@ -61,7 +61,7 @@ jobs:
 
   linux:
     # Linux runs without the WebView2-only features (see README.md).
-    name: Linux ${{ matrix.arch }} (clippy, test)
+    name: Linux ${{ matrix.arch }} (clippy, test, doc)
     strategy:
       fail-fast: false
       matrix:
@@ -86,3 +86,8 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked
+      - name: Docs
+        # The Linux-only modules have doc links of their own.
+        run: cargo doc --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings

@@ -4,7 +4,7 @@
 //! Ported from Perry (`src/blocklist.rs`), which uses Brave's `adblock`
 //! engine the same way: download the lists, build one engine from them,
 //! keep the engine on disk so the next start is instant, and ask it about
-//! every request the web view makes ([`webview`], Windows only).
+//! every request the web view makes (src/blocklist/webview.rs, Windows only).
 //!
 //! Differences from Perry:
 //!
@@ -17,11 +17,16 @@
 //! * Offline, an out-of-date saved engine is used rather than nothing.
 //! * Element hiding covers every platform, through one script that picks
 //!   the CSS of the site it runs on ([`Blocklist::hiding_script`]).
+//! * On Linux, WebKitGTK cannot be asked about each request. There the
+//!   lists become WebKit content-blocker rules instead ([`content_rules`]),
+//!   which WebKit compiles once and applies itself (src/blocklist/webkit.rs).
 //!
 //! Scriptlets (`##+js(...)`) are not run, as in Perry. On YouTube the
 //! player-data pruning in src/platform/youtube/adblock.js does that job, and
 //! on Twitch the `vaft` port in [`crate::twitch_adblock`] does.
 
+#[cfg(target_os = "linux")]
+pub mod webkit;
 #[cfg(windows)]
 pub mod webview;
 
@@ -53,6 +58,9 @@ pub const CACHE_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// How long one list download may take. Lists are a few MB each.
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The most rules WebKit compiles into one content filter.
+pub const MAX_CONTENT_RULES: usize = 150_000;
 
 /// The `id` of the `<style>` element [`Blocklist::hiding_script`] adds.
 const HIDING_STYLE_ID: &str = "streamforge-filter-lists";
@@ -274,6 +282,77 @@ impl Blocklist {
     }
 }
 
+/// The lists as WebKit content-blocker rules (the JSON format Safari uses),
+/// for WebKitGTK's content filters.
+///
+/// Blocking and hiding rules come first, then the exceptions, which in that
+/// format undo the rules before them: the lists' own, one keeping Twitch's
+/// video hosts (see [`crate::twitch_adblock::VIDEO_DOMAINS`]) for the Twitch
+/// ad blocker, and one never blocking a site's own pages.
+///
+/// # Arguments
+///
+/// * `lists` - Each list's whole text.
+///
+/// # Returns
+///
+/// The rules as a JSON array, and how many there are. Past
+/// [`MAX_CONTENT_RULES`], the last blocking and hiding rules are left out
+/// so the exceptions still fit (logged).
+pub fn content_rules(lists: impl IntoIterator<Item = String>) -> (String, usize) {
+    content_rules_up_to(lists, MAX_CONTENT_RULES)
+}
+
+/// [`content_rules`] with at most `max` rules.
+fn content_rules_up_to(lists: impl IntoIterator<Item = String>, max: usize) -> (String, usize) {
+    use adblock::content_blocking::{CbAction, CbRule, CbTrigger, CbType};
+
+    // Debug mode keeps each filter's text, which the conversion needs.
+    let mut filters = FilterSet::new(true);
+    for list in lists {
+        filters.add_filter_list(list, ParseOptions::default());
+    }
+    // `Err` only comes from a set made without debug mode.
+    let mut rules = filters
+        .into_content_blocking()
+        .map(|(rules, _)| rules)
+        .unwrap_or_default();
+    // WebKit's patterns have no `|`, so one exception per domain.
+    let video = crate::twitch_adblock::VIDEO_DOMAINS
+        .iter()
+        .map(|domain| CbRule {
+            trigger: CbTrigger {
+                // `r"..."` is a raw string: backslashes are kept as written,
+                // like Python's r"...".
+                url_filter: format!(r"^https?://([^/]+\.)?{}/", domain.replace('.', r"\.")),
+                ..CbTrigger::default()
+            },
+            action: CbAction {
+                typ: CbType::IgnorePreviousRules,
+                selector: None,
+            },
+        });
+    // The conversion ends with its exceptions; ours go after them.
+    let first_exception = rules
+        .iter()
+        .position(|rule| rule.action.typ == CbType::IgnorePreviousRules)
+        .unwrap_or(rules.len());
+    rules.extend(video);
+    let excess = rules.len().saturating_sub(max);
+    if excess > 0 {
+        log::warn!(
+            target: "filter-lists",
+            "{} rules is more than WebKit takes; leaving out {excess}", rules.len()
+        );
+        // `drain` removes a range in place, like `del rules[a:b]` in Python.
+        rules.drain(first_exception.saturating_sub(excess)..first_exception);
+    }
+    let count = rules.len();
+    // Plain strings and enums: serialising cannot fail.
+    let json = serde_json::to_string(&rules).unwrap_or_else(|_| "[]".to_owned());
+    (json, count)
+}
+
 /// Load the engine for `urls`: the saved one if it is up to date, else built
 /// from fresh downloads (made in parallel, then saved). **Blocking**: a few
 /// seconds without an up-to-date saved engine, so call it off the UI thread.
@@ -433,6 +512,62 @@ twitch.tv##.stream-display-ad
 
     fn blocklist() -> Blocklist {
         Blocklist::from_lists([LIST.to_owned()])
+    }
+
+    /// The rules [`content_rules_up_to`] makes from [`LIST`], as JSON values.
+    fn webkit_rules(max: usize) -> Vec<serde_json::Value> {
+        let (json, count) = content_rules_up_to([LIST.to_owned()], max);
+        let rules: Vec<serde_json::Value> = serde_json::from_str(&json).expect("a JSON array");
+        assert_eq!(rules.len(), count);
+        rules
+    }
+
+    #[test]
+    fn webkit_rules_block_hide_and_then_make_exceptions() {
+        let rules = webkit_rules(MAX_CONTENT_RULES);
+        let kinds: Vec<&str> = rules
+            .iter()
+            .map(|r| r["action"]["type"].as_str().expect("every rule has a type"))
+            .collect();
+
+        assert!(kinds.contains(&"block"));
+        assert!(
+            rules
+                .iter()
+                .any(|r| r["action"]["type"] == "css-display-none"
+                    && r["action"]["selector"] == ".ytd-promoted-sparkles-web-renderer")
+        );
+        // Exceptions undo what came before them, so they come last.
+        let first_exception = kinds
+            .iter()
+            .position(|k| *k == "ignore-previous-rules")
+            .expect("the lists have an exception");
+        assert!(
+            kinds[first_exception..]
+                .iter()
+                .all(|k| *k == "ignore-previous-rules")
+        );
+        let filters: Vec<&str> = rules
+            .iter()
+            .filter_map(|r| r["trigger"]["url-filter"].as_str())
+            .collect();
+        assert!(filters.contains(&r"^https?://([^/]+\.)?ttvnw\.net/"));
+        assert!(filters.contains(&r"^https?://([^/]+\.)?live-video\.net/"));
+    }
+
+    #[test]
+    fn webkit_rules_past_the_limit_keep_the_exceptions() {
+        let all = webkit_rules(MAX_CONTENT_RULES);
+        let exceptions = all
+            .iter()
+            .filter(|r| r["action"]["type"] == "ignore-previous-rules")
+            .count();
+
+        let capped = webkit_rules(exceptions + 1);
+
+        assert_eq!(capped.len(), exceptions + 1);
+        assert_eq!(capped[0], all[0]);
+        assert_eq!(capped.last(), all.last());
     }
 
     #[test]

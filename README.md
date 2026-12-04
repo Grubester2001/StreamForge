@@ -103,7 +103,7 @@ downloads the pinned linuxdeploy tools it uses.
   filter lists** switches it live): the lists uBlock Origin uses (EasyList,
   EasyPrivacy, uBlock filters and uBlock privacy) block ad and tracker
   requests and hide ad elements on every site, with Brave's ad-block
-  engine. See [Filter lists](#filter-lists) below.
+  engine, on Windows and Linux. See [Filter lists](#filter-lists) below.
 - **YouTube tweaks** (**Settings → YouTube**, applied at once, also on
   Linux): the video quality to play at (the best the video has, up to the
   one picked), YouTube's own dark theme or a black one, and switches that
@@ -302,17 +302,28 @@ the playlists, but never stored the change; the port does.
 
 Requests from every site the app shows are checked against uBlock
 Origin-style filter lists before they are sent, and matching ad and tracker
-requests are refused. The lists' element-hiding rules for YouTube and Twitch
-are added to their pages as CSS. This is the "With blocklists" mode of
-Perry, using Brave's [`adblock`](https://github.com/brave/adblock-rust)
-engine (the one inside the Brave browser).
+requests are refused. This is the "With blocklists" mode of Perry, using
+Brave's [`adblock`](https://github.com/brave/adblock-rust) engine (the one
+inside the Brave browser).
+
+- **Windows**: WebView2 asks the engine about each request. The lists'
+  element-hiding rules for YouTube and Twitch are added to their pages as
+  CSS.
+- **Linux**: WebKitGTK cannot ask the app about each request, so the
+  engine converts the lists into WebKit's content-blocker rules once, and
+  WebKit compiles them into a filter that blocks requests and hides
+  elements itself (the default lists make about 137 000 rules; WebKit takes
+  at most 150 000, so past that the last blocking rules are dropped and
+  every exception is kept).
 
 - **Lists**: `filterLists.lists` in `config.json`, any list URLs in uBlock
   Origin / Adblock Plus syntax. The defaults are EasyList, EasyPrivacy, and
   uBlock Origin's own filters and privacy lists.
 - **Start-up**: the first start downloads the lists (all at once; a couple
   of seconds) and builds the engine. It is saved as
-  `%LOCALAPPDATA%\streamforge\filter-lists.bin`, so later starts load it in
+  `%LOCALAPPDATA%\streamforge\filter-lists.bin` on Windows, and as
+  WebKit's compiled filter in `~/.local/share/streamforge/content-filters/`
+  on Linux (compiling takes about 5 seconds), so later starts load it in
   milliseconds. It is rebuilt after a week, or as soon as the list URLs
   change. Offline, an out-of-date copy is used rather than none. Until the
   engine is ready, nothing is blocked.
@@ -327,6 +338,7 @@ engine (the one inside the Brave browser).
 |---|---|
 | [src/blocklist/mod.rs](src/blocklist/mod.rs) | the engine: downloading, the saved copy, `should_block`, hiding CSS (unit-tested) |
 | [src/blocklist/webview.rs](src/blocklist/webview.rs) | WebView2 request interception and the hiding script for new pages |
+| [src/blocklist/webkit.rs](src/blocklist/webkit.rs) | Linux: compiling, saving and loading WebKit's content filter, and adding it to the web views |
 | [src/blocklist/hiding.js](src/blocklist/hiding.js) | adds the hiding CSS for the site it runs on |
 
 ## YouTube tweaks

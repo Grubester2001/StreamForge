@@ -53,8 +53,9 @@ if (-not $SkipLinux) {
     # shared target/ would mix Windows and Linux artifacts and is much slower
     # through /mnt/c.
     $linux = 'export CARGO_TARGET_DIR="$HOME/.cache/streamforge-target" && ' +
-        'cargo clippy --all-targets --locked -- -D warnings && cargo test --locked'
-    Invoke-Step "Linux ($Distro): clippy and tests" {
+        'cargo clippy --all-targets --locked -- -D warnings && cargo test --locked && ' +
+        'RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked'
+    Invoke-Step "Linux ($Distro): clippy, tests and docs" {
         # `--exec` hands the arguments to bash as they are. With `--` instead,
         # WSL runs them through another shell first, which drops the quoting.
         wsl.exe -d $Distro --cd $PWD.Path --exec bash -lc $linux

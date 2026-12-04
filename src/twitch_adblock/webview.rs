@@ -188,16 +188,9 @@ fn add_filter(webview: &ICoreWebView2, filter: &str) -> windows::core::Result<()
     }
 }
 
-/// `*.ttvnw.net/*` covers `x.ttvnw.net`.
-fn host_matches(filter: &str, host: &str) -> bool {
-    filter
-        .strip_prefix("*.")
-        .and_then(|f| f.strip_suffix("/*"))
-        .is_some_and(|domain| host.ends_with(&format!(".{domain}")))
-}
-
-/// Whether `host` serves Twitch video (a host of [`FILTERS`]). The filter
-/// lists leave these requests to this module.
+/// Whether `host` serves Twitch video (a subdomain of one of
+/// [`super::VIDEO_DOMAINS`]). The filter lists leave these requests to this
+/// module.
 ///
 /// # Arguments
 ///
@@ -207,7 +200,10 @@ fn host_matches(filter: &str, host: &str) -> bool {
 ///
 /// `true` for the playlist and segment hosts.
 pub(crate) fn is_video_host(host: &str) -> bool {
-    FILTERS.iter().any(|f| host_matches(f, host))
+    super::VIDEO_DOMAINS.iter().any(|domain| {
+        host.strip_suffix(domain)
+            .is_some_and(|rest| rest.ends_with('.'))
+    })
 }
 
 /// Read a string a WebView2 getter writes through an out-pointer (C style).
@@ -325,15 +321,17 @@ mod tests {
 
     #[test]
     fn filter_host_matching() {
-        assert!(host_matches(
-            "*.ttvnw.net/*",
-            "video-edge-1.abs.hls.ttvnw.net"
-        ));
-        assert!(!host_matches("*.ttvnw.net/*", "ads.example.com"));
-        assert!(!host_matches("*.ttvnw.net/*", "evilttvnw.net"));
+        assert!(is_video_host("video-edge-1.abs.hls.ttvnw.net"));
+        assert!(!is_video_host("ads.example.com"));
         assert!(is_video_host("video-weaver.fra05.hls.ttvnw.net"));
         assert!(is_video_host("d1m7jfoe9zdc1j.live-video.net"));
         assert!(!is_video_host("www.twitch.tv"));
+        assert!(!is_video_host("evilttvnw.net"));
+        // Every watched host family is one of the video domains.
+        for filter in FILTERS {
+            let domain = filter.trim_start_matches("*.").trim_end_matches("/*");
+            assert!(super::super::VIDEO_DOMAINS.contains(&domain), "{filter}");
+        }
     }
 
     #[test]

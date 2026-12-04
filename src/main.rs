@@ -50,12 +50,10 @@ mod window;
 // The platform-independent core is the `streamforge` library (src/lib.rs).
 // Importing its modules here makes them reachable as `crate::config` etc.
 // from every module of the app, as if they were declared here.
+use streamforge::blocklist;
 use streamforge::{
     betterttv, config, extensions, http, jellyfin, platform, random, twitch_adblock, youtube_tweaks,
 };
-// Only the WebView2 code (app.rs) uses the filter lists.
-#[cfg(windows)]
-use streamforge::blocklist;
 
 use app::App;
 use config::Config;
@@ -157,8 +155,8 @@ enum UserEvent {
     /// background thread.
     #[cfg(windows)]
     TwitchAdblock(ViewId, twitch_adblock::webview::Completion),
-    /// The filter lists finished loading on their background thread.
-    #[cfg(windows)]
+    /// The filter lists finished loading on their background thread (on
+    /// Linux, also: WebKit finished compiling them).
     FilterListsReady,
     /// The Jellyfin connect page opened: find the first server that answers.
     JellyfinConnect {

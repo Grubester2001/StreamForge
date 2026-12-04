@@ -7,7 +7,6 @@
 //! [`apply_bridge_message`], which needs no window, so it is unit tested.
 //! Which site view is shown, kept or closed is decided in src/views.rs.
 
-#[cfg(windows)]
 use crate::blocklist;
 use crate::bridge::BridgeMessage;
 use crate::config::Config;
@@ -53,8 +52,7 @@ pub struct App {
     /// The id the next site view gets.
     next_view: ViewId,
     /// Filter-list blocking, once it was first switched on.
-    #[cfg(windows)]
-    filter_lists: Option<blocklist::webview::FilterLists>,
+    filter_lists: Option<FilterLists>,
     /// WebView2's profile folder (sign-ins, cache, installed extensions),
     /// shared by every web view.
     web_context: WebContext,
@@ -168,15 +166,10 @@ impl App {
             .ok();
         // Filter lists: loaded now, so the first page is already filtered
         // once the engine is ready (seconds on a first run, instant later).
-        #[cfg(windows)]
         let filter_lists = cfg
             .filter_lists()
             .enabled
             .then(|| start_filter_lists(&cfg, app_data, &proxy));
-        #[cfg(not(windows))]
-        if cfg.filter_lists().enabled {
-            log::info!(target: "filter-lists", "not available on this system yet (needs WebView2)");
-        }
         let p = proxy.clone();
         extensions::sync(&webview, wanted, move |installed| {
             let _ = p.send_event(UserEvent::ExtensionsReady(installed));
@@ -196,7 +189,6 @@ impl App {
                 proxy: &proxy,
                 #[cfg(windows)]
                 twitch_adblock: twitch_adblock.as_ref(),
-                #[cfg(windows)]
                 filter_lists: filter_lists.as_ref(),
             },
         );
@@ -225,7 +217,6 @@ impl App {
             active,
             background: None,
             next_view: first.next(),
-            #[cfg(windows)]
             filter_lists,
             web_context,
             menu_bar,
@@ -357,6 +348,14 @@ impl App {
                 for view in self.views() {
                     if let Some(hook) = &view.filter_hook {
                         hook.show(&view.webview);
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            UserEvent::FilterListsReady => {
+                if let Some(lists) = self.filter_lists.as_ref().filter(|lists| lists.on_ready()) {
+                    for view in self.views() {
+                        lists.show(&view.webview);
                     }
                 }
             }
@@ -591,7 +590,6 @@ impl App {
                 proxy: &self.proxy,
                 #[cfg(windows)]
                 twitch_adblock: self.twitch_adblock.as_ref(),
-                #[cfg(windows)]
                 filter_lists: self.filter_lists.as_ref(),
             },
         ))
@@ -1043,6 +1041,27 @@ impl App {
             }
             None => {}
         }
+        #[cfg(not(windows))]
+        match &self.filter_lists {
+            Some(lists) if lists.set_enabled(on) => {
+                for view in self.views() {
+                    if on {
+                        lists.show(&view.webview);
+                    } else {
+                        lists.hide(&view.webview);
+                    }
+                }
+            }
+            Some(_) => {}
+            None if on => {
+                self.filter_lists = Some(start_filter_lists(
+                    &self.cfg,
+                    &config::data_dir(),
+                    &self.proxy,
+                ));
+            }
+            None => {}
+        }
     }
 
     /// A second launch: open its URL, if any, and bring the window forward.
@@ -1141,8 +1160,7 @@ struct ViewHooks<'a> {
     proxy: &'a EventLoopProxy<UserEvent>,
     #[cfg(windows)]
     twitch_adblock: Option<&'a Arc<twitch_adblock::Engine>>,
-    #[cfg(windows)]
-    filter_lists: Option<&'a blocklist::webview::FilterLists>,
+    filter_lists: Option<&'a FilterLists>,
 }
 
 /// Give a freshly built web view the saved zoom and the ad blockers, and
@@ -1167,6 +1185,10 @@ fn into_site_view(
     let filter_hook = hooks
         .filter_lists
         .and_then(|lists| hook_filter_lists(lists, &webview));
+    #[cfg(not(windows))]
+    if let Some(lists) = hooks.filter_lists {
+        lists.show(&webview);
+    }
     SiteView {
         #[cfg(windows)]
         twitch_interceptor,
@@ -1179,22 +1201,28 @@ fn into_site_view(
     }
 }
 
+/// Filter-list blocking: WebView2 asks the app about each request (Windows),
+/// WebKitGTK applies a compiled content filter (Linux).
+#[cfg(windows)]
+type FilterLists = blocklist::webview::FilterLists;
+#[cfg(not(windows))]
+type FilterLists = blocklist::webkit::FilterLists;
+
 /// Load the filter lists in the background; [`UserEvent::FilterListsReady`]
-/// arrives when they are ready.
+/// arrives when they are ready (on Linux, at each step until then).
 ///
 /// # Arguments
 ///
 /// * `cfg` - Supplies the list URLs.
 /// * `app_data` - The app's data folder, where the engine is saved.
 /// * `proxy` - Wakes the event loop once the lists are ready.
-#[cfg(windows)]
 fn start_filter_lists(
     cfg: &Config,
     app_data: &Path,
     proxy: &EventLoopProxy<UserEvent>,
-) -> blocklist::webview::FilterLists {
+) -> FilterLists {
     let p = proxy.clone();
-    blocklist::webview::FilterLists::start(cfg.filter_lists().lists.clone(), app_data, move || {
+    FilterLists::start(cfg.filter_lists().lists.clone(), app_data, move || {
         let _ = p.send_event(UserEvent::FilterListsReady);
     })
 }
