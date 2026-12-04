@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-04
+
 ### Added
 
 - **Sleep timer** in the tray menu: pause after 15, 30, 60 or 90 minutes.
@@ -329,7 +331,8 @@ All notable changes to this project are documented here. The format follows
 - Twitch ad blocking, a Rust port of TwitchAdSolutions' `vaft` script
   (version 37.0.0), toggled from Settings in the menu bar.
 
-[Unreleased]: https://github.com/BrandonG2001/StreamForge/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/BrandonG2001/StreamForge/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.10.0...v2.0.0
 [1.10.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.5.0...v1.9.0
 [1.5.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.1.0...v1.5.0
