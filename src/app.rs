@@ -1284,6 +1284,8 @@ fn into_site_view(
     hooks: &ViewHooks<'_>,
 ) -> SiteView {
     restore_zoom(&webview, hooks.cfg);
+    #[cfg(target_os = "linux")]
+    crate::add_zoom_controls(&webview);
     #[cfg(windows)]
     let twitch_interceptor = hooks.twitch_adblock.and_then(|engine| {
         let proxy = hooks.proxy.clone();
@@ -1547,8 +1549,16 @@ fn capture_zoom(webview: &WebView, cfg: &mut Config) {
     }
 }
 
-/// Other platforms: wry cannot read the zoom there, so keep the saved value.
-#[cfg(not(windows))]
+/// Linux: WebKitGTK reports the zoom level itself (wry has no getter).
+#[cfg(target_os = "linux")]
+fn capture_zoom(webview: &WebView, cfg: &mut Config) {
+    use webkit2gtk::WebViewExt;
+    use wry::WebViewExtUnix;
+    cfg.set_zoom_factor(webview.webview().zoom_level());
+}
+
+/// Other systems: wry cannot read the zoom there, so keep the saved value.
+#[cfg(not(any(windows, target_os = "linux")))]
 fn capture_zoom(_webview: &WebView, _cfg: &mut Config) {}
 
 /// Apply the saved zoom right after the web view is created.

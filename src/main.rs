@@ -409,6 +409,68 @@ fn build_webview(spec: &SiteViewSpec<'_>, web_context: &mut WebContext) -> wry::
     attach_site_view(builder, spec.window)
 }
 
+/// Ctrl+scroll, Ctrl+= / Ctrl+- and Ctrl+0 page zoom for a site view
+/// (Linux), which wry offers only on Windows. The level moves between the
+/// browser's steps ([`streamforge::zoom::step`]) and is read back when
+/// the config is saved.
+///
+/// # Arguments
+///
+/// * `webview` - A site view.
+#[cfg(target_os = "linux")]
+fn add_zoom_controls(webview: &WebView) {
+    use gtk::gdk::keys::constants as key;
+    use gtk::gdk::{ModifierType, ScrollDirection};
+    use gtk::glib::Propagation;
+    use gtk::prelude::WidgetExt;
+    use std::cell::Cell;
+    use streamforge::zoom::step;
+    use webkit2gtk::WebViewExt;
+    use wry::WebViewExtUnix;
+
+    let view = webview.webview();
+    // Touchpads scroll in many small deltas: they add up to one step per
+    // whole wheel notch. `Cell` lets the closure change it without `mut`.
+    let scrolled = Cell::new(0.0_f64);
+    view.connect_scroll_event(move |view, event| {
+        if !event.state().contains(ModifierType::CONTROL_MASK) {
+            return Propagation::Proceed;
+        }
+        let larger = match event.direction() {
+            ScrollDirection::Up => Some(true),
+            ScrollDirection::Down => Some(false),
+            ScrollDirection::Smooth => {
+                let total = scrolled.get() + event.delta().1;
+                scrolled.set(if total.abs() < 1.0 { total } else { 0.0 });
+                (total.abs() >= 1.0).then_some(total < 0.0)
+            }
+            // Sideways scrolling does not zoom.
+            _ => None,
+        };
+        if let Some(larger) = larger {
+            view.set_zoom_level(step(view.zoom_level(), larger));
+        }
+        Propagation::Stop
+    });
+    view.connect_key_press_event(|view, event| {
+        if !event.state().contains(ModifierType::CONTROL_MASK) {
+            return Propagation::Proceed;
+        }
+        let pressed = event.keyval();
+        let zoom = if [key::equal, key::plus, key::KP_Add].contains(&pressed) {
+            step(view.zoom_level(), true)
+        } else if [key::minus, key::KP_Subtract].contains(&pressed) {
+            step(view.zoom_level(), false)
+        } else if [key::_0, key::KP_0].contains(&pressed) {
+            1.0
+        } else {
+            return Propagation::Proceed;
+        };
+        view.set_zoom_level(zoom);
+        Propagation::Stop
+    });
+}
+
 /// Serve the app's URL scheme for every web view of `webview`'s browser
 /// profile (Linux): the app's own pages, and the Twitch ad blocker's routed
 /// playlists. Call once, right after the first view is built and before

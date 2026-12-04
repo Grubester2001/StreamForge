@@ -19,8 +19,8 @@ WebView2 Runtime (preinstalled on Windows 11). Linux runs with WebKitGTK
 (checked on Ubuntu in WSL; CI builds and tests x86-64 and ARM64), with the
 menu bar, Jellyfin, the media keys (through MPRIS, which needs a D-Bus
 session bus, as every desktop session has), YouTube's tweaks, Twitch ad
-blocking, the filter lists, SponsorBlock (as a page script) and BetterTTV,
-but without saving the zoom level, which uses WebView2.
+blocking, the filter lists, SponsorBlock (as a page script), BetterTTV and
+the saved zoom level (Ctrl+scroll, Ctrl+= / Ctrl+- / Ctrl+0).
 Video needs GStreamer's codecs (`gstreamer1.0-plugins-good`, `-bad` and
 `gstreamer1.0-libav` on Debian and Ubuntu). Building there needs
 `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,

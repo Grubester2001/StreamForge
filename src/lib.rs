@@ -29,3 +29,4 @@ pub mod random;
 pub mod sponsorblock;
 pub mod twitch_adblock;
 pub mod youtube_tweaks;
+pub mod zoom;

@@ -18,6 +18,10 @@ All notable changes to this project are documented here. The format follows
 - **BetterTTV on Linux**: the app already served BetterTTV from its own
   address and added its script to Twitch's pages, which WebKitGTK runs as
   well; **Settings → BetterTTV on Twitch** now shows on Linux too.
+- **Zoom on Linux**: Ctrl+scroll, Ctrl+= / Ctrl+- and Ctrl+0 zoom the page
+  in the browser's steps (25 % to 500 %), and the level is saved and
+  restored, as on Windows. WebKitGTK reports the level itself, which wry
+  cannot.
 
 ### Changed
 
