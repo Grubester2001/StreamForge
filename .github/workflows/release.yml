@@ -110,6 +110,10 @@ jobs:
             README.md THIRD-PARTY-NOTICES.md LICENSE-MIT LICENSE-APACHE "$name/"
           cp assets/taskbar-icon.png "$name/streamforge.png"
           tar -czf "dist/$name.tar.gz" "$name"
+      - name: AppImage
+        run: |
+          bash packaging/linux/build-appimage.sh target/release/streamforge \
+            "dist/streamforge-${{ github.ref_name }}-linux-${{ matrix.arch }}.AppImage"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}

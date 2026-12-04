@@ -34,7 +34,8 @@ with the bundled ImprovedTube and SponsorBlock extensions inside).
 | `streamforge-<version>-windows-x64-setup.exe` | Windows installer: Start-menu entry, uninstaller, and the WebView2 runtime if it is missing |
 | `streamforge-v<version>-windows-x64.exe` | Windows, portable: run it from anywhere |
 | `streamforge-v<version>-linux-<arch>.deb` | Debian and Ubuntu (`x86_64` or `arm64`): `sudo apt install ./streamforge-....deb` |
-| `streamforge-v<version>-linux-<arch>.tar.gz` | Other Linux distributions: unpack and run `./streamforge` |
+| `streamforge-v<version>-linux-<arch>.AppImage` | Any Linux distribution, no install: `chmod +x` it and run it. WebKitGTK and GTK are inside; video playback still uses the system's GStreamer plugins (`gstreamer1.0-plugins-good`, `-bad` and `gstreamer1.0-libav` on Debian and Ubuntu) |
+| `streamforge-v<version>-linux-<arch>.tar.gz` | Other Linux distributions: unpack and run `./streamforge` (needs WebKitGTK 4.1, GTK 3 and libayatana-appindicator installed) |
 
 Uninstalling keeps the settings and sign-ins in `%APPDATA%\streamforge`
 and `%LOCALAPPDATA%\streamforge`.
@@ -46,6 +47,10 @@ builds the files above and attaches them to a GitHub release with that
 changelog section as its notes. To build the installer locally (with
 [Inno Setup 6](https://jrsoftware.org/isinfo.php)), run
 `iscc /DAppVersion=1.2.0 installer\streamforge.iss` after a release build.
+The AppImage is built on Linux by
+[packaging/linux/build-appimage.sh](packaging/linux/build-appimage.sh)
+(`build-appimage.sh target/release/streamforge streamforge.AppImage`); it
+downloads the pinned linuxdeploy tools it uses.
 
 ## Features
 

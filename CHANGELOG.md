@@ -24,8 +24,10 @@ All notable changes to this project are documented here. The format follows
   users), adds a Start-menu entry and an uninstaller, and downloads and
   installs the WebView2 runtime when it is missing. Uninstalling keeps the
   settings and sign-ins. The portable `.exe` is still published.
-- **Linux downloads**: a `.deb` package (with a desktop entry and icon) and
-  a `.tar.gz`, for x86-64 and ARM64, attached to every release.
+- **Linux downloads**: a `.deb` package (with a desktop entry and icon), an
+  AppImage that carries its own WebKitGTK and GTK (it runs on distributions
+  without them; video still uses the system's GStreamer plugins) and a
+  `.tar.gz`, for x86-64 and ARM64, attached to every release.
 - **SponsorBlock** for YouTube, bundled (release 6.1.7, GPL-3.0), on by
   default: skips sponsor segments and other marked parts of videos.
   **Settings → SponsorBlock…** opens its options in a resizable window.
