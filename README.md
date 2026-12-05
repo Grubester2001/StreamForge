@@ -2,9 +2,7 @@
 
 A Rust desktop app for watching **YouTube**, **Twitch**, **Kick**,
 **Rumble** and **Pluto TV** videos and live streams, your own **Jellyfin** server, and
-listening to **Pandora**, **iHeartRadio** and **Seeburg 1000**. Built on
-the architecture of
-[`ai_youtube_music`](../ai_youtube_music).
+listening to **Pandora**, **iHeartRadio** and **Seeburg 1000**.
 
 ```
 cargo run            # debug build, logs to the console and the log file, devtools enabled
