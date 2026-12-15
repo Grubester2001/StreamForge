@@ -26,7 +26,7 @@
 #define AppName "StreamForge"
 #define AppExe "streamforge.exe"
 #define AppPublisher "Brandon Graeber"
-#define AppUrl "https://github.com/BrandonG2001/StreamForge"
+#define AppUrl "https://github.com/Grubester2001/StreamForge"
 
 [Setup]
 ; A fixed id: every version upgrades the same installation in place.

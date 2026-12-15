@@ -7,7 +7,7 @@ rust-version = "1.90"
 description = "Desktop player for YouTube, Twitch, Kick, Rumble, Pluto TV, Jellyfin, Pandora, iHeartRadio and Seeburg 1000, built on the ai_youtube_music architecture"
 authors = ["Brandon Graeber"]
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/BrandonG2001/StreamForge"
+repository = "https://github.com/Grubester2001/StreamForge"
 readme = "README.md"
 # A desktop app, not a library: never upload it to crates.io by accident.
 publish = false
