@@ -171,8 +171,20 @@
   }
 
   /** `[title, channel]`: from the player bar, or the stream / fixed title. */
+  /** What the page told the browser's media session (the OS media flyout). */
+  const sessionTrack = () => {
+    const meta = navigator.mediaSession?.metadata;
+    return meta?.title ? [meta.title, meta.artist || meta.album || ''] : null;
+  };
+
   const titleAndChannel = () => {
-    if (SITE.title) return [text(SITE.title), text(SITE.artist) || text(SITE.station)];
+    if (SITE.title) {
+      const title = text(SITE.title);
+      if (title) return [title, text(SITE.artist) || text(SITE.station)];
+      // The player bar's markers are missing (iHeartRadio shows a plain title
+      // when it has no page to link to): use the media session instead.
+      return sessionTrack() ?? ['', ''];
+    }
     // A fixed-title station counts as playing media once its player exists.
     if (!SITE.fixedTitle || !media()) return ['', ''];
     if (streamSong) return [streamSong.title, streamSong.artist];
