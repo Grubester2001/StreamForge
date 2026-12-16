@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- iHeartRadio: the track and station are shown again when the player bar has no title link
+  (live stations without a page of their own). They are read from the page's media session
+  instead.
+
 ## [3.0.0] - 2026-12-04
 
 ### Added
