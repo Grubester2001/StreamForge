@@ -118,6 +118,9 @@ pub struct Config {
 
     /// Each site's state, by id. Sites this build does not know are kept.
     /// A `BTreeMap` is a dict kept sorted by key, so the file is stable.
+    /// The entries of sites the user removed while the app runs are left
+    /// out of the file ([`write_sites`]).
+    #[serde(serialize_with = "write_sites")]
     sites: BTreeMap<String, SiteState>,
 
     youtube: YouTubeConfig,
@@ -251,6 +254,32 @@ impl SiteState {
     fn is_custom(&self) -> bool {
         self.name.is_some() && self.home.is_some() && self.domain.is_some()
     }
+
+    /// What is left of a site the user removed while the app runs: its id
+    /// is one of the user's sites registered at startup, but the entry no
+    /// longer describes the site. The site's view may still be open, and
+    /// writing its last page (or another setting) again would leave an
+    /// entry no build can use.
+    ///
+    /// # Arguments
+    ///
+    /// * `registered_custom` - Whether the entry's id is a site the user
+    ///   added that was registered at startup.
+    fn is_removed_site(&self, registered_custom: bool) -> bool {
+        registered_custom && !self.is_custom()
+    }
+}
+
+/// Write the `sites` map without the entries of removed sites
+/// ([`SiteState::is_removed_site`]). Used by serde for `Config::sites`.
+fn write_sites<S: serde::Serializer>(
+    sites: &BTreeMap<String, SiteState>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(sites.iter().filter(|(id, state)| {
+        let registered_custom = Platform::from_id(id).is_some_and(Platform::is_custom);
+        !state.is_removed_site(registered_custom)
+    }))
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -1723,6 +1752,42 @@ mod tests {
         assert_eq!(
             cfg.shortcuts().keys,
             keys(&[("gone.example", "Ctrl+G"), ("mute", "Ctrl+M")])
+        );
+    }
+
+    #[test]
+    fn only_a_removed_sites_leftover_entry_counts_as_removed() {
+        let leftover = SiteState {
+            last_url: "https://tv.example.com/watch/1".into(),
+            ..SiteState::default()
+        };
+        let still_added = SiteState {
+            name: Some("TV".into()),
+            home: Some("https://tv.example.com/".into()),
+            domain: Some("tv.example.com".into()),
+            ..leftover.clone()
+        };
+
+        assert!(leftover.is_removed_site(true));
+        assert!(!still_added.is_removed_site(true));
+        // A built-in site, or one this build does not know, is kept.
+        assert!(!leftover.is_removed_site(false));
+    }
+
+    #[test]
+    fn built_in_and_unknown_site_entries_are_still_written() {
+        let mut cfg: Config = serde_json::from_str(
+            r#"{ "sites": { "newsite": { "lastUrl": "https://n.example/" } } }"#,
+        )
+        .expect("valid config");
+        cfg.set_last_url(Platform::Youtube, "https://www.youtube.com/watch?v=abc");
+
+        let json = serde_json::to_value(&cfg).expect("serialises");
+
+        assert_eq!(json["sites"]["newsite"]["lastUrl"], "https://n.example/");
+        assert_eq!(
+            json["sites"]["youtube"]["lastUrl"],
+            "https://www.youtube.com/watch?v=abc"
         );
     }
 

@@ -25,6 +25,9 @@ All notable changes to this project are documented here. The format follows
   reloaded and logged, instead of leaving a blank view with nothing in
   the log. A page that keeps crashing is reloaded at most three times a
   minute.
+- Removing one of your sites while it is open no longer leaves a bare
+  entry (its last page) for it in config.json: the entries of sites
+  removed while the app runs are left out when the config is written.
 
 ## [3.1.0] - 2026-12-23
 
