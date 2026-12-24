@@ -25,6 +25,8 @@ pub mod config;
 pub mod extensions;
 pub mod http;
 pub mod jellyfin;
+#[cfg(test)]
+mod js_check;
 pub mod platform;
 pub mod random;
 pub mod site_editor;

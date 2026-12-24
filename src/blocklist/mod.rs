@@ -627,6 +627,7 @@ twitch.tv##.stream-display-ad
     #[test]
     fn hiding_script_carries_every_platform() {
         let script = blocklist().hiding_script().expect("rules exist");
+        crate::js_check::assert_parse(&[("hiding.js", &script)]);
 
         assert!(script.contains(r#"["youtube.com",".ytd-promoted-sparkles-web-renderer"#));
         assert!(script.contains(r#"["twitch.tv",".stream-display-ad"#));

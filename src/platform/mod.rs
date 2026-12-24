@@ -675,6 +675,27 @@ mod tests {
     }
 
     #[test]
+    fn every_page_script_parses() {
+        // The defaults switch every optional script on. SponsorBlock's
+        // script is only in the list where it replaces the extension, and
+        // the generic bridge only for sites the user added.
+        let mut scripts = page_scripts(&Config::default());
+        scripts.push(crate::sponsorblock::page_script(true));
+        let added = leak_site(&custom("tv", "https://tv.example.com/", "example.com"));
+        scripts.extend(added.scripts.iter().filter_map(|script| match *script {
+            Script::Always(source) => Some(source.to_owned()),
+            Script::When(..) | Script::Builtin(_) => None,
+        }));
+        // Each script names itself in its first line.
+        let named: Vec<(&str, &str)> = scripts
+            .iter()
+            .map(|source| (source.lines().next().unwrap_or_default(), source.as_str()))
+            .collect();
+
+        crate::js_check::assert_parse(&named);
+    }
+
+    #[test]
     fn speed_controller_skips_the_sites_it_is_off_for() {
         let mut cfg = Config::default();
         cfg.set_site_speed_controller(Platform::Kick, false);

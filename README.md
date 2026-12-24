@@ -7,7 +7,8 @@ listening to **Pandora**, **iHeartRadio** and **Seeburg 1000**.
 ```
 cargo run            # debug build, logs to the console and the log file, devtools enabled
 cargo run --release  # release build, no console window
-cargo test           # unit tests (config, platforms, bridge, link routing, ...)
+cargo test           # unit tests (config, platforms, bridge, link routing, ...); with Node.js
+                     # installed, also checks that every page script parses
 cargo bench          # benchmarks of the ad blockers' hot paths
 pwsh scripts/ci.ps1  # every CI check locally: Windows, then Linux in WSL
 ```
