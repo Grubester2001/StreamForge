@@ -22,8 +22,8 @@ use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, 
 use crate::{
     RESTARTED_FLAG, SettingsWindow, SiteViewSpec, UserEvent, betterttv, build_webview, config,
     create_webview_with_retry, extensions, forward_os_events, jellyfin, mini_player, open_settings,
-    platform_for_url, shortcut_editor, site_editor, sponsorblock, twitch_adblock, url_from_args,
-    window, youtube_tweaks,
+    platform_for_url, settings_page, shortcut_editor, site_editor, sponsorblock, twitch_adblock,
+    url_from_args, window, youtube_tweaks,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -48,7 +48,7 @@ const EXTENSION_WAIT: Duration = Duration::from_secs(5);
 /// Rust drops fields in the order they are declared, so the web views come
 /// before the profile and the windows that host them.
 pub struct App {
-    /// The settings window (an extension's, or Add sites), while it is
+    /// The settings window (an extension's, or the app's own), while it is
     /// open. One at a time: opening another replaces it.
     settings: Option<(Settings, Window, WebView)>,
     /// The site view on screen.
@@ -108,10 +108,8 @@ pub struct App {
 enum Settings {
     /// A bundled extension's settings page.
     Extension(extensions::Bundled),
-    /// Settings → Add sites… (src/site_editor).
-    Sites,
-    /// Settings → Shortcuts… (src/shortcut_editor).
-    Shortcuts,
+    /// The app's own Settings window (src/settings_page).
+    App,
 }
 
 /// The state of side by side.
@@ -152,7 +150,7 @@ impl App {
     ) -> anyhow::Result<Self> {
         let cfg = Config::load();
         // The user's sites join the table before anything asks for a site,
-        // and the Add sites window starts from them.
+        // and the Your sites page starts from them.
         let custom_sites = cfg.custom_sites();
         for err in crate::platform::register(&custom_sites) {
             log::warn!(target: "config", "{err}");
@@ -167,25 +165,10 @@ impl App {
             window::create(event_loop, &cfg).context("could not create the main window")?;
         // Settings → Sites; read once, as the change applies at the next start.
         let sites = cfg.visible_sites();
-        let speed_controller_sites: Vec<Platform> = Platform::all()
-            .iter()
-            .copied()
-            .filter(|&platform| cfg.site_speed_controller(platform))
-            .collect();
         // Before the web view, so the view is laid out below the bar.
         let menu_bar = MenuBar::new(
             &window,
             MenuBarOptions {
-                keep_playing: cfg.options().keep_playing_across_sites,
-                speed_controller: cfg.options().speed_controller,
-                speed_controller_sites: &speed_controller_sites,
-                speed_overlay_corner: cfg.options().speed_overlay_corner,
-                page_theme: cfg.options().page_theme,
-                sponsorblock: cfg.youtube().sponsor_block,
-                betterttv: cfg.twitch().better_ttv,
-                twitch_adblock: cfg.twitch().adblock.enabled,
-                filter_lists: cfg.filter_lists().enabled,
-                youtube: cfg.youtube().tweaks,
                 visible_sites: &sites,
                 side_by_side: cfg.side_by_side().on,
             },
@@ -279,6 +262,7 @@ impl App {
         let unregistered = shortcuts.apply(&proxy, cfg.shortcuts());
         shortcut_editor::set_keys(&cfg.shortcuts().keys, &unregistered);
         crate::page_theme::set_current(cfg.options().page_theme);
+        settings_page::set_config(&cfg);
         #[cfg(target_os = "linux")]
         let media_keys = if cfg.shortcuts().media_keys {
             MediaKeys::register(&proxy)
@@ -472,6 +456,13 @@ impl App {
             UserEvent::CustomSites(sites) => self.set_custom_sites(&sites),
             UserEvent::Restart => self.restart_app(control_flow),
             UserEvent::ShortcutKeys(keys) => self.set_shortcut_keys(keys),
+            UserEvent::Settings(changes) => {
+                for change in changes {
+                    self.apply_setting(change);
+                }
+                // The window's copy now matches what was really applied.
+                settings_page::set_config(&self.cfg);
+            }
         }
     }
 
@@ -1076,15 +1067,9 @@ impl App {
         match action {
             MenuBarAction::Open(platform) => self.open(platform, None),
             MenuBarAction::ExtensionSettings(ext) => self.show_extension_settings(ext, target),
-            MenuBarAction::Extension(ext, on) => self.set_extension(ext, on),
-            MenuBarAction::BetterTtv(on) => self.set_betterttv(on),
-            MenuBarAction::TwitchAdblock(on) => self.set_twitch_adblock(on),
-            MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
-            MenuBarAction::KeepPlaying(on) => self.set_keep_playing(on),
-            MenuBarAction::SpeedController(on) => {
-                self.cfg.set_speed_controller(on);
-                self.save_now();
-                self.apply_speed_controller();
+            MenuBarAction::Settings => {
+                let page = SettingsWindow::app_settings();
+                self.show_settings(Settings::App, &page, target);
             }
             MenuBarAction::MiniPlayer => self.set_mini_player(true),
             MenuBarAction::SideBySide(on) => self.set_side_by_side(on),
@@ -1092,47 +1077,35 @@ impl App {
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }
-            MenuBarAction::AddSites => {
-                self.show_settings(Settings::Sites, &SettingsWindow::site_editor(), target);
-            }
-            MenuBarAction::Shortcuts => {
-                let page = SettingsWindow::shortcut_editor();
-                self.show_settings(Settings::Shortcuts, &page, target);
-            }
-            MenuBarAction::SiteVisible(platform, visible) => {
-                self.set_site_visible(platform, visible);
-            }
-            MenuBarAction::SiteSpeedController(platform, on) => {
-                if self.cfg.set_site_speed_controller(platform, on) {
+            MenuBarAction::Restart => self.restart_app(control_flow),
+        }
+    }
+
+    /// Apply one change from the Settings window: save it, and hand it to
+    /// the open pages where it applies at once.
+    fn apply_setting(&mut self, change: settings_page::Setting) {
+        use settings_page::Setting;
+        match change {
+            Setting::KeepPlaying(on) => self.set_keep_playing(on),
+            Setting::FilterLists(on) => self.set_filter_lists(on),
+            Setting::TwitchAdblock(on) => self.set_twitch_adblock(on),
+            Setting::Extension(ext, on) => self.set_extension(ext, on),
+            Setting::BetterTtv(on) => self.set_betterttv(on),
+            Setting::YoutubeTweaks(tweaks) => self.set_youtube_tweaks(tweaks),
+            Setting::PageTheme(theme) => self.set_page_theme(theme),
+            Setting::SiteVisible(platform, visible) => {
+                // Refused for the last visible site (the window's copy
+                // refused it too, so it still shows it checked).
+                if self.cfg.set_site_visible(platform, visible) {
                     self.save_now();
-                    self.apply_speed_controller();
                 }
             }
-            MenuBarAction::SpeedOverlayCorner(corner) => {
-                self.cfg.set_speed_overlay_corner(corner);
+            Setting::SpeedController(_)
+            | Setting::SpeedOverlayCorner(_)
+            | Setting::SiteSpeedController(..) => {
+                change.apply_to(&mut self.cfg);
                 self.save_now();
                 self.apply_speed_controller();
-            }
-            MenuBarAction::PageTheme(theme) => self.set_page_theme(theme),
-            MenuBarAction::Restart => self.restart_app(control_flow),
-            MenuBarAction::YoutubeHide(part, hidden) => {
-                let mut tweaks = self.cfg.youtube().tweaks;
-                tweaks.set_hidden(part, hidden);
-                self.set_youtube_tweaks(tweaks);
-            }
-            MenuBarAction::YoutubeQuality(quality) => {
-                let tweaks = youtube_tweaks::Tweaks {
-                    quality,
-                    ..self.cfg.youtube().tweaks
-                };
-                self.set_youtube_tweaks(tweaks);
-            }
-            MenuBarAction::YoutubeTheme(theme) => {
-                let tweaks = youtube_tweaks::Tweaks {
-                    theme,
-                    ..self.cfg.youtube().tweaks
-                };
-                self.set_youtube_tweaks(tweaks);
             }
         }
     }
@@ -1163,16 +1136,6 @@ impl App {
                 old.now.platform.display_name()
             );
             self.show_now_playing();
-        }
-    }
-
-    /// Settings → Sites: remember the choice for the next start. Hiding the
-    /// last visible site is refused, and its checkmark put back.
-    fn set_site_visible(&mut self, platform: Platform, visible: bool) {
-        if self.cfg.set_site_visible(platform, visible) {
-            self.save_now();
-        } else if !visible && let Some(bar) = &self.menu_bar {
-            bar.set_site_checked(platform, true);
         }
     }
 
@@ -1325,7 +1288,7 @@ impl App {
         }
     }
 
-    /// The Add sites window saved the user's sites: into config.json, for
+    /// The Your sites page saved the user's sites: into config.json, for
     /// the next start.
     fn set_custom_sites(&mut self, sites: &[crate::platform::CustomSite]) {
         site_editor::set_sites(sites);
@@ -1335,7 +1298,7 @@ impl App {
         }
     }
 
-    /// The Shortcuts window saved the keys: into config.json, and
+    /// The Shortcuts page saved the keys: into config.json, and
     /// registered at once in place of the old ones. The window learns which
     /// keys could not be registered.
     fn set_shortcut_keys(&mut self, keys: std::collections::BTreeMap<String, String>) {

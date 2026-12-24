@@ -18,7 +18,8 @@
 //! | Twitch ad blocking (port of `vaft`)       | [`twitch_adblock`]             |
 //! | Filter-list ad blocking, every site       | [`blocklist`]                  |
 //! | Jellyfin servers and the app's own pages  | [`jellyfin`]                   |
-//! | Add sites window (the user's own sites)   | [`site_editor`]                |
+//! | Settings window (one page per section)    | [`settings_page`]              |
+//! | Your sites page (the user's own sites)    | [`site_editor`]                |
 //! | Tray icon / shortcuts / single instance   | [`tray`], [`shortcuts`], [`instance`] |
 //!
 //! The app does not download or decode video itself. It hosts the real
@@ -55,8 +56,8 @@ mod window;
 // from every module of the app, as if they were declared here.
 use streamforge::blocklist;
 use streamforge::{
-    betterttv, config, extensions, http, jellyfin, page_theme, platform, random, shortcut_editor,
-    site_editor, sponsorblock, twitch_adblock, youtube_tweaks,
+    betterttv, config, extensions, http, jellyfin, page_theme, platform, random, settings_page,
+    shortcut_editor, site_editor, sponsorblock, twitch_adblock, youtube_tweaks,
 };
 
 use app::App;
@@ -191,11 +192,14 @@ enum UserEvent {
         /// As in [`UserEvent::JellyfinConnect`].
         resume: bool,
     },
-    /// The Add sites window saved the user's sites (already checked).
+    /// The Your sites page saved the user's sites (already checked).
     CustomSites(Vec<platform::CustomSite>),
-    /// The Add sites window asked for a restart, so its changes apply.
+    /// The Settings window asked for a restart, so its changes apply.
     Restart,
-    /// The Shortcuts window saved the keys (already checked): each listed
+    /// The Settings window changed these settings (already written into
+    /// its own copy of the config; the app applies them).
+    Settings(Vec<settings_page::Setting>),
+    /// The Shortcuts page saved the keys (already checked): each listed
     /// action's name and key.
     ShortcutKeys(std::collections::BTreeMap<String, String>),
 }
@@ -452,7 +456,7 @@ fn build_webview(spec: &SiteViewSpec<'_>, web_context: &mut WebContext) -> wry::
     attach_site_view(with_app_pages(builder, proxy), spec.window)
 }
 
-/// Serve the app's own pages (Jellyfin's, Add sites) to the web view
+/// Serve the app's own pages (Jellyfin's, the Settings window's) to the web view
 /// `builder` describes. On Linux the scheme is served once for every view
 /// instead ([`serve_app_scheme`]): WebKitGTK registers a scheme for the
 /// whole browser profile, and wry refuses to register it a second time.
@@ -902,7 +906,7 @@ fn with_shared_settings<'a>(
 }
 
 /// What a settings window shows: a bundled extension's settings page, or
-/// one of the app's own pages (Add sites, Shortcuts).
+/// the app's own Settings pages.
 #[derive(Debug, Clone, PartialEq)]
 struct SettingsWindow {
     /// The title bar text.
@@ -938,26 +942,16 @@ impl SettingsWindow {
         }
     }
 
-    /// The Add sites page (src/site_editor).
-    fn site_editor() -> Self {
+    /// The Settings window (src/settings_page), whose list of sections
+    /// also leads to the Your sites and Shortcuts pages: every app page
+    /// stays in it.
+    fn app_settings() -> Self {
         Self {
-            title: "Add sites".to_owned(),
-            url: site_editor::PAGE_URL.to_owned(),
-            own_prefix: site_editor::PAGE_URL.to_owned(),
-            width: 640.0,
-            height: 760.0,
-            resizable: true,
-        }
-    }
-
-    /// The Shortcuts page (src/shortcut_editor).
-    fn shortcut_editor() -> Self {
-        Self {
-            title: "Shortcuts".to_owned(),
-            url: shortcut_editor::PAGE_URL.to_owned(),
-            own_prefix: shortcut_editor::PAGE_URL.to_owned(),
-            width: 600.0,
-            height: 820.0,
+            title: "Settings".to_owned(),
+            url: settings_page::PAGE_URL.to_owned(),
+            own_prefix: jellyfin::PAGES_ORIGIN.to_owned(),
+            width: 820.0,
+            height: 780.0,
             resizable: true,
         }
     }
@@ -1105,11 +1099,16 @@ fn app_page(
     if path.starts_with(betterttv::URL_PATH) {
         return betterttv_file(path);
     }
-    // Only the Shortcuts page has a script: allowed by a value made for
-    // this response alone, which a page could not guess.
-    let nonce = shortcut_editor::is_page(path).then(|| random::alphanumeric(32));
+    // Only the Shortcuts and Settings pages have a script: allowed by a
+    // value made for this response alone, which a page could not guess.
+    let nonce = (shortcut_editor::is_page(path) || settings_page::is_page(path))
+        .then(|| random::alphanumeric(32));
     let (status, html) = if let Some(nonce) = &nonce {
-        shortcut_editor_page(uri, nonce, proxy)
+        if settings_page::is_page(path) {
+            settings_page_page(uri, nonce, proxy)
+        } else {
+            shortcut_editor_page(uri, nonce, proxy)
+        }
     } else if site_editor::is_page(path) {
         site_editor_page(uri, proxy)
     } else {
@@ -1121,8 +1120,8 @@ fn app_page(
     wry::http::Response::builder()
         .status(status)
         .header("Content-Type", "text/html; charset=utf-8")
-        // No scripts but the Shortcuts page's own, and the forms may only
-        // send to the app itself.
+        // No scripts but the Shortcuts and Settings pages' own, and the
+        // forms may only send to the app itself.
         .header(
             "Content-Security-Policy",
             format!(
@@ -1155,7 +1154,7 @@ fn jellyfin_page(uri: &str, proxy: &EventLoopProxy<UserEvent>) -> (u16, String) 
     }
 }
 
-/// Answer a request for one of the Add sites pages (see [`app_page`]).
+/// Answer a request for one of the Your sites pages (see [`app_page`]).
 ///
 /// # Returns
 ///
@@ -1194,6 +1193,29 @@ fn shortcut_editor_page(
         }
         shortcut_editor::PageAction::Forbidden => (403, "Forbidden".to_owned()),
         shortcut_editor::PageAction::NotFound => (404, "Not found".to_owned()),
+    }
+}
+
+/// Answer a request for one of the Settings pages (see [`app_page`]).
+///
+/// # Returns
+///
+/// The HTTP status and the page.
+fn settings_page_page(uri: &str, nonce: &str, proxy: &EventLoopProxy<UserEvent>) -> (u16, String) {
+    match settings_page::page(uri, nonce) {
+        settings_page::PageAction::Show(html) => (200, html),
+        settings_page::PageAction::Apply { html, changes } => {
+            if !changes.is_empty() {
+                let _ = proxy.send_event(UserEvent::Settings(changes));
+            }
+            (200, html)
+        }
+        settings_page::PageAction::Restart(html) => {
+            let _ = proxy.send_event(UserEvent::Restart);
+            (200, html)
+        }
+        settings_page::PageAction::Forbidden => (403, "Forbidden".to_owned()),
+        settings_page::PageAction::NotFound => (404, "Not found".to_owned()),
     }
 }
 

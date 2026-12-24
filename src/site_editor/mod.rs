@@ -1,10 +1,10 @@
-//! The Add sites window (Settings → Add sites…): the user's own sites,
-//! added, changed and removed without editing config.json.
+//! The Your sites page of the Settings window (src/settings_page): the
+//! user's own sites, added, changed and removed without editing config.json.
 //!
-//! The window shows one of the app's own pages, answered from Rust like
-//! the Jellyfin pages (src/jellyfin): [`PAGE_URL`] lists the sites and has
-//! a form for a new one, or for the site being edited, and its buttons send plain form requests back to
-//! the app, guarded by a token. [`page`] answers each request; the app
+//! The page is one of the app's own, answered from Rust like the Jellyfin
+//! pages (src/jellyfin): [`PAGE_URL`] lists the sites and has a form for a
+//! new one, or for the site being edited, and its buttons send plain form
+//! requests back to the app, guarded by a token. [`page`] answers each request; the app
 //! saves the new list ([`PageAction::Save`]) and restarts on request, as
 //! the site table is filled once at startup (src/platform).
 //!
@@ -14,6 +14,7 @@
 
 use crate::jellyfin::{PAGES_ORIGIN, escape_html};
 use crate::platform::{self, CustomSite, CustomSiteError};
+use crate::settings_page::{Nav, nav};
 use std::sync::{LazyLock, RwLock};
 use url::Url;
 
@@ -393,6 +394,7 @@ fn page_html(
     // The app's own values first and the typed ones last, so nothing typed
     // can stand in for a placeholder that is still to be filled.
     crate::page_theme::fill(include_str!("page.html"))
+        .replace("{{NAV}}", &nav(Nav::YourSites))
         .replace("{{ADD_URL}}", &format!("{PAGES_ORIGIN}sites/add"))
         .replace("{{TOKEN}}", token)
         .replace("{{FORM_TITLE}}", form_title)

@@ -17,8 +17,9 @@
 //! | [`platform`]        | Which sites exist and what differs between them    |
 //! | [`random`]          | Random identifiers                                 |
 //! | [`recovery`]        | Reloading a page whose process died                |
-//! | [`shortcut_editor`] | The Shortcuts window: the global shortcuts         |
-//! | [`site_editor`]     | The Add sites window: the user's own sites         |
+//! | [`settings_page`]   | The Settings window: the switches, by section      |
+//! | [`shortcut_editor`] | The Shortcuts page: the global shortcuts           |
+//! | [`site_editor`]     | The Your sites page: the user's own sites          |
 //! | [`twitch_adblock`]  | Twitch ad blocking (a port of `vaft`)              |
 //! | [`youtube_tweaks`]  | YouTube's quality, theme and hidden parts          |
 
@@ -34,6 +35,7 @@ pub mod page_theme;
 pub mod platform;
 pub mod random;
 pub mod recovery;
+pub mod settings_page;
 pub mod shortcut_editor;
 pub mod site_editor;
 pub mod split;

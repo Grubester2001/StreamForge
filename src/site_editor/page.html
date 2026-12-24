@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Add sites</title>
+<title>Your sites</title>
 <style>
 {{THEME_CSS}}
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
-  main { width: min(36rem, 90vw); margin: 1.5rem auto 2rem; }
+  main { max-width: 36rem; margin: 1.5rem 0 2rem; }
   h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
   h2 { font-size: 1.1rem; font-weight: 600; margin: 1.75rem 0 .5rem; }
   p { margin: .5rem 0; color: var(--muted); }
@@ -43,8 +43,9 @@
 </style>
 </head>
 <body>
+{{NAV}}
 <main>
-  <h1>Add sites</h1>
+  <h1>Your sites</h1>
   <p>Add a video or music site that plays in the page. It gets an entry in
      the menu bar and the tray, and the media keys and resume on start work
      there too.</p>

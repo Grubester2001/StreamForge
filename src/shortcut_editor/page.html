@@ -9,7 +9,7 @@
 {{THEME_CSS}}
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
-  main { width: min(36rem, 90vw); margin: 1.5rem auto 2rem; }
+  main { max-width: 36rem; margin: 1.5rem 0 2rem; }
   h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
   p { margin: .5rem 0; color: var(--muted); }
   ul { list-style: none; margin: 1rem 0; padding: 0; }
@@ -31,6 +31,7 @@
 </style>
 </head>
 <body>
+{{NAV}}
 <main>
   <h1>Shortcuts</h1>
   <p>Keys that work from anywhere, also while StreamForge is hidden or another app

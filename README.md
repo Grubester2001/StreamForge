@@ -64,12 +64,19 @@ downloads the pinned linuxdeploy tools it uses.
 - **Switch sites** with the menu bar (one entry per site) at the top of
   the window, or the tray's "Open ..." entries. The app reopens
   the site you used last.
+- **One Settings window** (**Settings → Settings…**): every setting on one
+  page per section (General, YouTube, Speed controls, Sites, Your sites,
+  Shortcuts, Appearance), listed down the side. Changes apply as you make
+  them. The menu bar's Settings menu keeps the quick switches (Mini
+  player, Side by side, Swap panes), the Jellyfin servers and the
+  extension windows. Below, **Settings… → General** means the General
+  section of that window.
 - **Keep listening while you browse another site**: switching site while a
   video or song plays keeps it playing, hidden. Opening that site again
   shows it where it is; once something starts playing on the site you are
   on, the hidden one is closed. Play/Pause, Next and Previous (tray, media
-  keys) go to the hidden one until then. Switch it off with **Settings →
-  Keep playing when switching sites**.
+  keys) go to the hidden one until then. Switch it off with **Settings… →
+  General → Keep playing when switching sites**.
 - **Two sites side by side** (**Settings → Side by side**): a stream and a
   video, or a video and its chat, in two panes of the window, both
   playing. Clicking a pane makes it the active one: the menu bar opens
@@ -82,12 +89,12 @@ downloads the pinned linuxdeploy tools it uses.
   keyboard) work without the mouse. The split, its divider and the other site are
   remembered between runs. The mini player and fullscreen show only the
   active pane.
-- **Themes for the app's own pages** (Add sites, Shortcuts, Jellyfin
+- **Themes for the app's own pages** (the Settings window, Jellyfin
   servers): dark by default, or light, dark blue or gray, under
-  **Settings → Page theme**. The pages already open change at once.
-- **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
-  unchecked sites leave the menu bar and the tray after **Settings → Restart
-  to apply**.
+  **Settings… → Appearance**. The pages already open change at once.
+- **Hide sites you do not use**: **Settings… → Sites** has a checkbox per
+  site; unchecked sites leave the menu bar and the tray after a restart
+  (**Restart now** there, or **Settings → Restart to apply**).
 - **Playback speed on every site**, with the keys of the VideoSpeed Controller
   extension: `S` / `D` slower / faster, `R` reset, `G` preferred speed (1.8),
   `Z` / `X` back / forward 10 s, `V` show or hide the overlay. See
@@ -111,19 +118,19 @@ downloads the pinned linuxdeploy tools it uses.
   saved.
 - **YouTube ad blocking** (on by default), ported from ai_youtube_music: removes the
   ad entries from YouTube's player data so the player never schedules them.
-- **Twitch ad blocking** (on by default; **menu bar → Settings → Block
+- **Twitch ad blocking** (on by default; **Settings… → General → Block
   Twitch ads** switches it live): a Rust port of
   [TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions)'
   `vaft` script, on Windows and Linux. When an ad starts, the stream is
   swapped for an ad-free copy, and a "Blocking ads" notice shows over the
   player. See
   [Twitch ad blocking](#twitch-ad-blocking) below.
-- **Filter lists** (on by default; **menu bar → Settings → Block ads with
-  filter lists** switches it live): the lists uBlock Origin uses (EasyList,
+- **Filter lists** (on by default; **Settings… → General → Block ads
+  with filter lists** switches it live): the lists uBlock Origin uses (EasyList,
   EasyPrivacy, uBlock filters and uBlock privacy) block ad and tracker
   requests and hide ad elements on every site, with Brave's ad-block
   engine, on Windows and Linux. See [Filter lists](#filter-lists) below.
-- **YouTube tweaks** (**Settings → YouTube**, applied at once, also on
+- **YouTube tweaks** (**Settings… → YouTube**, applied at once, also on
   Linux): the video quality to play at (the best the video has, up to the
   one picked), YouTube's own dark theme or a black one, and switches that
   hide Shorts, Playables, the AI summary and "Ask YouTube", promotions
@@ -140,7 +147,7 @@ downloads the pinned linuxdeploy tools it uses.
   marked. **Settings → SponsorBlock…** opens its options. On Linux a page
   script skips the segments instead (sponsors only, by default). See
   [SponsorBlock and BetterTTV](#sponsorblock-and-betterttv) below.
-- **BetterTTV** (off by default; **Settings → BetterTTV on Twitch**): more
+- **BetterTTV** (off by default; **Settings… → General**): more
   emotes and chat features on Twitch. Switching it on downloads it from its
   official release.
 - **Jellyfin** at home and away: enter your server's addresses once
@@ -152,12 +159,12 @@ downloads the pinned linuxdeploy tools it uses.
   media widget (GNOME, KDE, ...) shows the site, channel and title and has
   working buttons.
 - **Sites of your own**: any video or music site that plays in the page
-  can be added with **Settings → Add sites…** (or in config.json) and gets
+  can be added under **Settings… → Your sites** (or in config.json) and gets
   a menu entry, the tray, the media keys and resume on start. See
   [Your own sites](#your-own-sites) below.
 - **Global shortcuts** of your own, for play/pause, next, previous,
   seeking, mute, the mini player, showing the window and switching sites.
-  None are set by default; set them under **Settings → Shortcuts…**, see
+  None are set by default; set them under **Settings… → Shortcuts**, see
   [Shortcuts](#shortcuts) below.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
@@ -204,7 +211,7 @@ changes are overwritten when the app saves on exit.
     "overrideUserAgent": false,      // try this if Google sign-in refuses the app
     "customWindowTitle": "My Player",// optional; default follows the page title
     "zoomFactor": 1.0,
-    "speedController": true,         // playback-speed keys and overlay (Settings → Speed controls)
+    "speedController": true,         // playback-speed keys and overlay (Settings… → Speed controls)
     "speedOverlayCorner": "top-left", // or top-right, bottom-left, bottom-right
     "pageTheme": "dark",             // the app's own pages: dark, light, dark-blue or gray
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
@@ -221,8 +228,8 @@ changes are overwritten when the app saves on exit.
   "sites": {                         // one entry per site, by id
     "kick": {
       "lastUrl": "https://kick.com/somechannel",  // reopened by resumeOnStart; updated automatically
-      "hidden": false,               // left out of the menu bar and tray (Settings → Sites)
-      "speedControllerOff": true     // no speed controls here (Settings → Speed controls); only written when true
+      "hidden": false,               // left out of the menu bar and tray (Settings… → Sites)
+      "speedControllerOff": true     // no speed controls here (Settings… → Speed controls); only written when true
     }
     // ...and "youtube", "twitch", "rumble", "pluto", "jellyfin", "pandora",
     // "iheartradio", "seeburg", and any site you add (see Your own sites)
@@ -233,7 +240,7 @@ changes are overwritten when the app saves on exit.
     "sponsorBlockCategories": ["sponsor"], // Linux: the segment kinds to skip
     "quality": "auto",               // or "hd2160", "hd1440", "hd1080", "hd720", "large" (480p)
     "theme": "youtube",              // or "dark", "black"
-    "hideShorts": false,             // the switches under Settings → YouTube
+    "hideShorts": false,             // the switches under Settings… → YouTube
     "hidePlayables": false,
     "hideAi": false,
     "hidePromotions": true,
@@ -246,7 +253,7 @@ changes are overwritten when the app saves on exit.
   },
   "twitch": {
     "adblock": {
-      "enabled": true,                                  // also: menu bar → Settings
+      "enabled": true,                                  // also: Settings… → General
       "backupPlayerTypes": ["embed", "popout", "autoplay"],
       "fallbackPlayerType": "embed",
       "forceAccessTokenPlayerType": "popout",
@@ -255,7 +262,7 @@ changes are overwritten when the app saves on exit.
       "playerBufferingFix": true
       // ...and the rest of the script's settings, see below
     },
-    "betterTtv": false                 // download and run BetterTTV (menu bar → Settings)
+    "betterTtv": false                 // download and run BetterTTV (Settings… → General)
   },
   "jellyfin": {
     "servers": [                     // tried in this order; set on the app's Jellyfin page
@@ -264,7 +271,7 @@ changes are overwritten when the app saves on exit.
     ]
   },
   "filterLists": {
-    "enabled": true,                 // also: menu bar → Settings
+    "enabled": true,                 // also: Settings… → General
     "lists": [                       // any uBlock Origin / Adblock Plus list URLs
       "https://easylist.to/easylist/easylist.txt",
       "https://easylist.to/easylist/easyprivacy.txt",
@@ -399,9 +406,9 @@ inside the Brave browser).
 
 ## Your own sites
 
-**Settings → Add sites…** opens a window for this: enter the site's name
+**Settings… → Your sites** is the page for this: enter the site's name
 and home page (the domain is taken from the home page unless you give
-one), and **Add site**. The window lists the sites you added, each with
+one), and **Add site**. The page lists the sites you added, each with
 **Edit** and **Remove** buttons, and says why one it lists was not added.
 **Edit** fills the form with the site, to change its name, home page,
 domain or sign-in domains in place; it keeps its last page and its
@@ -444,7 +451,7 @@ A shortcut gives an action a key that works from anywhere, also while the
 window is hidden or another app has the focus
 ([src/shortcuts.rs](src/shortcuts.rs)).
 
-**Settings → Shortcuts…** opens a window listing every action: click an
+**Settings… → Shortcuts** lists every action: click an
 action's box and press the keys (Backspace clears it), then **Save**. The
 keys apply at once, and the window marks any key the app could not take
 (another app already uses it). A key needs `Ctrl`, `Alt`, `Shift` or
@@ -489,7 +496,7 @@ itself).
 A page script, [src/platform/youtube/tweaks.js](src/platform/youtube/tweaks.js),
 written into every YouTube page with the settings from `config.json`
 ([src/youtube_tweaks.rs](src/youtube_tweaks.rs)). Changing a setting under
-**Settings → YouTube** saves it and hands it to the open pages at once.
+**Settings… → YouTube** saves it and hands it to the open pages at once.
 
 - **Quality**: when a video loads, the player is set to the best quality the
   video has, up to the one picked. "Auto" leaves it to YouTube.
@@ -510,14 +517,14 @@ the WebView2 profile, unused).
 
 **SponsorBlock** is bundled: its unmodified release files live in [extensions/sponsorblock](extensions/sponsorblock), are
 compiled into the `.exe`, and are installed into WebView2 on first run.
-**Settings → SponsorBlock on YouTube** switches it (`"sponsorBlock"`), and
+**Settings… → General → SponsorBlock on YouTube** switches it (`"sponsorBlock"`), and
 **Settings → SponsorBlock…** opens its options page in a window. Each
 extension is reinstalled only when its own files change, so updating one
 keeps the other's settings. SponsorBlock is GPL-3.0; its source is at
 <https://github.com/ajayyy/SponsorBlock>.
 
 **BetterTTV** is not bundled: its license does not allow redistributing it.
-Switching on **Settings → BetterTTV on Twitch** (`"betterTtv"`) makes the
+Switching on **Settings… → General → BetterTTV on Twitch** (`"betterTtv"`) makes the
 app download the latest `betterttv.tar.gz` from
 [its GitHub releases](https://github.com/night/betterttv/releases) to
 `%LOCALAPPDATA%\streamforge\betterttv` (Linux: `~/.local/share/streamforge/betterttv`;
@@ -534,7 +541,7 @@ page script instead ([src/sponsorblock.rs](src/sponsorblock.rs),
 video opens, the app asks the SponsorBlock API for its segments, naming the
 video only by the first four characters of its SHA-256 hash (as the
 extension does), and the page skips them as the video plays, with a short
-"Skipped: sponsor" notice. The same **Settings → SponsorBlock on YouTube**
+"Skipped: sponsor" notice. The same **SponsorBlock on YouTube**
 switch turns it on and off; `youtube.sponsorBlockCategories` picks which
 kinds of segment are skipped (`sponsor` by default; also `selfpromo`,
 `interaction`, `intro`, `outro`, `preview`, `filler`,
@@ -560,7 +567,7 @@ where WebKitGTK cannot load extensions.
 - The overlay in the video's top-left corner shows the speed; hover it for
   `-` and `+` buttons, and click the number to reset. To move it to
   another corner (away from a site's own buttons), pick one under
-  **Settings → Speed controls → Overlay corner** (saved as
+  **Settings… → Speed controls → Overlay corner** (saved as
   `options.speedOverlayCorner`).
 - The keys act on the largest video on the page, and are ignored while you
   type and while Ctrl, Alt, Shift or the Windows key is held.
@@ -568,9 +575,9 @@ where WebKitGTK cannot load extensions.
   once, so a speed chosen in the site's own menu is left alone.
 - Live streams are left at 1.0x and get no overlay.
 - To turn it off on one site (for example where the overlay covers the
-  site's own buttons), uncheck that site under **Settings → Speed
+  site's own buttons), uncheck that site under **Settings… → Speed
   controls** (saved as `sites.<id>.speedControllerOff`). To turn it off
-  everywhere, uncheck **Settings → Speed controls → Speed controls on
+  everywhere, uncheck **Settings… → Speed controls → Speed controls on
   videos** (saved as `options.speedController`). Each of these changes
   applies at once, to the pages already open too.
 
@@ -640,6 +647,7 @@ config code never need to know which site is open.
 | [src/window.rs](src/window.rs) | window creation, off-screen check, debounced geometry saving |
 | [src/views.rs](src/views.rs) | the site views: which one is shown, kept playing or closed |
 | [src/menu_bar.rs](src/menu_bar.rs) | the menu bar: one entry per site, and Settings on the right |
+| [src/settings_page/](src/settings_page) | the Settings window: one page per section, applied as you change it |
 | [src/extensions.rs](src/extensions.rs) | unpacks and installs the bundled extension (SponsorBlock) |
 | [src/youtube_tweaks.rs](src/youtube_tweaks.rs), [src/platform/youtube/tweaks.js](src/platform/youtube/tweaks.js) | YouTube's quality, theme and hidden parts |
 | [src/betterttv.rs](src/betterttv.rs) | downloads BetterTTV and serves its files to Twitch |
@@ -669,8 +677,8 @@ config pick it up automatically.
   WebView2 identifies as Edge. Dismiss it, or set `overrideUserAgent`.
 - `adblock` relies on YouTube's current player data format and may stop
   working when YouTube changes it. If videos stop loading, set it to `false`.
-- A filter list can occasionally break part of a site. Switch **Settings →
-  Block ads with filter lists** off to check; if that fixes it, remove the
+- A filter list can occasionally break part of a site. Switch **Settings… →
+  General → Block ads with filter lists** off to check; if that fixes it, remove the
   list responsible from `filterLists.lists`.
 - While a site plays in the background, the app runs a second web view,
   which uses as much memory as another browser tab (a few hundred MB).

@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **One Settings window** (**Settings → Settings…**) holds every setting
+  the Settings menu used to: the switches (now under General), YouTube's
+  tweaks, the speed controls, the sites to show, your own sites (formerly
+  the Add sites window), the shortcuts and the page theme, one page per
+  section with a list of the sections down the side. Each change applies
+  as soon as it is made. The menu keeps the sites and the quick switches:
+  Mini player, Side by side, Swap panes, Jellyfin servers, the extension
+  windows and Restart to apply.
+
 ## [3.2.0] - 2026-12-23
 
 ### Added

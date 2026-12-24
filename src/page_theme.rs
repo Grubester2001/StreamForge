@@ -1,6 +1,6 @@
-//! The colours of the app's own pages (Add sites, Shortcuts, the Jellyfin
+//! The colours of the app's own pages (the Settings window, the Jellyfin
 //! pages): dark by default, or light, dark blue or gray, picked under
-//! Settings → Page theme.
+//! Settings… → Appearance.
 //!
 //! Every page carries all four themes as CSS variables ([`CSS`]) and picks
 //! one with the `data-theme` attribute of its `<html>` element ([`fill`]).

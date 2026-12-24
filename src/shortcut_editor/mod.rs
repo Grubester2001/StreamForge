@@ -1,7 +1,8 @@
-//! The Shortcuts window (Settings → Shortcuts…): the global shortcuts, set
-//! by pressing the keys instead of editing config.json.
+//! The Shortcuts page of the Settings window (src/settings_page): the
+//! global shortcuts, set by pressing the keys instead of editing
+//! config.json.
 //!
-//! Like the Add sites window (src/site_editor), this is one of the app's
+//! Like the Your sites page (src/site_editor), this is one of the app's
 //! own pages, answered from Rust: [`PAGE_URL`] lists every action with its
 //! key, and Save sends them back as a plain form request, guarded by a
 //! token. The page's one script, allowed by a nonce the app gives each
@@ -18,6 +19,7 @@
 
 use crate::jellyfin::{PAGES_ORIGIN, escape_html};
 use crate::platform::Platform;
+use crate::settings_page::{Nav, nav};
 use global_hotkey::hotkey::{HotKey, Modifiers};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -296,6 +298,7 @@ impl Page<'_> {
         // so nothing typed can stand in for a placeholder still to be
         // filled.
         crate::page_theme::fill(include_str!("page.html"))
+            .replace("{{NAV}}", &nav(Nav::Shortcuts))
             .replace("{{HEAD}}", &head)
             .replace("{{SAVE_URL}}", &format!("{PAGES_ORIGIN}shortcuts/save"))
             .replace("{{TOKEN}}", self.token)

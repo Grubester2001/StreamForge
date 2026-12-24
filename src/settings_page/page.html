@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings</title>
+<style>
+{{THEME_CSS}}
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 36rem; margin: 1.5rem 0 2rem; }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
+  h2 { font-size: 1.05rem; font-weight: 600; margin: 1.5rem 0 .25rem; }
+  p { margin: .5rem 0 1rem; color: var(--muted); }
+  label.check { display: flex; align-items: center; gap: .6rem; padding: .55rem .75rem;
+                margin: .35rem 0; background: var(--card); border: 1px solid var(--card-border);
+                border-radius: 6px; cursor: pointer; }
+  label.check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
+  label.select { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+                 padding: .45rem .75rem; margin: .35rem 0; background: var(--card);
+                 border: 1px solid var(--card-border); border-radius: 6px; }
+  select { min-width: 12rem; padding: .3rem .5rem; background: var(--input); color: var(--fg);
+           border: 1px solid var(--input-border); border-radius: 6px; font: inherit; }
+  select:focus, label.check input:focus-visible { outline: 2px solid var(--accent);
+                                                   outline-offset: 1px; }
+  button { margin-top: 1rem; padding: .5rem 1.2rem; border: 0; border-radius: 6px;
+           background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600;
+           cursor: pointer; }
+  button:hover { background: var(--accent-hover); }
+  button.secondary { background: var(--secondary); color: var(--on-secondary); }
+  button.secondary:hover { background: var(--secondary-hover); }
+  /* The script sends each change at once, so the Save button is only for pages without it. */
+  form.live button.save { display: none; }
+</style>
+</head>
+<body>
+{{NAV}}
+<main>
+  <h1>{{TITLE}}</h1>
+  <p>{{INTRO}}</p>
+  <form class="settings" method="get" action="{{SAVE_URL}}">
+    {{FIELDS}}
+    <input type="hidden" name="token" value="{{TOKEN}}">
+    <button type="submit" class="save">Save</button>
+  </form>
+  {{EXTRA}}
+</main>
+<script nonce="{{NONCE}}">
+  // Send the form as soon as a control changes, so each change applies at
+  // once. `location.replace` leaves no history entry behind, so Back never
+  // sends a form again, and the scroll position is put back afterwards.
+  'use strict';
+  const SCROLL_KEY = 'streamforge.settings.scroll';
+  const saved = sessionStorage.getItem(SCROLL_KEY);
+  if (saved !== null) {
+    sessionStorage.removeItem(SCROLL_KEY);
+    window.scrollTo(0, Number(saved));
+  }
+  // The address shown is the page's own, not its save.
+  if (location.pathname.endsWith('/save')) {
+    history.replaceState(null, '', location.pathname.slice(0, -'/save'.length));
+  }
+  const form = document.querySelector('form.settings');
+  form.classList.add('live');
+  form.addEventListener('change', () => {
+    sessionStorage.setItem(SCROLL_KEY, String(window.scrollY));
+    const query = new URLSearchParams(new FormData(form));
+    location.replace(`${form.action}?${query}`);
+  });
+</script>
+</body>
+</html>
