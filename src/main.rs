@@ -55,8 +55,8 @@ mod window;
 // from every module of the app, as if they were declared here.
 use streamforge::blocklist;
 use streamforge::{
-    betterttv, config, extensions, http, jellyfin, platform, random, site_editor, sponsorblock,
-    twitch_adblock, youtube_tweaks,
+    betterttv, config, extensions, http, jellyfin, platform, random, shortcut_editor, site_editor,
+    sponsorblock, twitch_adblock, youtube_tweaks,
 };
 
 use app::App;
@@ -195,6 +195,9 @@ enum UserEvent {
     CustomSites(Vec<platform::CustomSite>),
     /// The Add sites window asked for a restart, so its changes apply.
     Restart,
+    /// The Shortcuts window saved the keys (already checked): each listed
+    /// action's name and key.
+    ShortcutKeys(std::collections::BTreeMap<String, String>),
 }
 
 fn main() {
@@ -831,7 +834,7 @@ fn with_shared_settings<'a>(
 }
 
 /// What a settings window shows: a bundled extension's settings page, or
-/// the app's Add sites page.
+/// one of the app's own pages (Add sites, Shortcuts).
 #[derive(Debug, Clone, PartialEq)]
 struct SettingsWindow {
     /// The title bar text.
@@ -875,6 +878,18 @@ impl SettingsWindow {
             own_prefix: site_editor::PAGE_URL.to_owned(),
             width: 640.0,
             height: 760.0,
+            resizable: true,
+        }
+    }
+
+    /// The Shortcuts page (src/shortcut_editor).
+    fn shortcut_editor() -> Self {
+        Self {
+            title: "Shortcuts".to_owned(),
+            url: shortcut_editor::PAGE_URL.to_owned(),
+            own_prefix: shortcut_editor::PAGE_URL.to_owned(),
+            width: 600.0,
+            height: 820.0,
             resizable: true,
         }
     }
@@ -1019,20 +1034,28 @@ fn app_page(
     if path.starts_with(betterttv::URL_PATH) {
         return betterttv_file(path);
     }
-    let (status, html) = if site_editor::is_page(path) {
+    // Only the Shortcuts page has a script: allowed by a value made for
+    // this response alone, which a page could not guess.
+    let nonce = shortcut_editor::is_page(path).then(|| random::alphanumeric(32));
+    let (status, html) = if let Some(nonce) = &nonce {
+        shortcut_editor_page(uri, nonce, proxy)
+    } else if site_editor::is_page(path) {
         site_editor_page(uri, proxy)
     } else {
         jellyfin_page(uri, proxy)
     };
+    let script_src = nonce
+        .map(|nonce| format!("; script-src 'nonce-{nonce}'"))
+        .unwrap_or_default();
     wry::http::Response::builder()
         .status(status)
         .header("Content-Type", "text/html; charset=utf-8")
-        // The pages have no scripts, and their form may only send to the
-        // app itself.
+        // No scripts but the Shortcuts page's own, and the forms may only
+        // send to the app itself.
         .header(
             "Content-Security-Policy",
             format!(
-                "default-src 'none'; style-src 'unsafe-inline'; form-action {}",
+                "default-src 'none'; style-src 'unsafe-inline'; form-action {}{script_src}",
                 jellyfin::PAGES_ORIGIN
             ),
         )
@@ -1079,6 +1102,27 @@ fn site_editor_page(uri: &str, proxy: &EventLoopProxy<UserEvent>) -> (u16, Strin
         }
         site_editor::PageAction::Forbidden => (403, "Forbidden".to_owned()),
         site_editor::PageAction::NotFound => (404, "Not found".to_owned()),
+    }
+}
+
+/// Answer a request for one of the Shortcuts pages (see [`app_page`]).
+///
+/// # Returns
+///
+/// The HTTP status and the page.
+fn shortcut_editor_page(
+    uri: &str,
+    nonce: &str,
+    proxy: &EventLoopProxy<UserEvent>,
+) -> (u16, String) {
+    match shortcut_editor::page(uri, nonce) {
+        shortcut_editor::PageAction::Show(html) => (200, html),
+        shortcut_editor::PageAction::Save { html, keys } => {
+            let _ = proxy.send_event(UserEvent::ShortcutKeys(keys));
+            (200, html)
+        }
+        shortcut_editor::PageAction::Forbidden => (403, "Forbidden".to_owned()),
+        shortcut_editor::PageAction::NotFound => (404, "Not found".to_owned()),
     }
 }
 

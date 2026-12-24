@@ -1178,6 +1178,28 @@ impl Config {
         &self.shortcuts
     }
 
+    /// Replace the keys of the actions the Shortcuts window lists. Other
+    /// entries (a site that is gone, an action of a newer build) are kept.
+    ///
+    /// # Arguments
+    ///
+    /// * `keys` - Each listed action's key; the ones without a key left
+    ///   out.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the setting.
+    pub fn set_shortcut_keys(&mut self, keys: BTreeMap<String, String>) -> bool {
+        let mut next = self.shortcuts.keys.clone();
+        next.retain(|name, _| !crate::shortcut_editor::is_action(name));
+        next.extend(keys);
+        if next == self.shortcuts.keys {
+            return false;
+        }
+        self.shortcuts.keys = next;
+        true
+    }
+
     /// The `youtube` section (read-only).
     pub fn youtube(&self) -> &YouTubeConfig {
         &self.youtube
@@ -1666,6 +1688,28 @@ mod tests {
         let json = serde_json::to_value(&cfg).expect("serialises");
         assert_eq!(json["options"]["speedController"], false);
         assert_eq!(json["options"]["keepPlayingAcrossSites"], false);
+    }
+
+    #[test]
+    fn shortcut_keys_are_replaced_but_unknown_names_kept() {
+        let mut cfg: Config = serde_json::from_str(
+            r#"{ "shortcuts": { "keys": { "next": "Ctrl+N", "gone.example": "Ctrl+G" } } }"#,
+        )
+        .expect("valid config");
+        let keys = |entries: &[(&str, &str)]| {
+            entries
+                .iter()
+                .map(|(name, key)| ((*name).to_owned(), (*key).to_owned()))
+                .collect::<BTreeMap<_, _>>()
+        };
+
+        assert!(cfg.set_shortcut_keys(keys(&[("mute", "Ctrl+M")])));
+        assert!(!cfg.set_shortcut_keys(keys(&[("mute", "Ctrl+M")])));
+
+        assert_eq!(
+            cfg.shortcuts().keys,
+            keys(&[("gone.example", "Ctrl+G"), ("mute", "Ctrl+M")])
+        );
     }
 
     #[test]

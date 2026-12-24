@@ -149,7 +149,8 @@ downloads the pinned linuxdeploy tools it uses.
   [Your own sites](#your-own-sites) below.
 - **Global shortcuts** of your own, for play/pause, next, previous,
   seeking, mute, the mini player, showing the window and switching sites.
-  None are set by default; see [Shortcuts](#shortcuts) below.
+  None are set by default; set them under **Settings → Shortcuts…**, see
+  [Shortcuts](#shortcuts) below.
 - **Links to other sites open in your default browser**. Google and
   Twitch sign-in stay in the app.
 - **Open a video or stream from the command line**:
@@ -430,9 +431,19 @@ seen.
 
 ## Shortcuts
 
-`shortcuts.keys` in config.json gives an action a key that works from
-anywhere, also while the window is hidden or another app has the focus
-([src/shortcuts.rs](src/shortcuts.rs)). Changes apply at the next start.
+A shortcut gives an action a key that works from anywhere, also while the
+window is hidden or another app has the focus
+([src/shortcuts.rs](src/shortcuts.rs)).
+
+**Settings → Shortcuts…** opens a window listing every action: click an
+action's box and press the keys (Backspace clears it), then **Save**. The
+keys apply at once, and the window marks any key the app could not take
+(another app already uses it). A key needs `Ctrl`, `Alt`, `Shift` or
+`Super` unless it is `F1`–`F24` or a media key, so a plain letter is
+never taken from every other app.
+
+The window writes `shortcuts.keys` in config.json, which can also be
+edited by hand (then the change applies at the next start):
 
 ```jsonc
 "shortcuts": {

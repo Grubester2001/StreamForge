@@ -17,6 +17,12 @@ All notable changes to this project are documented here. The format follows
   page, domain or sign-in domains in place instead of removing and adding
   it again. The site keeps its last page and its switches unless its
   domain changes.
+- **Shortcuts window** (**Settings → Shortcuts…**): every action that can
+  have a global shortcut, each with a box that records the keys pressed.
+  Saving applies the keys at once, without a restart, and marks any key
+  another app already holds. Plain keys without Ctrl, Alt, Shift or Super
+  are refused (except F1–F24 and the media keys), as is the same key for
+  two actions.
 
 ### Changed
 

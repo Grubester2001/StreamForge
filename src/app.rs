@@ -22,8 +22,8 @@ use crate::views::{NowPlaying, OpenPlan, SiteView, ViewId, controls_background, 
 use crate::{
     RESTARTED_FLAG, SettingsWindow, SiteViewSpec, UserEvent, betterttv, build_webview, config,
     create_webview_with_retry, extensions, forward_os_events, jellyfin, mini_player, open_settings,
-    platform_for_url, site_editor, sponsorblock, twitch_adblock, url_from_args, window,
-    youtube_tweaks,
+    platform_for_url, shortcut_editor, site_editor, sponsorblock, twitch_adblock, url_from_args,
+    window, youtube_tweaks,
 };
 use anyhow::Context;
 use std::path::Path;
@@ -66,7 +66,7 @@ pub struct App {
     window: Window,
     tray: Option<Tray>,
     /// The global shortcuts (and, off Linux, the media keys).
-    _shortcuts: Option<Shortcuts>,
+    shortcuts: Shortcuts,
     /// Linux: the MPRIS player the desktop's media keys reach.
     #[cfg(target_os = "linux")]
     media_keys: Option<MediaKeys>,
@@ -110,6 +110,8 @@ enum Settings {
     Extension(extensions::Bundled),
     /// Settings → Add sites… (src/site_editor).
     Sites,
+    /// Settings → Shortcuts… (src/shortcut_editor).
+    Shortcuts,
 }
 
 /// The state of side by side.
@@ -272,10 +274,9 @@ impl App {
         } else {
             None
         };
-        let shortcuts = Shortcuts::register(&proxy, cfg.shortcuts())
-            .map_err(|e| log::warn!(target: "shortcuts", "{e}"))
-            .ok()
-            .flatten();
+        let mut shortcuts = Shortcuts::default();
+        let unregistered = shortcuts.apply(&proxy, cfg.shortcuts());
+        shortcut_editor::set_keys(&cfg.shortcuts().keys, &unregistered);
         #[cfg(target_os = "linux")]
         let media_keys = if cfg.shortcuts().media_keys {
             MediaKeys::register(&proxy)
@@ -295,7 +296,7 @@ impl App {
             menu_bar,
             window,
             tray,
-            _shortcuts: shortcuts,
+            shortcuts,
             #[cfg(target_os = "linux")]
             media_keys,
             twitch_adblock,
@@ -468,6 +469,7 @@ impl App {
             }
             UserEvent::CustomSites(sites) => self.set_custom_sites(&sites),
             UserEvent::Restart => self.restart_app(control_flow),
+            UserEvent::ShortcutKeys(keys) => self.set_shortcut_keys(keys),
         }
     }
 
@@ -1026,6 +1028,10 @@ impl App {
             MenuBarAction::AddSites => {
                 self.show_settings(Settings::Sites, &SettingsWindow::site_editor(), target);
             }
+            MenuBarAction::Shortcuts => {
+                let page = SettingsWindow::shortcut_editor();
+                self.show_settings(Settings::Shortcuts, &page, target);
+            }
             MenuBarAction::SiteVisible(platform, visible) => {
                 self.set_site_visible(platform, visible);
             }
@@ -1259,6 +1265,17 @@ impl App {
             log::info!(target: "config", "{} site(s) of your own saved", sites.len());
             self.save_now();
         }
+    }
+
+    /// The Shortcuts window saved the keys: into config.json, and
+    /// registered at once in place of the old ones. The window learns which
+    /// keys could not be registered.
+    fn set_shortcut_keys(&mut self, keys: std::collections::BTreeMap<String, String>) {
+        if self.cfg.set_shortcut_keys(keys) {
+            self.save_now();
+        }
+        let unregistered = self.shortcuts.apply(&self.proxy, self.cfg.shortcuts());
+        shortcut_editor::set_keys(&self.cfg.shortcuts().keys, &unregistered);
     }
 
     /// Settings → a bundled extension's switch: install or enable it, or

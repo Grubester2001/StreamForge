@@ -6,6 +6,7 @@
 //!                               │ Mini player                              │
 //!                               │ Jellyfin servers…                        │
 //!                               │ Add sites…                               │
+//!                               │ Shortcuts…                               │
 //!                               │ SponsorBlock…                            │
 //!                               │──────────────────────────────────────────│
 //!                               │ ✓ Keep playing when switching sites      │
@@ -22,8 +23,8 @@
 //! ```
 //!
 //! One entry per platform opens that site's home page. "Settings", on the
-//! right, holds the Jellyfin server page, the Add sites window
-//! (src/site_editor), the bundled extensions' settings
+//! right, holds the Jellyfin server page, the Add sites and Shortcuts
+//! windows (src/site_editor, src/shortcut_editor), the bundled extensions' settings
 //! windows (usable while that extension is installed), switches, YouTube's
 //! tweaks (quality, theme and hidden parts; src/youtube_tweaks.rs), the
 //! speed controls (on or off, and per site), and the sites to show. The
@@ -67,6 +68,8 @@ pub enum MenuBarAction {
     JellyfinServers,
     /// Open the Add sites window (the user's own sites).
     AddSites,
+    /// Open the Shortcuts window (the global shortcuts).
+    Shortcuts,
     /// Switch to the mini player (the tray switches it back; the bar is
     /// hidden meanwhile).
     MiniPlayer,
@@ -294,6 +297,9 @@ impl MenuBar {
         let add_sites = MenuItem::new("Add sites…", true, None);
         items.push((add_sites.id().clone(), MenuBarAction::AddSites));
         let _ = settings.append(&add_sites);
+        let shortcuts = MenuItem::new("Shortcuts…", true, None);
+        items.push((shortcuts.id().clone(), MenuBarAction::Shortcuts));
+        let _ = settings.append(&shortcuts);
         // `cfg!(windows)` is a plain `bool` constant: unlike `#[cfg(windows)]`
         // the code behind it is still compiled (and checked) everywhere.
         // Disabled until WebView2 reports the extension installed.
@@ -983,6 +989,11 @@ mod tests {
             bar.items
                 .iter()
                 .any(|(_, action)| *action == MenuBarAction::AddSites)
+        );
+        assert!(
+            bar.items
+                .iter()
+                .any(|(_, action)| *action == MenuBarAction::Shortcuts)
         );
     }
 
