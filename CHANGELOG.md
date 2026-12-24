@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-23
+
 ### Changed
 
 - **One Settings window** (**Settings → Settings…**) holds every setting
@@ -469,7 +471,8 @@ All notable changes to this project are documented here. The format follows
 - Twitch ad blocking, a Rust port of TwitchAdSolutions' `vaft` script
   (version 37.0.0), toggled from Settings in the menu bar.
 
-[Unreleased]: https://github.com/Grubester2001/StreamForge/compare/v3.2.0...HEAD
+[Unreleased]: https://github.com/Grubester2001/StreamForge/compare/v4.0.0...HEAD
+[4.0.0]: https://github.com/Grubester2001/StreamForge/compare/v3.2.0...v4.0.0
 [3.2.0]: https://github.com/Grubester2001/StreamForge/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Grubester2001/StreamForge/compare/v3.0.0...v3.1.0
 [3.0.0]: https://github.com/Grubester2001/StreamForge/compare/v2.0.0...v3.0.0
