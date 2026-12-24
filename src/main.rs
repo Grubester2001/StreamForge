@@ -482,6 +482,51 @@ fn with_app_pages<'a>(
     builder
 }
 
+/// Reload `webview`'s page when its web process dies (Linux): WebKitGTK
+/// leaves a blank view behind otherwise, with nothing in the log. A page
+/// that keeps dying is left blank after a few tries a minute
+/// ([`streamforge::recovery::ReloadBudget`]).
+///
+/// # Arguments
+///
+/// * `webview` - A site view or a settings window's view.
+#[cfg(target_os = "linux")]
+fn add_crash_recovery(webview: &WebView) {
+    use std::cell::Cell;
+    use std::time::Instant;
+    use streamforge::recovery::ReloadBudget;
+    use webkit2gtk::{WebProcessTerminationReason as Reason, WebViewExt};
+    use wry::WebViewExtUnix;
+
+    // `Cell` lets the handler update the budget without `mut`.
+    let budget = Cell::new(ReloadBudget::default());
+    webview
+        .webview()
+        .connect_web_process_terminated(move |view, reason| {
+            let page = view.uri().map(|uri| uri.to_string()).unwrap_or_default();
+            let why = match reason {
+                Reason::Crashed => "crashed",
+                Reason::ExceededMemoryLimit => "ran out of memory",
+                // The app's own doing, or a reason a newer WebKit added
+                // (the enum is `#[non_exhaustive]`, so a catch-all is
+                // required): leave it.
+                _ => return,
+            };
+            let mut next = budget.get();
+            let reload = next.try_reload(Instant::now());
+            budget.set(next);
+            if reload {
+                log::warn!(target: "webview", "the page process {why} on {page}; reloading");
+                view.reload();
+            } else {
+                log::error!(
+                    target: "webview",
+                    "the page process {why} on {page} again; not reloading it any more this minute"
+                );
+            }
+        });
+}
+
 /// Ctrl+scroll, Ctrl+= / Ctrl+- and Ctrl+0 page zoom for a site view
 /// (Linux), which wry offers only on Windows. The level moves between the
 /// browser's steps ([`streamforge::zoom::step`]) and is read back when
@@ -978,7 +1023,10 @@ fn open_settings(
     match attach(builder, &settings_window) {
         Ok(view) => {
             #[cfg(target_os = "linux")]
-            add_zoom_controls(&view);
+            {
+                add_zoom_controls(&view);
+                add_crash_recovery(&view);
+            }
             settings_window.set_visible(true);
             Some((settings_window, view))
         }

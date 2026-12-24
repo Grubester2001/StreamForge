@@ -1658,7 +1658,10 @@ fn into_site_view(
 ) -> SiteView {
     restore_zoom(&webview, hooks.cfg);
     #[cfg(target_os = "linux")]
-    crate::add_zoom_controls(&webview);
+    {
+        crate::add_zoom_controls(&webview);
+        crate::add_crash_recovery(&webview);
+    }
     #[cfg(windows)]
     let twitch_interceptor = hooks.twitch_adblock.and_then(|engine| {
         let proxy = hooks.proxy.clone();

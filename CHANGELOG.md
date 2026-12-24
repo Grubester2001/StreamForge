@@ -15,6 +15,13 @@ All notable changes to this project are documented here. The format follows
   it the keyboard, as a click in it would, so side by side works without
   the mouse. Both shortcuts are listed in the Shortcuts window.
 
+### Fixed
+
+- Linux: a page whose WebKit process crashes or runs out of memory is
+  reloaded and logged, instead of leaving a blank view with nothing in
+  the log. A page that keeps crashing is reloaded at most three times a
+  minute.
+
 ## [3.1.0] - 2026-12-23
 
 ### Added
