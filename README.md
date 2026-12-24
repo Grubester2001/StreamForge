@@ -543,8 +543,8 @@ where WebKitGTK cannot load extensions.
   site's own buttons), uncheck that site under **Settings → Speed
   controls** (saved as `sites.<id>.speedControllerOff`). To turn it off
   everywhere, uncheck **Settings → Speed controls → Speed controls on
-  videos** (saved as `options.speedController`). Either change applies
-  after **Settings → Restart to apply**.
+  videos** (saved as `options.speedController`). Either change applies at
+  once, to the pages already open too.
 
 **Volume.** Kick and Pluto TV start every video at their own default
 volume, so the app remembers the volume and mute state there

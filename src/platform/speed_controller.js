@@ -21,17 +21,24 @@
 // each newly loaded video, so a speed picked in the site's own menu is never
 // fought over.
 //
-// Rust fills in the hosts of the sites it is switched off for (Settings →
-// Speed controls; src/platform/mod.rs: `speed_controller_script`).
+// It runs on every page but stays idle while switched off (Settings → Speed
+// controls), for all sites or for this one. Rust fills in the settings
+// (src/platform/mod.rs: `speed_controller_script`) and hands changed ones to
+// open pages through `window.__appSpeedController.apply`, also when a page
+// loads, so a page whose script predates a change gets it too.
 // =============================================================================
 (() => {
   'use strict';
 
-  const OFF_HOSTS = __OFF_HOSTS__;
-  const pageHost = location.hostname;
-  if (OFF_HOSTS.some((d) => pageHost === d || pageHost.endsWith(`.${d}`))) return;
   if (window.top !== window || window.__speedController) return;
   window.__speedController = true;
+
+  // { on: bool, offHosts: [domain, ...] }
+  let settings = __SETTINGS__;
+  const pageHost = location.hostname;
+  /** On for all sites, and not switched off for this one. */
+  const active = () =>
+    settings.on && !settings.offHosts.some((d) => pageHost === d || pageHost.endsWith(`.${d}`));
 
   const STEP = 0.1;
   const MIN_SPEED = 0.1;
@@ -146,7 +153,8 @@
     requestAnimationFrame(() => {
       placeQueued = false;
       const rect = current && current.isConnected ? current.getBoundingClientRect() : null;
-      const show = overlayOn && rect && rect.width >= MIN_OVERLAY_WIDTH && !isLive(current);
+      const show =
+        active() && overlayOn && rect && rect.width >= MIN_OVERLAY_WIDTH && !isLive(current);
       host.hidden = !show;
       if (!show) return;
       // Inside the fullscreen element, or it would not be drawn.
@@ -205,6 +213,7 @@
 
   /** Give a newly loaded video the remembered speed, once per source. */
   const applyRemembered = (video) => {
+    if (!active()) return;
     const source = video.currentSrc;
     if (appliedTo.get(video) === source) return;
     appliedTo.set(video, source);
@@ -244,6 +253,7 @@
   window.addEventListener(
     'keydown',
     (event) => {
+      if (!active()) return; // the site keeps every key
       if (event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
       if (event.isComposing || isTyping(event)) return;
       const key = event.key.toLowerCase();
@@ -268,4 +278,12 @@
     },
     true,
   );
+
+  // New settings from the app: the overlay shows or hides at once.
+  window.__appSpeedController = {
+    apply(next) {
+      settings = next;
+      place();
+    },
+  };
 })();

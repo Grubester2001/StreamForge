@@ -12,7 +12,8 @@ All notable changes to this project are documented here. The format follows
   switch for all sites and a checkbox for each site, so the speed overlay
   can be turned off where it covers the site's own buttons (Jellyfin's back
   arrow, for one). Saved as `speedControllerOff` in the site's entry in
-  config.json.
+  config.json. Both switches apply at once, without a restart: the open
+  pages show or hide the controls straight away.
 - The tests check that every page script, filled in as the app fills it,
   is valid JavaScript (with `node --check`; skipped where Node.js is not
   installed, required on CI). A script that does not parse fails silently

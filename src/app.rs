@@ -509,8 +509,11 @@ impl App {
             self.activate(view);
             return;
         }
-        // A fresh Twitch page: BetterTTV (when on) starts in it.
-        let twitch_ready = platform == Platform::Twitch && matches!(msg, BridgeMessage::Ready);
+        // A fresh page gets the speed settings as they are now: its script
+        // was filled when the view was made. A fresh Twitch page also
+        // starts BetterTTV (when on).
+        let ready = matches!(msg, BridgeMessage::Ready);
+        let twitch_ready = ready && platform == Platform::Twitch;
         let on_screen = view == self.active.id;
         // A new page or video on screen: the mini view must follow it.
         let refresh_mini = on_screen
@@ -552,8 +555,14 @@ impl App {
                 on_screen,
             },
         );
-        if twitch_ready && let Some(site) = self.views().find(|v| v.id == view) {
-            self.load_betterttv(&site.webview);
+        if ready && let Some(site) = self.views().find(|v| v.id == view) {
+            run_script(
+                &site.webview,
+                &crate::platform::speed_controller_apply_js(&self.cfg),
+            );
+            if twitch_ready {
+                self.load_betterttv(&site.webview);
+            }
         }
         if let Some(video_id) = new_video {
             self.fetch_sponsor_segments(view, video_id);
@@ -1004,10 +1013,9 @@ impl App {
             MenuBarAction::FilterLists(on) => self.set_filter_lists(on),
             MenuBarAction::KeepPlaying(on) => self.set_keep_playing(on),
             MenuBarAction::SpeedController(on) => {
-                // Its script is given to each view when the view is made,
-                // so the change shows after "Restart to apply".
                 self.cfg.set_speed_controller(on);
                 self.save_now();
+                self.apply_speed_controller();
             }
             MenuBarAction::MiniPlayer => self.set_mini_player(true),
             MenuBarAction::SideBySide(on) => self.set_side_by_side(on),
@@ -1021,9 +1029,9 @@ impl App {
                 self.set_site_visible(platform, visible);
             }
             MenuBarAction::SiteSpeedController(platform, on) => {
-                // As for the switch above: views made from now on.
                 if self.cfg.set_site_speed_controller(platform, on) {
                     self.save_now();
+                    self.apply_speed_controller();
                 }
             }
             MenuBarAction::Restart => self.restart_app(control_flow),
@@ -1226,6 +1234,15 @@ impl App {
         }
         self.settings = open_settings(target, page, &self.cfg, &self.proxy, &mut self.web_context)
             .map(|(window, view)| (which, window, view));
+    }
+
+    /// Settings → Speed controls changed: the open pages show or hide the
+    /// speed controls at once.
+    fn apply_speed_controller(&self) {
+        let js = crate::platform::speed_controller_apply_js(&self.cfg);
+        for view in self.views() {
+            run_script(&view.webview, &js);
+        }
     }
 
     /// The Add sites window saved the user's sites: into config.json, for

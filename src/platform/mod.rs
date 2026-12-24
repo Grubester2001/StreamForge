@@ -486,8 +486,7 @@ impl Platform {
 /// of all platforms (each returns early on hosts that are not its own, so
 /// switching site needs no web view rebuild), the volume memory for the
 /// sites that forget the volume, the click report (for side by side),
-/// then the speed controller when `options.speedController` is on (it
-/// skips the sites it is switched off for).
+/// then the speed controller (idle where it is switched off).
 ///
 /// # Arguments
 ///
@@ -503,16 +502,33 @@ pub fn page_scripts(cfg: &Config) -> Vec<String> {
         .collect();
     scripts.push(volume_memory_script());
     scripts.push(include_str!("clicks.js").to_owned());
-    if cfg.options().speed_controller {
-        scripts.push(speed_controller_script(cfg));
-    }
+    scripts.push(speed_controller_script(cfg));
     scripts
 }
 
-/// speed_controller.js, told the hosts of the sites whose speed controls
-/// are switched off: each site's domain, or for Jellyfin, which has none,
-/// its servers' hosts.
+/// speed_controller.js, with the settings in `cfg`.
 fn speed_controller_script(cfg: &Config) -> String {
+    include_str!("speed_controller.js").replacen("__SETTINGS__", &speed_settings(cfg), 1)
+}
+
+/// JavaScript that hands the speed settings in `cfg` to an open page,
+/// which shows or hides the speed controls at once (a no-op on a page
+/// without the speed controller).
+///
+/// # Arguments
+///
+/// * `cfg` - The settings now.
+pub fn speed_controller_apply_js(cfg: &Config) -> String {
+    format!(
+        "window.__appSpeedController?.apply({});",
+        speed_settings(cfg)
+    )
+}
+
+/// The speed controller's settings as a JavaScript object literal: whether
+/// it is on, and the hosts of the sites it is switched off for (each
+/// site's domain, or for Jellyfin, which has none, its servers' hosts).
+fn speed_settings(cfg: &Config) -> String {
     // `Cow` holds the built-in domains borrowed and the server hosts owned,
     // so only the latter allocate.
     let mut off_hosts: Vec<std::borrow::Cow<'static, str>> = Vec::new();
@@ -529,9 +545,8 @@ fn speed_controller_script(cfg: &Config) -> String {
             ),
         }
     }
-    // A JSON array of strings is also a valid JavaScript array literal.
-    let off_hosts = serde_json::to_string(&off_hosts).expect("a list of strings serialises");
-    include_str!("speed_controller.js").replacen("__OFF_HOSTS__", &off_hosts, 1)
+    // JSON is also a valid JavaScript object literal.
+    serde_json::json!({ "on": cfg.options().speed_controller, "offHosts": off_hosts }).to_string()
 }
 
 /// volume_memory.js, told the domains of the sites that forget the volume.
@@ -661,17 +676,22 @@ mod tests {
     }
 
     #[test]
-    fn speed_controller_follows_its_option() {
-        let has_speed_controller = |cfg: &Config| {
-            page_scripts(cfg)
-                .iter()
-                .any(|s| s.contains("__speedController"))
-        };
+    fn speed_controller_runs_everywhere_and_follows_its_option() {
         let off: Config = serde_json::from_str(r#"{ "options": { "speedController": false } }"#)
             .expect("valid config");
 
-        assert!(has_speed_controller(&Config::default()));
-        assert!(!has_speed_controller(&off));
+        let script = speed_controller_script(&off);
+
+        assert!(script.contains(r#"let settings = {"offHosts":[],"on":false};"#));
+        assert!(
+            page_scripts(&off)
+                .iter()
+                .any(|s| s.contains("__speedController"))
+        );
+        assert_eq!(
+            speed_controller_apply_js(&off),
+            r#"window.__appSpeedController?.apply({"offHosts":[],"on":false});"#
+        );
     }
 
     #[test]
@@ -703,9 +723,9 @@ mod tests {
         let none_off = speed_controller_script(&Config::default());
         let kick_off = speed_controller_script(&cfg);
 
-        assert!(none_off.contains("const OFF_HOSTS = [];"));
-        assert!(kick_off.contains(r#"const OFF_HOSTS = ["kick.com"];"#));
-        assert!(!kick_off.contains("__OFF_HOSTS__"));
+        assert!(none_off.contains(r#"{"offHosts":[],"on":true}"#));
+        assert!(kick_off.contains(r#"{"offHosts":["kick.com"],"on":true}"#));
+        assert!(!kick_off.contains("__SETTINGS__"));
     }
 
     #[test]

@@ -329,8 +329,8 @@ pub struct Options {
 
     /// Playback-speed keys and overlay on the sites' videos (see
     /// src/platform/speed_controller.js), switched under Settings, and
-    /// per site with `sites.<id>.speedControllerOff`. Applied at the next
-    /// start.
+    /// per site with `sites.<id>.speedControllerOff`. Applied at once to
+    /// the open pages.
     pub speed_controller: bool,
 
     /// Switching site while something plays keeps it playing, hidden, until
@@ -1190,7 +1190,7 @@ impl Config {
         self.filter_lists.enabled = on;
     }
 
-    /// Switch the speed controller on or off for the next start (menu bar).
+    /// Switch the speed controller on or off (menu bar).
     ///
     /// # Arguments
     ///
@@ -1213,8 +1213,7 @@ impl Config {
             .is_some_and(|site| site.speed_controller_off)
     }
 
-    /// Switch the speed controls on or off for one site, for views made
-    /// from now on (menu bar).
+    /// Switch the speed controls on or off for one site (menu bar).
     ///
     /// # Arguments
     ///

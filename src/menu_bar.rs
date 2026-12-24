@@ -27,8 +27,8 @@
 //! windows (usable while that extension is installed), switches, YouTube's
 //! tweaks (quality, theme and hidden parts; src/youtube_tweaks.rs), the
 //! speed controls (on or off, and per site), and the sites to show. The
-//! speed controls and the sites apply at the next start, hence "Restart to
-//! apply"; the other switches take effect immediately.
+//! sites apply at the next start, hence "Restart to apply"; the other
+//! switches take effect immediately.
 //!
 //! Uses `muda` (the menu crate behind tray-icon), so clicks arrive through
 //! the same `MenuEvent` handler as the tray menu (see `UserEvent::Menu` in
@@ -81,7 +81,7 @@ pub enum MenuBarAction {
     YoutubeQuality(Quality),
     /// A theme was picked under Settings → YouTube → Theme.
     YoutubeTheme(Theme),
-    /// Restart the app (to apply the speed controls and Settings → Sites).
+    /// Restart the app (to apply Settings → Sites).
     Restart,
 }
 
@@ -501,8 +501,7 @@ fn sites_submenu(visible: &[Platform], toggles: &mut Vec<Toggle>) -> tray_icon::
 }
 
 /// Settings → Speed controls: the switch for all sites, then one checkbox
-/// per site. Both apply to views made from then on, so at the latest after
-/// "Restart to apply".
+/// per site. Both apply at once: the app hands the change to the open pages.
 ///
 /// # Arguments
 ///
@@ -520,7 +519,7 @@ fn speed_submenu(
 
     let speed = Submenu::new("Speed controls", true);
     let all = CheckMenuItem::new(
-        "Speed controls on videos (at restart)",
+        "Speed controls on videos",
         true,
         options.speed_controller,
         None,
