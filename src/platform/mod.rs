@@ -486,8 +486,8 @@ impl Platform {
 /// of all platforms (each returns early on hosts that are not its own, so
 /// switching site needs no web view rebuild), the volume memory for the
 /// sites that forget the volume, the click report (for side by side),
-/// then the speed controller when
-/// `options.speedController` is on.
+/// then the speed controller when `options.speedController` is on (it
+/// skips the sites it is switched off for).
 ///
 /// # Arguments
 ///
@@ -504,9 +504,34 @@ pub fn page_scripts(cfg: &Config) -> Vec<String> {
     scripts.push(volume_memory_script());
     scripts.push(include_str!("clicks.js").to_owned());
     if cfg.options().speed_controller {
-        scripts.push(include_str!("speed_controller.js").to_owned());
+        scripts.push(speed_controller_script(cfg));
     }
     scripts
+}
+
+/// speed_controller.js, told the hosts of the sites whose speed controls
+/// are switched off: each site's domain, or for Jellyfin, which has none,
+/// its servers' hosts.
+fn speed_controller_script(cfg: &Config) -> String {
+    // `Cow` holds the built-in domains borrowed and the server hosts owned,
+    // so only the latter allocate.
+    let mut off_hosts: Vec<std::borrow::Cow<'static, str>> = Vec::new();
+    for &platform in Platform::all() {
+        if cfg.site_speed_controller(platform) {
+            continue;
+        }
+        match platform.domain() {
+            Some(domain) => off_hosts.push(domain.into()),
+            None => off_hosts.extend(
+                crate::jellyfin::servers()
+                    .iter()
+                    .filter_map(|server| server.host_str().map(|host| host.to_owned().into())),
+            ),
+        }
+    }
+    // A JSON array of strings is also a valid JavaScript array literal.
+    let off_hosts = serde_json::to_string(&off_hosts).expect("a list of strings serialises");
+    include_str!("speed_controller.js").replacen("__OFF_HOSTS__", &off_hosts, 1)
 }
 
 /// volume_memory.js, told the domains of the sites that forget the volume.
@@ -647,6 +672,19 @@ mod tests {
 
         assert!(has_speed_controller(&Config::default()));
         assert!(!has_speed_controller(&off));
+    }
+
+    #[test]
+    fn speed_controller_skips_the_sites_it_is_off_for() {
+        let mut cfg = Config::default();
+        cfg.set_site_speed_controller(Platform::Kick, false);
+
+        let none_off = speed_controller_script(&Config::default());
+        let kick_off = speed_controller_script(&cfg);
+
+        assert!(none_off.contains("const OFF_HOSTS = [];"));
+        assert!(kick_off.contains(r#"const OFF_HOSTS = ["kick.com"];"#));
+        assert!(!kick_off.contains("__OFF_HOSTS__"));
     }
 
     #[test]

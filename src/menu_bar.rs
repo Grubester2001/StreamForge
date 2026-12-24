@@ -9,13 +9,13 @@
 //!                               │ SponsorBlock…                            │
 //!                               │──────────────────────────────────────────│
 //!                               │ ✓ Keep playing when switching sites      │
-//!                               │ ✓ Speed controls on videos (at restart)  │
 //!                               │ ✓ Block Twitch ads                       │
 //!                               │ ✓ Block ads with filter lists            │
 //!                               │ ✓ SponsorBlock on YouTube                │
 //!                               │   BetterTTV on Twitch                    │
 //!                               │──────────────────────────────────────────│
 //!                               │ YouTube                                ▸ │
+//!                               │ Speed controls                         ▸ │
 //!                               │ Sites                                  ▸ │
 //!                               │ Restart to apply                         │
 //!                               └──────────────────────────────────────────┘
@@ -25,8 +25,8 @@
 //! right, holds the Jellyfin server page, the Add sites window
 //! (src/site_editor), the bundled extensions' settings
 //! windows (usable while that extension is installed), switches, YouTube's
-//! tweaks (quality, theme and hidden parts; src/youtube_tweaks.rs), and the
-//! sites to show. The
+//! tweaks (quality, theme and hidden parts; src/youtube_tweaks.rs), the
+//! speed controls (on or off, and per site), and the sites to show. The
 //! speed controls and the sites apply at the next start, hence "Restart to
 //! apply"; the other switches take effect immediately.
 //!
@@ -73,6 +73,8 @@ pub enum MenuBarAction {
     SideBySide(bool),
     /// A site's checkbox under Settings → Sites now reads `visible`.
     SiteVisible(Platform, bool),
+    /// A site's checkbox under Settings → Speed controls now reads `on`.
+    SiteSpeedController(Platform, bool),
     /// A checkbox under Settings → YouTube now reads `hidden`.
     YoutubeHide(Hide, bool),
     /// A quality was picked under Settings → YouTube → Quality.
@@ -95,6 +97,8 @@ enum Switch {
     BetterTtv,
     /// Whether this site is in the menu bar and the tray.
     Site(Platform),
+    /// Whether this site's videos get the speed controls.
+    SiteSpeed(Platform),
     /// Whether this part of YouTube's pages is hidden.
     YoutubeHide(Hide),
 }
@@ -111,6 +115,7 @@ impl Switch {
             Switch::Extension(ext) => MenuBarAction::Extension(ext, on),
             Switch::BetterTtv => MenuBarAction::BetterTtv(on),
             Switch::Site(platform) => MenuBarAction::SiteVisible(platform, on),
+            Switch::SiteSpeed(platform) => MenuBarAction::SiteSpeedController(platform, on),
             Switch::YoutubeHide(part) => MenuBarAction::YoutubeHide(part, on),
         }
     }
@@ -154,6 +159,9 @@ pub struct MenuBarOptions<'a> {
     pub keep_playing: bool,
     /// Initial state of "Speed controls on videos".
     pub speed_controller: bool,
+    /// The sites whose checkbox under Settings → Speed controls starts
+    /// checked.
+    pub speed_controller_sites: &'a [Platform],
     /// Initial state of "SponsorBlock on YouTube".
     pub sponsorblock: bool,
     /// Initial state of "BetterTTV on Twitch".
@@ -233,15 +241,6 @@ impl MenuBar {
                 ),
                 Switch::KeepPlaying,
             ),
-            (
-                CheckMenuItem::new(
-                    "Speed controls on videos (at restart)",
-                    true,
-                    options.speed_controller,
-                    None,
-                ),
-                Switch::SpeedController,
-            ),
         ];
         // Windows asks the lists about each request, Linux has WebKit apply
         // them as a content filter (src/blocklist).
@@ -317,6 +316,7 @@ impl MenuBar {
             &mut toggles,
             &mut choices,
         ));
+        let _ = settings.append(&speed_submenu(&options, &mut toggles));
         let _ = settings.append(&sites_submenu(options.visible_sites, &mut toggles));
         let restart = MenuItem::new("Restart to apply", true, None);
         items.push((restart.id().clone(), MenuBarAction::Restart));
@@ -498,6 +498,47 @@ fn sites_submenu(visible: &[Platform], toggles: &mut Vec<Toggle>) -> tray_icon::
         toggles.push((item, Switch::Site(platform)));
     }
     sites
+}
+
+/// Settings → Speed controls: the switch for all sites, then one checkbox
+/// per site. Both apply to views made from then on, so at the latest after
+/// "Restart to apply".
+///
+/// # Arguments
+///
+/// * `options` - The initial states.
+/// * `toggles` - Gets the checkboxes.
+///
+/// # Returns
+///
+/// The submenu, to be added to Settings.
+fn speed_submenu(
+    options: &MenuBarOptions<'_>,
+    toggles: &mut Vec<Toggle>,
+) -> tray_icon::menu::Submenu {
+    use tray_icon::menu::{PredefinedMenuItem, Submenu};
+
+    let speed = Submenu::new("Speed controls", true);
+    let all = CheckMenuItem::new(
+        "Speed controls on videos (at restart)",
+        true,
+        options.speed_controller,
+        None,
+    );
+    let _ = speed.append(&all);
+    toggles.push((all, Switch::SpeedController));
+    let _ = speed.append(&PredefinedMenuItem::separator());
+    for &platform in Platform::all() {
+        let item = CheckMenuItem::new(
+            platform.display_name(),
+            true,
+            options.speed_controller_sites.contains(&platform),
+            None,
+        );
+        let _ = speed.append(&item);
+        toggles.push((item, Switch::SiteSpeed(platform)));
+    }
+    speed
 }
 
 /// Show `menu` as `window`'s bar, dark to match both sites' dark themes.
@@ -762,6 +803,7 @@ mod tests {
         side_by_side: true,
         keep_playing: true,
         speed_controller: true,
+        speed_controller_sites: Platform::BUILT_IN,
         sponsorblock: true,
         betterttv: true,
         twitch_adblock: true,
@@ -783,11 +825,16 @@ mod tests {
         visible_sites: Platform::BUILT_IN,
     };
 
-    /// The checkboxes of the Settings menu itself (not of a submenu).
+    /// The checkboxes that are not one per site or per part of YouTube.
     fn other_switches(bar: &MenuBar) -> usize {
         bar.toggles
             .iter()
-            .filter(|(_, switch)| !matches!(switch, Switch::Site(_) | Switch::YoutubeHide(_)))
+            .filter(|(_, switch)| {
+                !matches!(
+                    switch,
+                    Switch::Site(_) | Switch::SiteSpeed(_) | Switch::YoutubeHide(_)
+                )
+            })
             .count()
     }
 
@@ -860,9 +907,43 @@ mod tests {
         }
         assert_eq!(
             bar.toggles.len() - other_switches(&bar),
-            Platform::all().len() + Hide::ALL.len()
+            2 * Platform::all().len() + Hide::ALL.len()
         );
         assert!(bar.items.iter().any(|(_, a)| *a == MenuBarAction::Restart));
+    }
+
+    #[test]
+    fn speed_controls_have_a_checkbox_per_site() {
+        let on = [Platform::Youtube, Platform::Twitch];
+        let bar = MenuBar::build(MenuBarOptions {
+            speed_controller_sites: &on,
+            ..ALL_ON
+        });
+
+        let (item, _) = bar
+            .toggles
+            .iter()
+            .find(|(_, switch)| *switch == Switch::SiteSpeed(Platform::Jellyfin))
+            .expect("a checkbox for Jellyfin");
+        let event = MenuEvent {
+            id: item.id().clone(),
+        };
+
+        assert!(!item.is_checked());
+        for (item, switch) in &bar.toggles {
+            if let Switch::SiteSpeed(platform) = switch {
+                assert_eq!(item.is_checked(), on.contains(platform));
+            }
+        }
+        // A click toggles the checkbox before the event arrives, so the
+        // action reports the state it reads now.
+        assert_eq!(
+            bar.action_for(&event),
+            Some(MenuBarAction::SiteSpeedController(
+                Platform::Jellyfin,
+                false
+            ))
+        );
     }
 
     #[test]

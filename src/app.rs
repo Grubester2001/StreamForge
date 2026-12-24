@@ -165,12 +165,18 @@ impl App {
             window::create(event_loop, &cfg).context("could not create the main window")?;
         // Settings → Sites; read once, as the change applies at the next start.
         let sites = cfg.visible_sites();
+        let speed_controller_sites: Vec<Platform> = Platform::all()
+            .iter()
+            .copied()
+            .filter(|&platform| cfg.site_speed_controller(platform))
+            .collect();
         // Before the web view, so the view is laid out below the bar.
         let menu_bar = MenuBar::new(
             &window,
             MenuBarOptions {
                 keep_playing: cfg.options().keep_playing_across_sites,
                 speed_controller: cfg.options().speed_controller,
+                speed_controller_sites: &speed_controller_sites,
                 sponsorblock: cfg.youtube().sponsor_block,
                 betterttv: cfg.twitch().better_ttv,
                 twitch_adblock: cfg.twitch().adblock.enabled,
@@ -1013,6 +1019,12 @@ impl App {
             }
             MenuBarAction::SiteVisible(platform, visible) => {
                 self.set_site_visible(platform, visible);
+            }
+            MenuBarAction::SiteSpeedController(platform, on) => {
+                // As for the switch above: views made from now on.
+                if self.cfg.set_site_speed_controller(platform, on) {
+                    self.save_now();
+                }
             }
             MenuBarAction::Restart => self.restart_app(control_flow),
             MenuBarAction::YoutubeHide(part, hidden) => {

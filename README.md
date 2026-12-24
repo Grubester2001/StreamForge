@@ -209,7 +209,8 @@ changes are overwritten when the app saves on exit.
   "sites": {                         // one entry per site, by id
     "kick": {
       "lastUrl": "https://kick.com/somechannel",  // reopened by resumeOnStart; updated automatically
-      "hidden": false                // left out of the menu bar and tray (Settings → Sites)
+      "hidden": false,               // left out of the menu bar and tray (Settings → Sites)
+      "speedControllerOff": true     // no speed controls here (Settings → Speed controls); only written when true
     }
     // ...and "youtube", "twitch", "rumble", "pluto", "jellyfin", "pandora",
     // "iheartradio", "seeburg", and any site you add (see Your own sites)
@@ -537,8 +538,12 @@ where WebKitGTK cannot load extensions.
 - The speed is remembered per site and given to each newly loaded video
   once, so a speed chosen in the site's own menu is left alone.
 - Live streams are left at 1.0x and get no overlay.
-- To turn it off, uncheck **Settings → Speed controls on videos** and choose
-  **Settings → Restart to apply** (saved as `options.speedController`).
+- To turn it off on one site (for example where the overlay covers the
+  site's own buttons), uncheck that site under **Settings → Speed
+  controls** (saved as `sites.<id>.speedControllerOff`). To turn it off
+  everywhere, uncheck **Settings → Speed controls → Speed controls on
+  videos** (saved as `options.speedController`). Either change applies
+  after **Settings → Restart to apply**.
 
 **Volume.** Kick and Pluto TV start every video at their own default
 volume, so the app remembers the volume and mute state there

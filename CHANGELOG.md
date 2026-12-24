@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Speed controls per site**: **Settings → Speed controls** now holds the
+  switch for all sites and a checkbox for each site, so the speed overlay
+  can be turned off where it covers the site's own buttons (Jellyfin's back
+  arrow, for one). Saved as `speedControllerOff` in the site's entry in
+  config.json.
+
 ### Fixed
 
 - iHeartRadio: the track and station are shown again when the player bar has no title link

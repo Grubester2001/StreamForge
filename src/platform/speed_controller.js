@@ -20,10 +20,16 @@
 // The chosen speed is remembered per site (localStorage) and applied once to
 // each newly loaded video, so a speed picked in the site's own menu is never
 // fought over.
+//
+// Rust fills in the hosts of the sites it is switched off for (Settings →
+// Speed controls; src/platform/mod.rs: `speed_controller_script`).
 // =============================================================================
 (() => {
   'use strict';
 
+  const OFF_HOSTS = __OFF_HOSTS__;
+  const pageHost = location.hostname;
+  if (OFF_HOSTS.some((d) => pageHost === d || pageHost.endsWith(`.${d}`))) return;
   if (window.top !== window || window.__speedController) return;
   window.__speedController = true;
 

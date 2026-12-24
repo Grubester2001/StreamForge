@@ -222,6 +222,13 @@ pub struct SiteState {
     /// the next start.
     hidden: bool,
 
+    /// No speed controls on this site's videos (Settings → Speed
+    /// controls). Written only when set, so most entries stay short.
+    /// `std::ops::Not::not` is the `!` operator as a function: the field is
+    /// skipped when `!value` is true, i.e. when it is `false`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    speed_controller_off: bool,
+
     /// A site the user added: its name, home page and domain (all three
     /// needed), and optionally the domains its sign-in pages use. Left out
     /// of the file when unset, as for the built-in sites. Applied at the
@@ -320,9 +327,10 @@ pub struct Options {
     /// here. Clamped to [`ZOOM_RANGE`] on load.
     pub zoom_factor: f64,
 
-    /// Playback-speed keys and overlay on every site's videos (see
-    /// src/platform/speed_controller.js), switched under Settings. Applied
-    /// at the next start.
+    /// Playback-speed keys and overlay on the sites' videos (see
+    /// src/platform/speed_controller.js), switched under Settings, and
+    /// per site with `sites.<id>.speedControllerOff`. Applied at the next
+    /// start.
     pub speed_controller: bool,
 
     /// Switching site while something plays keeps it playing, hidden, until
@@ -1191,6 +1199,39 @@ impl Config {
         self.options.speed_controller = on;
     }
 
+    /// True unless the speed controls are switched off for `platform`
+    /// (Settings → Speed controls). The site's own setting: the speed
+    /// controls also need `options.speedController`.
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site to ask about.
+    pub fn site_speed_controller(&self, platform: Platform) -> bool {
+        !self
+            .sites
+            .get(platform.id())
+            .is_some_and(|site| site.speed_controller_off)
+    }
+
+    /// Switch the speed controls on or off for one site, for views made
+    /// from now on (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `platform` - The site.
+    /// * `on` - The new state.
+    ///
+    /// # Returns
+    ///
+    /// `true` if this changed the setting.
+    pub fn set_site_speed_controller(&mut self, platform: Platform, on: bool) -> bool {
+        if on == self.site_speed_controller(platform) {
+            return false;
+        }
+        self.site_state(platform).speed_controller_off = !on;
+        true
+    }
+
     /// Switch keeping a playing site across site switches on or off (menu
     /// bar).
     ///
@@ -1575,6 +1616,20 @@ mod tests {
         let json = serde_json::to_value(&cfg).expect("serialises");
         assert_eq!(json["options"]["speedController"], false);
         assert_eq!(json["options"]["keepPlayingAcrossSites"], false);
+    }
+
+    #[test]
+    fn speed_controls_switch_off_per_site_and_only_then_are_written() {
+        let mut cfg = Config::default();
+
+        assert!(cfg.set_site_speed_controller(Platform::Jellyfin, false));
+        assert!(!cfg.set_site_speed_controller(Platform::Jellyfin, false));
+
+        assert!(!cfg.site_speed_controller(Platform::Jellyfin));
+        assert!(cfg.site_speed_controller(Platform::Youtube));
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["sites"]["jellyfin"]["speedControllerOff"], true);
+        assert!(json["sites"]["youtube"].get("speedControllerOff").is_none());
     }
 
     #[test]
