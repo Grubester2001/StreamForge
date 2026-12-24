@@ -379,7 +379,7 @@ fn setup_html(servers: &[Url], token: &str, error: Option<&str>) -> String {
     let error = error
         .map(|e| format!("<p class=\"error\">{}</p>", escape_html(e)))
         .unwrap_or_default();
-    include_str!("setup.html")
+    crate::page_theme::fill(include_str!("setup.html"))
         .replace("{{ERROR}}", &error)
         .replace("{{SERVERS}}", &escape_html(&list))
         .replace("{{TOKEN}}", token)
@@ -392,7 +392,7 @@ fn connecting_html(servers: &[Url]) -> String {
         .iter()
         .map(|s| format!("<li>{}</li>", escape_html(s.as_str().trim_end_matches('/'))))
         .collect();
-    include_str!("connecting.html")
+    crate::page_theme::fill(include_str!("connecting.html"))
         .replace("{{SERVERS}}", &list)
         .replace("{{SETUP_URL}}", SETUP_URL)
 }

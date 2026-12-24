@@ -340,16 +340,17 @@ fn page_for(url: &str, state: &State, token: &str) -> PageAction {
                 PageAction::Save { html, sites }
             }
         }
-        "/sites/restart" => PageAction::Restart(RESTARTING.to_owned()),
+        "/sites/restart" => PageAction::Restart(crate::page_theme::fill(RESTARTING)),
         _ => PageAction::NotFound,
     }
 }
 
 /// Shown while the app restarts (the window closes with it).
-const RESTARTING: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
-     <title>Add sites</title><body style=\"background:#0f0f0f;color:#e8e8e8;\
-     font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh\">\
-     <p>Restarting StreamForge…</p></body></html>";
+const RESTARTING: &str = "<!doctype html><html lang=\"en\" data-theme=\"{{THEME}}\">\
+     <meta charset=\"utf-8\"><title>Add sites</title><style>{{THEME_CSS}}\
+     body { background: var(--bg); color: var(--fg); font: 15px system-ui, sans-serif;\
+     display: grid; place-items: center; min-height: 90vh; }</style>\
+     <body><p>Restarting StreamForge…</p></body></html>";
 
 /// The page: `sites` listed, a restart notice when they differ from
 /// `started`, and the form filled with `form` and `error`: for a new
@@ -391,7 +392,7 @@ fn page_html(
     };
     // The app's own values first and the typed ones last, so nothing typed
     // can stand in for a placeholder that is still to be filled.
-    include_str!("page.html")
+    crate::page_theme::fill(include_str!("page.html"))
         .replace("{{ADD_URL}}", &format!("{PAGES_ORIGIN}sites/add"))
         .replace("{{TOKEN}}", token)
         .replace("{{FORM_TITLE}}", form_title)

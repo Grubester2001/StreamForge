@@ -1,25 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{THEME}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jellyfin servers</title>
 <style>
-  :root { color-scheme: dark; }
+{{THEME_CSS}}
   body { margin: 0; min-height: 100vh; display: grid; place-items: center;
-         background: #0f0f0f; color: #e8e8e8; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+         background: var(--bg); color: var(--fg); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
   main { width: min(34rem, 90vw); }
   h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
-  p { margin: .5rem 0; color: #b5b5b5; }
-  label { display: block; margin: 1.25rem 0 .4rem; font-weight: 600; color: #e8e8e8; }
+  p { margin: .5rem 0; color: var(--muted); }
+  label { display: block; margin: 1.25rem 0 .4rem; font-weight: 600; color: var(--fg); }
   textarea { box-sizing: border-box; width: 100%; min-height: 6.5rem; padding: .6rem .75rem;
-             background: #1c1c1c; color: #e8e8e8; border: 1px solid #3a3a3a; border-radius: 6px;
+             background: var(--input); color: var(--fg); border: 1px solid var(--input-border); border-radius: 6px;
              font: 14px/1.5 Consolas, "DejaVu Sans Mono", monospace; resize: vertical; }
-  textarea:focus { outline: 2px solid #00a4dc; outline-offset: 1px; }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   button { margin-top: 1rem; padding: .55rem 1.4rem; border: 0; border-radius: 6px;
-           background: #00a4dc; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  button:hover { background: #0090c2; }
-  .error { padding: .6rem .75rem; border-radius: 6px; background: #3a1d1d; color: #ffb4b4; }
+           background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--accent-hover); }
+  .error { padding: .6rem .75rem; border-radius: 6px; background: var(--error-bg); color: var(--error-fg); }
   .hint { font-size: 13px; }
 </style>
 </head>

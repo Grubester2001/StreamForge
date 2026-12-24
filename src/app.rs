@@ -180,6 +180,7 @@ impl App {
                 speed_controller: cfg.options().speed_controller,
                 speed_controller_sites: &speed_controller_sites,
                 speed_overlay_corner: cfg.options().speed_overlay_corner,
+                page_theme: cfg.options().page_theme,
                 sponsorblock: cfg.youtube().sponsor_block,
                 betterttv: cfg.twitch().better_ttv,
                 twitch_adblock: cfg.twitch().adblock.enabled,
@@ -277,6 +278,7 @@ impl App {
         let mut shortcuts = Shortcuts::default();
         let unregistered = shortcuts.apply(&proxy, cfg.shortcuts());
         shortcut_editor::set_keys(&cfg.shortcuts().keys, &unregistered);
+        crate::page_theme::set_current(cfg.options().page_theme);
         #[cfg(target_os = "linux")]
         let media_keys = if cfg.shortcuts().media_keys {
             MediaKeys::register(&proxy)
@@ -960,6 +962,28 @@ impl App {
         focus(&self.active.webview);
     }
 
+    /// Settings → Page theme: save it, and switch the app's pages that are
+    /// open (the settings window's, and a site view showing a Jellyfin
+    /// page) without reloading them, which could send a form again.
+    fn set_page_theme(&mut self, theme: crate::page_theme::PageTheme) {
+        self.cfg.set_page_theme(theme);
+        self.save_now();
+        crate::page_theme::set_current(theme);
+        let js = crate::page_theme::apply_js(theme);
+        let site_views = self.views().map(|view| &view.webview);
+        let settings = self.settings.as_ref().map(|(_, _, view)| view);
+        for webview in site_views.chain(settings) {
+            // Only the app's own pages: the theme attribute means nothing
+            // to the sites, and could clash with theirs.
+            if webview
+                .url()
+                .is_ok_and(|url| url.starts_with(jellyfin::PAGES_ORIGIN))
+            {
+                run_script(webview, &js);
+            }
+        }
+    }
+
     /// A shortcut or media key was pressed.
     fn on_shortcut(&mut self, action: Action) {
         log::debug!(target: "shortcuts", "{action:?}");
@@ -1089,6 +1113,7 @@ impl App {
                 self.save_now();
                 self.apply_speed_controller();
             }
+            MenuBarAction::PageTheme(theme) => self.set_page_theme(theme),
             MenuBarAction::Restart => self.restart_app(control_flow),
             MenuBarAction::YoutubeHide(part, hidden) => {
                 let mut tweaks = self.cfg.youtube().tweaks;

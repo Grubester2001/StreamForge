@@ -1,44 +1,44 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{THEME}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Add sites</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #0f0f0f; color: #e8e8e8;
+{{THEME_CSS}}
+  body { margin: 0; background: var(--bg); color: var(--fg);
          font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
   main { width: min(36rem, 90vw); margin: 1.5rem auto 2rem; }
   h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
   h2 { font-size: 1.1rem; font-weight: 600; margin: 1.75rem 0 .5rem; }
-  p { margin: .5rem 0; color: #b5b5b5; }
+  p { margin: .5rem 0; color: var(--muted); }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: .5rem; padding: .6rem .75rem; margin: .4rem 0;
-       background: #1c1c1c; border: 1px solid #2c2c2c; border-radius: 6px; }
+       background: var(--card); border: 1px solid var(--card-border); border-radius: 6px; }
   li div { flex: 1; min-width: 0; margin-right: .5rem; }
   li strong { display: block; }
-  .url { display: block; color: #9a9a9a; font-size: 13px;
+  .url { display: block; color: var(--faint); font-size: 13px;
          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .empty { color: #9a9a9a; }
+  .empty { color: var(--faint); }
   label { display: block; margin: 1rem 0 .3rem; font-weight: 600; }
   input[type=text] { box-sizing: border-box; width: 100%; padding: .5rem .7rem;
-         background: #1c1c1c; color: #e8e8e8; border: 1px solid #3a3a3a; border-radius: 6px;
+         background: var(--input); color: var(--fg); border: 1px solid var(--input-border); border-radius: 6px;
          font: inherit; }
-  input[type=text]:focus { outline: 2px solid #00a4dc; outline-offset: 1px; }
-  button { padding: .5rem 1.2rem; border: 0; border-radius: 6px; background: #00a4dc;
-           color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  button:hover { background: #0090c2; }
-  button.secondary { background: #333; }
-  button.secondary:hover { background: #444; }
+  input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { padding: .5rem 1.2rem; border: 0; border-radius: 6px; background: var(--accent);
+           color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--accent-hover); }
+  button.secondary { background: var(--secondary); color: var(--on-secondary); }
+  button.secondary:hover { background: var(--secondary-hover); }
   form.add button { margin-top: 1.25rem; }
   li form, .notice form { margin: 0; }
-  .cancel { margin-left: 1rem; color: #9a9a9a; }
-  .cancel:hover { color: #e8e8e8; }
-  .error { padding: .6rem .75rem; border-radius: 6px; background: #3a1d1d; color: #ffb4b4; }
+  .cancel { margin-left: 1rem; color: var(--faint); }
+  .cancel:hover { color: var(--fg); }
+  .error { padding: .6rem .75rem; border-radius: 6px; background: var(--error-bg); color: var(--error-fg); }
   li .error { display: block; padding: 0; background: none; font-size: 13px; }
   .notice { display: flex; align-items: center; gap: 1rem; padding: .6rem .75rem;
-            border-radius: 6px; background: #13303b; }
-  .notice p { flex: 1; margin: 0; color: #cdeaf5; }
+            border-radius: 6px; background: var(--notice-bg); }
+  .notice p { flex: 1; margin: 0; color: var(--notice-fg); }
   .hint { font-size: 13px; margin: .3rem 0 0; }
 </style>
 </head>

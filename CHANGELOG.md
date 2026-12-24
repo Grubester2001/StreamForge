@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
 - The `otherPane` shortcut makes the other pane the active one and gives
   it the keyboard, as a click in it would, so side by side works without
   the mouse. Both shortcuts are listed in the Shortcuts window.
+- **Page theme** (**Settings → Page theme**): the app's own pages (Add
+  sites, Shortcuts, Jellyfin servers) in dark (the default), light, dark
+  blue or gray. Saved as `options.pageTheme`; the pages already open
+  change at once, without reloading.
 
 ### Fixed
 

@@ -55,8 +55,8 @@ mod window;
 // from every module of the app, as if they were declared here.
 use streamforge::blocklist;
 use streamforge::{
-    betterttv, config, extensions, http, jellyfin, platform, random, shortcut_editor, site_editor,
-    sponsorblock, twitch_adblock, youtube_tweaks,
+    betterttv, config, extensions, http, jellyfin, page_theme, platform, random, shortcut_editor,
+    site_editor, sponsorblock, twitch_adblock, youtube_tweaks,
 };
 
 use app::App;

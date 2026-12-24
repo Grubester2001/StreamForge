@@ -19,6 +19,7 @@
 //!                               │ YouTube                                ▸ │
 //!                               │ Speed controls                         ▸ │
 //!                               │ Sites                                  ▸ │
+//!                               │ Page theme                             ▸ │
 //!                               │ Restart to apply                         │
 //!                               └──────────────────────────────────────────┘
 //! ```
@@ -42,6 +43,7 @@
 
 use crate::config::OverlayCorner;
 use crate::extensions::Bundled;
+use crate::page_theme::PageTheme;
 use crate::platform::Platform;
 use crate::youtube_tweaks::{Hide, Quality, Theme, Tweaks};
 use tao::window::Window;
@@ -84,6 +86,8 @@ pub enum MenuBarAction {
     SiteSpeedController(Platform, bool),
     /// A corner was picked under Settings → Speed controls → Overlay corner.
     SpeedOverlayCorner(OverlayCorner),
+    /// A theme was picked under Settings → Page theme.
+    PageTheme(PageTheme),
     /// A checkbox under Settings → YouTube now reads `hidden`.
     YoutubeHide(Hide, bool),
     /// A quality was picked under Settings → YouTube → Quality.
@@ -134,12 +138,14 @@ impl Switch {
 type Toggle = (CheckMenuItem, Switch);
 
 /// One of a group of entries of which exactly one is checked (Settings →
-/// YouTube → Quality and Theme, Settings → Speed controls → Overlay corner).
+/// YouTube → Quality and Theme, Settings → Speed controls → Overlay corner,
+/// Settings → Page theme).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Quality(Quality),
     Theme(Theme),
     Corner(OverlayCorner),
+    PageTheme(PageTheme),
 }
 
 impl Choice {
@@ -154,6 +160,7 @@ impl Choice {
             Choice::Quality(quality) => MenuBarAction::YoutubeQuality(quality),
             Choice::Theme(theme) => MenuBarAction::YoutubeTheme(theme),
             Choice::Corner(corner) => MenuBarAction::SpeedOverlayCorner(corner),
+            Choice::PageTheme(theme) => MenuBarAction::PageTheme(theme),
         }
     }
 }
@@ -175,6 +182,8 @@ pub struct MenuBarOptions<'a> {
     pub speed_controller_sites: &'a [Platform],
     /// The corner checked under Settings → Speed controls → Overlay corner.
     pub speed_overlay_corner: OverlayCorner,
+    /// The theme checked under Settings → Page theme.
+    pub page_theme: PageTheme,
     /// Initial state of "SponsorBlock on YouTube".
     pub sponsorblock: bool,
     /// Initial state of "BetterTTV on Twitch".
@@ -339,6 +348,7 @@ impl MenuBar {
         ));
         let _ = settings.append(&speed_submenu(&options, &mut toggles, &mut choices));
         let _ = settings.append(&sites_submenu(options.visible_sites, &mut toggles));
+        let _ = settings.append(&page_theme_submenu(options.page_theme, &mut choices));
         let restart = MenuItem::new("Restart to apply", true, None);
         items.push((restart.id().clone(), MenuBarAction::Restart));
         let _ = settings.append(&restart);
@@ -573,6 +583,30 @@ fn speed_submenu(
         toggles.push((item, Switch::SiteSpeed(platform)));
     }
     speed
+}
+
+/// Settings → Page theme: the colours of the app's own pages, one of which
+/// is checked. Applies at once.
+///
+/// # Arguments
+///
+/// * `current` - The theme now.
+/// * `choices` - Gets the entries.
+///
+/// # Returns
+///
+/// The submenu, to be added to Settings.
+fn page_theme_submenu(
+    current: PageTheme,
+    choices: &mut Vec<(CheckMenuItem, Choice)>,
+) -> tray_icon::menu::Submenu {
+    let submenu = tray_icon::menu::Submenu::new("Page theme", true);
+    for theme in PageTheme::ALL {
+        let item = CheckMenuItem::new(theme.label(), true, theme == current, None);
+        let _ = submenu.append(&item);
+        choices.push((item, Choice::PageTheme(theme)));
+    }
+    submenu
 }
 
 /// Show `menu` as `window`'s bar, dark to match both sites' dark themes.
@@ -839,6 +873,7 @@ mod tests {
         speed_controller: true,
         speed_controller_sites: Platform::BUILT_IN,
         speed_overlay_corner: OverlayCorner::TopLeft,
+        page_theme: PageTheme::Dark,
         sponsorblock: true,
         betterttv: true,
         twitch_adblock: true,
@@ -1072,7 +1107,8 @@ mod tests {
             [
                 Choice::Quality(Quality::Hd1440),
                 Choice::Theme(Theme::Youtube),
-                Choice::Corner(OverlayCorner::TopLeft)
+                Choice::Corner(OverlayCorner::TopLeft),
+                Choice::PageTheme(PageTheme::Dark)
             ]
         );
     }

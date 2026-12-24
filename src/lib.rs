@@ -13,6 +13,7 @@
 //! | [`extensions`]      | Browser extensions bundled with the app (WebView2) |
 //! | [`http`]            | The HTTP client the ad blockers share              |
 //! | [`jellyfin`]        | Jellyfin servers: addresses, setup page, choosing  |
+//! | [`page_theme`]      | The colours of the app's own pages                 |
 //! | [`platform`]        | Which sites exist and what differs between them    |
 //! | [`random`]          | Random identifiers                                 |
 //! | [`recovery`]        | Reloading a page whose process died                |
@@ -29,6 +30,7 @@ pub mod http;
 pub mod jellyfin;
 #[cfg(test)]
 mod js_check;
+pub mod page_theme;
 pub mod platform;
 pub mod random;
 pub mod recovery;

@@ -82,6 +82,9 @@ downloads the pinned linuxdeploy tools it uses.
   keyboard) work without the mouse. The split, its divider and the other site are
   remembered between runs. The mini player and fullscreen show only the
   active pane.
+- **Themes for the app's own pages** (Add sites, Shortcuts, Jellyfin
+  servers): dark by default, or light, dark blue or gray, under
+  **Settings → Page theme**. The pages already open change at once.
 - **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
   unchecked sites leave the menu bar and the tray after **Settings → Restart
   to apply**.
@@ -203,6 +206,7 @@ changes are overwritten when the app saves on exit.
     "zoomFactor": 1.0,
     "speedController": true,         // playback-speed keys and overlay (Settings → Speed controls)
     "speedOverlayCorner": "top-left", // or top-right, bottom-left, bottom-right
+    "pageTheme": "dark",             // the app's own pages: dark, light, dark-blue or gray
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
   },
   "sideBySide": {                    // two sites at once (Settings → Side by side)

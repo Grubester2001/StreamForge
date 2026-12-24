@@ -295,7 +295,7 @@ impl Page<'_> {
         // The app's own values first and the typed ones (in the rows) last,
         // so nothing typed can stand in for a placeholder still to be
         // filled.
-        include_str!("page.html")
+        crate::page_theme::fill(include_str!("page.html"))
             .replace("{{HEAD}}", &head)
             .replace("{{SAVE_URL}}", &format!("{PAGES_ORIGIN}shortcuts/save"))
             .replace("{{TOKEN}}", self.token)

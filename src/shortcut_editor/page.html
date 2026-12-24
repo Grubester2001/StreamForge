@@ -1,32 +1,32 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="{{THEME}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {{HEAD}}
 <title>Shortcuts</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #0f0f0f; color: #e8e8e8;
+{{THEME_CSS}}
+  body { margin: 0; background: var(--bg); color: var(--fg);
          font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
   main { width: min(36rem, 90vw); margin: 1.5rem auto 2rem; }
   h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 .5rem; }
-  p { margin: .5rem 0; color: #b5b5b5; }
+  p { margin: .5rem 0; color: var(--muted); }
   ul { list-style: none; margin: 1rem 0; padding: 0; }
   li { display: grid; grid-template-columns: 1fr 14rem; align-items: center; gap: .3rem 1rem;
-       padding: .45rem .75rem; margin: .3rem 0; background: #1c1c1c;
-       border: 1px solid #2c2c2c; border-radius: 6px; }
+       padding: .45rem .75rem; margin: .3rem 0; background: var(--card);
+       border: 1px solid var(--card-border); border-radius: 6px; }
   label { font-weight: 600; }
   input.key { box-sizing: border-box; width: 100%; padding: .35rem .6rem;
-              background: #0f0f0f; color: #e8e8e8; border: 1px solid #3a3a3a;
+              background: var(--bg); color: var(--fg); border: 1px solid var(--input-border);
               border-radius: 6px; font: inherit; text-align: center; caret-color: transparent; }
-  input.key:focus { outline: 2px solid #00a4dc; outline-offset: 1px; }
-  input.key::placeholder { color: #6a6a6a; }
-  .error { grid-column: 1 / -1; color: #ffb4b4; font-size: 13px; }
-  .notice { padding: .6rem .75rem; border-radius: 6px; background: #13303b; color: #cdeaf5; }
-  button { padding: .5rem 1.2rem; border: 0; border-radius: 6px; background: #00a4dc;
-           color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-  button:hover { background: #0090c2; }
+  input.key:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input.key::placeholder { color: var(--faint); }
+  .error { grid-column: 1 / -1; color: var(--error-fg); font-size: 13px; }
+  .notice { padding: .6rem .75rem; border-radius: 6px; background: var(--notice-bg); color: var(--notice-fg); }
+  button { padding: .5rem 1.2rem; border: 0; border-radius: 6px; background: var(--accent);
+           color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--accent-hover); }
   .hint { font-size: 13px; }
 </style>
 </head>

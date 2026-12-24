@@ -337,6 +337,10 @@ pub struct Options {
     /// controls → Overlay corner). Applied at once to the open pages.
     pub speed_overlay_corner: OverlayCorner,
 
+    /// The colours of the app's own pages (Settings → Page theme). Applied
+    /// at once to the pages already open.
+    pub page_theme: crate::page_theme::PageTheme,
+
     /// Switching site while something plays keeps it playing, hidden, until
     /// the new site plays (see src/views.rs). Switched under Settings.
     pub keep_playing_across_sites: bool,
@@ -361,6 +365,7 @@ impl Default for Options {
             zoom_factor: 1.0,
             speed_controller: true,
             speed_overlay_corner: OverlayCorner::default(),
+            page_theme: crate::page_theme::PageTheme::default(),
             keep_playing_across_sites: true,
             extra: Map::new(),
         }
@@ -1272,6 +1277,15 @@ impl Config {
         self.options.speed_overlay_corner = corner;
     }
 
+    /// Give the app's own pages another theme (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `theme` - The new theme.
+    pub fn set_page_theme(&mut self, theme: crate::page_theme::PageTheme) {
+        self.options.page_theme = theme;
+    }
+
     /// True unless the speed controls are switched off for `platform`
     /// (Settings → Speed controls). The site's own setting: the speed
     /// controls also need `options.speedController`.
@@ -1710,6 +1724,18 @@ mod tests {
             cfg.shortcuts().keys,
             keys(&[("gone.example", "Ctrl+G"), ("mute", "Ctrl+M")])
         );
+    }
+
+    #[test]
+    fn page_theme_starts_dark_and_saves_under_its_name() {
+        use crate::page_theme::PageTheme;
+        let mut cfg = Config::default();
+        assert_eq!(cfg.options().page_theme, PageTheme::Dark);
+
+        cfg.set_page_theme(PageTheme::Gray);
+
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["options"]["pageTheme"], "gray");
     }
 
     #[test]
