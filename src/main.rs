@@ -700,6 +700,29 @@ fn set_split_ratio(window: &Window, ratio: f64) {
     site_panes(window).set_position((width * ratio).round() as i32);
 }
 
+/// Swap the two site views in the window's [`site_panes`] (Linux), so
+/// each shows on the other side. The views are only moved between the two
+/// slots: their pages keep running.
+///
+/// # Arguments
+///
+/// * `window` - The main window.
+#[cfg(target_os = "linux")]
+fn swap_site_panes(window: &Window) {
+    use gtk::prelude::{ContainerExt, PanedExt};
+    let panes = site_panes(window);
+    // `child1` and `child2` hand back references that keep the views
+    // alive while they are out of the box.
+    let (Some(left), Some(right)) = (panes.child1(), panes.child2()) else {
+        return;
+    };
+    panes.remove(&left);
+    panes.remove(&right);
+    // Both sides grow with the window, as in `attach_site_view`.
+    panes.pack1(&right, true, true);
+    panes.pack2(&left, true, true);
+}
+
 /// The divider's place as a share of the width (Linux), or `None` before
 /// the views are laid out.
 #[cfg(target_os = "linux")]

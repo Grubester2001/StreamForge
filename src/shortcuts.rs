@@ -48,6 +48,11 @@ pub enum Action {
     MiniPlayer,
     /// Switch side by side on or off.
     SideBySide,
+    /// Side by side, swap the two sites' places.
+    SwapPanes,
+    /// Side by side, make the other site the active one and give it the
+    /// keyboard.
+    OtherPane,
     /// Show the window and give it the focus.
     ShowWindow,
     /// Switch to a site.
@@ -60,7 +65,8 @@ impl Action {
     /// # Arguments
     ///
     /// * `name` - `playPause`, `next`, `previous`, `seekForward`,
-    ///   `seekBackward`, `mute`, `miniPlayer`, `sideBySide`, `showWindow`,
+    ///   `seekBackward`, `mute`, `miniPlayer`, `sideBySide`, `swapPanes`,
+    ///   `otherPane`, `showWindow`,
     ///   or a site's id (`youtube`, `twitch`, ...) to switch to that site.
     ///
     /// # Returns
@@ -76,6 +82,8 @@ impl Action {
             "mute" => Action::Player(PlayerCommand::ToggleMute),
             "miniPlayer" => Action::MiniPlayer,
             "sideBySide" => Action::SideBySide,
+            "swapPanes" => Action::SwapPanes,
+            "otherPane" => Action::OtherPane,
             "showWindow" => Action::ShowWindow,
             // `?` inside `Some(...)`: an unknown site id returns `None`.
             site => Action::Open(Platform::from_id(site)?),

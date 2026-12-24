@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Swap panes** (**Settings → Swap panes**, or the `swapPanes`
+  shortcut): side by side, the two sites trade places, each keeping its
+  width.
+- The `otherPane` shortcut makes the other pane the active one and gives
+  it the keyboard, as a click in it would, so side by side works without
+  the mouse. Both shortcuts are listed in the Shortcuts window.
+
 ## [3.1.0] - 2026-12-23
 
 ### Added

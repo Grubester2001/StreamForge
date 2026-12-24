@@ -920,6 +920,46 @@ impl App {
         self.show_now_playing();
     }
 
+    /// Settings → Swap panes (or its shortcut): the two sites trade
+    /// places, each keeping its width.
+    fn swap_panes(&mut self) {
+        if !self.shows_both() {
+            return;
+        }
+        #[cfg(not(target_os = "linux"))]
+        if let (Some(split), Some(bg)) = (self.side_by_side.as_mut(), &self.background) {
+            split.left = if split.left == bg.id {
+                self.active.id
+            } else {
+                bg.id
+            };
+        }
+        #[cfg(target_os = "linux")]
+        crate::swap_site_panes(&self.window);
+        // The left pane's share becomes the right one's, so each site keeps
+        // its width. GTK moved its divider itself; read back where it is.
+        #[cfg(target_os = "linux")]
+        if let Some(ratio) = crate::split_ratio(&self.window) {
+            self.cfg.set_side_by_side_ratio(ratio);
+        }
+        let ratio = 1.0 - self.cfg.side_by_side().ratio;
+        self.cfg.set_side_by_side_ratio(ratio);
+        #[cfg(target_os = "linux")]
+        crate::set_split_ratio(&self.window, ratio);
+        self.layout();
+        self.saver.request_save();
+    }
+
+    /// The `otherPane` shortcut: side by side, the other site becomes the
+    /// active one, as a click in it would make it, and gets the keyboard.
+    fn activate_other_pane(&mut self) {
+        let Some(other) = self.background.as_ref().filter(|_| self.shows_both()) else {
+            return;
+        };
+        self.activate(other.id);
+        focus(&self.active.webview);
+    }
+
     /// A shortcut or media key was pressed.
     fn on_shortcut(&mut self, action: Action) {
         log::debug!(target: "shortcuts", "{action:?}");
@@ -927,6 +967,8 @@ impl App {
             Action::Player(cmd) => self.run_command(&cmd),
             Action::MiniPlayer => self.set_mini_player(self.mini.is_none()),
             Action::SideBySide => self.set_side_by_side(self.side_by_side.is_none()),
+            Action::SwapPanes => self.swap_panes(),
+            Action::OtherPane => self.activate_other_pane(),
             Action::ShowWindow => show_window(&self.window),
             Action::Open(platform) => self.open(platform, None),
         }
@@ -1022,6 +1064,7 @@ impl App {
             }
             MenuBarAction::MiniPlayer => self.set_mini_player(true),
             MenuBarAction::SideBySide(on) => self.set_side_by_side(on),
+            MenuBarAction::SwapPanes => self.swap_panes(),
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }

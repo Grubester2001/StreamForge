@@ -74,7 +74,10 @@ downloads the pinned linuxdeploy tools it uses.
   sites there, the title follows it, and the tray and media keys control
   it (or the other pane, while only that one plays). Drag the
   divider between them to share the width differently (each pane keeps
-  at least a fifth). The split, its divider and the other site are
+  at least a fifth). **Settings → Swap panes** puts each site on the
+  other side, keeping its width. The shortcuts `swapPanes` and
+  `otherPane` (the other pane becomes the active one and gets the
+  keyboard) work without the mouse. The split, its divider and the other site are
   remembered between runs. The mini player and fullscreen show only the
   active pane.
 - **Hide sites you do not use**: **Settings → Sites** has a checkbox per site;
@@ -463,6 +466,8 @@ edited by hand (then the change applies at the next start):
 | `mute` | mute or unmute |
 | `miniPlayer` | switch the mini player on or off |
 | `sideBySide` | switch side by side on or off |
+| `swapPanes` | side by side, swap the two sites |
+| `otherPane` | side by side, make the other site active and give it the keyboard |
 | `showWindow` | show the window (also from the tray) and focus it |
 | a site's id (`youtube`, `twitch`, `kick`, ...) | switch to that site |
 

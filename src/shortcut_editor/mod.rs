@@ -34,7 +34,7 @@ pub const PAGE_URL: &str = "streamforge://localhost/shortcuts";
 /// The actions other than switching to a site: each one's name in
 /// `shortcuts.keys` and its label on the page. Every site's id is an
 /// action too (see [`is_action`]).
-pub const APP_ACTIONS: [(&str, &str); 9] = [
+pub const APP_ACTIONS: [(&str, &str); 11] = [
     ("playPause", "Play / pause"),
     ("next", "Next"),
     ("previous", "Previous"),
@@ -43,6 +43,8 @@ pub const APP_ACTIONS: [(&str, &str); 9] = [
     ("mute", "Mute"),
     ("miniPlayer", "Mini player"),
     ("sideBySide", "Side by side"),
+    ("swapPanes", "Side by side: swap the sites"),
+    ("otherPane", "Side by side: switch to the other site"),
     ("showWindow", "Show the window"),
 ];
 

@@ -4,6 +4,7 @@
 //! YouTube  Twitch  Kick  Rumble  Pluto TV  Jellyfin       Settings ▾
 //!                               ┌──────────────────────────────────────────┐
 //!                               │ Mini player                              │
+//!                               │ Swap panes                               │
 //!                               │ Jellyfin servers…                        │
 //!                               │ Add sites…                               │
 //!                               │ Shortcuts…                               │
@@ -75,6 +76,8 @@ pub enum MenuBarAction {
     MiniPlayer,
     /// The "Side by side" checkbox now reads `on`.
     SideBySide(bool),
+    /// Swap the two sites shown side by side.
+    SwapPanes,
     /// A site's checkbox under Settings → Sites now reads `visible`.
     SiteVisible(Platform, bool),
     /// A site's checkbox under Settings → Speed controls now reads `on`.
@@ -197,6 +200,8 @@ pub struct MenuBar {
     /// The bundled extensions' settings entries, usable only while that
     /// extension is installed (see [`MenuBar::set_installed`]).
     extension_pages: Vec<(MenuItem, Bundled)>,
+    /// "Swap panes", usable only side by side.
+    swap_panes: MenuItem,
 }
 
 impl MenuBar {
@@ -290,6 +295,9 @@ impl MenuBar {
         let mini = MenuItem::new("Mini player", true, None);
         items.push((mini.id().clone(), MenuBarAction::MiniPlayer));
         let _ = settings.append(&mini);
+        let swap_panes = MenuItem::new("Swap panes", options.side_by_side, None);
+        items.push((swap_panes.id().clone(), MenuBarAction::SwapPanes));
+        let _ = settings.append(&swap_panes);
         // The "…" says it opens a page or window.
         let jellyfin = MenuItem::new("Jellyfin servers…", true, None);
         items.push((jellyfin.id().clone(), MenuBarAction::JellyfinServers));
@@ -345,6 +353,7 @@ impl MenuBar {
             toggles,
             choices,
             extension_pages,
+            swap_panes,
         }
     }
 
@@ -370,12 +379,14 @@ impl MenuBar {
     }
 
     /// Set the "Side by side" checkbox (after a shortcut switched it, or
-    /// when it could not be switched on).
+    /// when it could not be switched on), and make "Swap panes" usable
+    /// only while it is checked.
     ///
     /// # Arguments
     ///
     /// * `checked` - The state to show.
     pub fn set_side_by_side_checked(&self, checked: bool) {
+        self.swap_panes.set_enabled(checked);
         if let Some((item, _)) = self
             .toggles
             .iter()
@@ -994,6 +1005,25 @@ mod tests {
             bar.items
                 .iter()
                 .any(|(_, action)| *action == MenuBarAction::Shortcuts)
+        );
+    }
+
+    #[test]
+    fn swap_panes_is_usable_only_side_by_side() {
+        let bar = MenuBar::build(MenuBarOptions {
+            side_by_side: false,
+            ..ALL_ON
+        });
+        assert!(!bar.swap_panes.is_enabled());
+
+        bar.set_side_by_side_checked(true);
+
+        assert!(bar.swap_panes.is_enabled());
+        assert_eq!(
+            bar.action_for(&MenuEvent {
+                id: bar.swap_panes.id().clone()
+            }),
+            Some(MenuBarAction::SwapPanes)
         );
     }
 
