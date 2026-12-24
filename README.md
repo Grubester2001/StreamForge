@@ -195,7 +195,7 @@ changes are overwritten when the app saves on exit.
     "overrideUserAgent": false,      // try this if Google sign-in refuses the app
     "customWindowTitle": "My Player",// optional; default follows the page title
     "zoomFactor": 1.0,
-    "speedController": true,         // playback-speed keys and overlay (applied at restart)
+    "speedController": true,         // playback-speed keys and overlay (Settings → Speed controls)
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
   },
   "sideBySide": {                    // two sites at once (Settings → Side by side)
