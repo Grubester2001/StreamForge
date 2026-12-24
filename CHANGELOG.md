@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-23
+
 ### Added
 
 - **Overlay corner**: **Settings → Speed controls → Overlay corner** puts
@@ -426,12 +428,13 @@ All notable changes to this project are documented here. The format follows
 - Twitch ad blocking, a Rust port of TwitchAdSolutions' `vaft` script
   (version 37.0.0), toggled from Settings in the menu bar.
 
-[Unreleased]: https://github.com/BrandonG2001/StreamForge/compare/v3.0.0...HEAD
-[3.0.0]: https://github.com/BrandonG2001/StreamForge/compare/v2.0.0...v3.0.0
-[2.0.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.10.0...v2.0.0
-[1.10.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.9.0...v1.10.0
-[1.9.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.5.0...v1.9.0
-[1.5.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.1.0...v1.5.0
-[1.1.0]: https://github.com/BrandonG2001/StreamForge/compare/v1.0.1...v1.1.0
-[1.0.1]: https://github.com/BrandonG2001/StreamForge/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/BrandonG2001/StreamForge/releases/tag/v1.0.0
+[Unreleased]: https://github.com/Grubester2001/StreamForge/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/Grubester2001/StreamForge/compare/v3.0.0...v3.1.0
+[3.0.0]: https://github.com/Grubester2001/StreamForge/compare/v2.0.0...v3.0.0
+[2.0.0]: https://github.com/Grubester2001/StreamForge/compare/v1.10.0...v2.0.0
+[1.10.0]: https://github.com/Grubester2001/StreamForge/compare/v1.9.0...v1.10.0
+[1.9.0]: https://github.com/Grubester2001/StreamForge/compare/v1.5.0...v1.9.0
+[1.5.0]: https://github.com/Grubester2001/StreamForge/compare/v1.1.0...v1.5.0
+[1.1.0]: https://github.com/Grubester2001/StreamForge/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/Grubester2001/StreamForge/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/Grubester2001/StreamForge/releases/tag/v1.0.0
