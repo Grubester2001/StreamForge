@@ -24,7 +24,7 @@ pub struct ReloadBudget {
 }
 
 impl ReloadBudget {
-    /// The span [`MAX_RELOADS`] reloads are counted over.
+    /// The span over which a view's three reloads are counted.
     pub const WINDOW: Duration = Duration::from_secs(60);
 
     /// Whether to reload after the page process died at `now`, counting
