@@ -38,7 +38,7 @@
 //! navigation; no web view rebuild is needed.
 
 use crate::config::Config;
-use std::sync::OnceLock;
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 /// A site the app shows: one of [`Platform::BUILT_IN`] (named like
 /// `Platform::Youtube`) or one the user added ([`CustomSite`]).
@@ -62,29 +62,72 @@ impl std::fmt::Debug for Platform {
     }
 }
 
-/// The site table: the built-in sites, then the user's.
+/// The site table.
+///
+/// It only grows: a site the user removes or changes keeps its entry, so a
+/// [`Platform`] handed out earlier (held by an open view, say) still names
+/// it. [`Registry::all`] lists the sites in use.
 struct Registry {
+    /// Indexed by [`Platform`]: the built-in sites, then every site the
+    /// user has had while the app runs.
     sites: Vec<&'static Site>,
+    /// The sites in use, in menu order.
     all: Vec<Platform>,
 }
 
 impl Registry {
-    /// The built-in sites followed by `custom`.
-    fn new(custom: Vec<&'static Site>) -> Self {
-        let sites: Vec<&'static Site> = BUILT_IN_SITES.iter().chain(custom).collect();
-        let all = (0..sites.len())
-            .map(|index| Platform(u16::try_from(index).expect("fewer than 65536 sites")))
-            .collect();
-        Self { sites, all }
+    /// The built-in sites alone.
+    fn built_in() -> Self {
+        Self {
+            sites: BUILT_IN_SITES.iter().collect(),
+            all: (0..BUILT_IN_SITES.len()).map(platform_at).collect(),
+        }
+    }
+
+    /// This table with `custom` as the user's sites. A site exactly as an
+    /// entry already has it keeps that entry; the others get new entries.
+    ///
+    /// # Returns
+    ///
+    /// The new table, and the sites that got a new entry.
+    fn refill(&self, custom: &[&CustomSite]) -> (Self, Vec<Platform>) {
+        let mut sites = self.sites.clone();
+        let mut all: Vec<Platform> = Vec::with_capacity(BUILT_IN_SITES.len() + custom.len());
+        all.extend((0..BUILT_IN_SITES.len()).map(platform_at));
+        let mut added = Vec::new();
+        for &site in custom {
+            let existing = self.sites[BUILT_IN_SITES.len()..]
+                .iter()
+                .position(|entry| entry.is(site))
+                .map(|index| platform_at(BUILT_IN_SITES.len() + index));
+            let platform = existing.unwrap_or_else(|| {
+                sites.push(leak_site(site));
+                let platform = platform_at(sites.len() - 1);
+                added.push(platform);
+                platform
+            });
+            all.push(platform);
+        }
+        (Self { sites, all }, added)
     }
 }
 
-/// Set once, by [`register`] or on first use (then with the built-in
-/// sites only). `OnceLock` is a thread-safe "set once, read forever" cell.
-static REGISTRY: OnceLock<Registry> = OnceLock::new();
+/// The [`Platform`] at `index` of the table.
+fn platform_at(index: usize) -> Platform {
+    Platform(u16::try_from(index).expect("fewer than 65536 sites"))
+}
+
+/// The table now. Each refill ([`register`]) puts a new one here; the old
+/// ones are kept (leaked, like the sites' strings), so a `&'static`
+/// borrow of one stays valid. They are small (two lists of pointers), and
+/// a new one is made only when the user changes their sites.
+static REGISTRY: LazyLock<RwLock<&'static Registry>> =
+    LazyLock::new(|| RwLock::new(Box::leak(Box::new(Registry::built_in()))));
 
 fn registry() -> &'static Registry {
-    REGISTRY.get_or_init(|| Registry::new(Vec::new()))
+    // A poisoned lock only means a thread panicked while holding it; the
+    // reference inside is still valid.
+    *REGISTRY.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A site the user added: an entry of config.json's `sites` with `name`,
@@ -133,13 +176,21 @@ pub enum CustomSiteError {
         home: String,
         domain: String,
     },
-    /// The site table was already in use, so nothing could be added.
-    #[error("sites can only be added before the app starts using them")]
-    TooLate,
 }
 
-/// Add the user's sites to the site table, after the built-in ones. Call
-/// once at startup, before anything asks for a [`Platform`].
+/// What [`register`] did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Registration {
+    /// The sites that are new to the table (or changed), whose scripts the
+    /// open views do not have yet.
+    pub added: Vec<Platform>,
+    /// Why each site that was left out was.
+    pub errors: Vec<CustomSiteError>,
+}
+
+/// Make `custom` the user's sites in the site table, after the built-in
+/// ones: at startup, and whenever the user changes them. A site no longer
+/// listed leaves [`Platform::all`] at once.
 ///
 /// # Arguments
 ///
@@ -147,19 +198,29 @@ pub enum CustomSiteError {
 ///
 /// # Returns
 ///
-/// Why each site that was left out was (an empty list when all were
-/// added).
-pub fn register(custom: &[CustomSite]) -> Vec<CustomSiteError> {
+/// The sites added, and why each one left out was.
+pub fn register(custom: &[CustomSite]) -> Registration {
     let mut errors = Vec::new();
-    let sites = custom
+    let valid: Vec<&CustomSite> = custom
         .iter()
         .filter(|site| validate(site).map_err(|e| errors.push(e)).is_ok())
-        .map(leak_site)
         .collect();
-    if REGISTRY.set(Registry::new(sites)).is_err() {
-        errors.push(CustomSiteError::TooLate);
-    }
-    errors
+    // Held while refilling, so two refills cannot lose each other's sites.
+    let mut table = REGISTRY.write().unwrap_or_else(PoisonError::into_inner);
+    let (next, added) = table.refill(&valid);
+    *table = Box::leak(Box::new(next));
+    Registration { added, errors }
+}
+
+/// Whether `id` is, or was while the app runs, a site the user added.
+///
+/// # Arguments
+///
+/// * `id` - A site id, e.g. a key of config.json's `sites`.
+pub fn was_custom(id: &str) -> bool {
+    registry().sites[BUILT_IN_SITES.len()..]
+        .iter()
+        .any(|site| site.id.eq_ignore_ascii_case(id))
 }
 
 /// Check `site` as [`register`] does before it joins the table (also used
@@ -171,8 +232,7 @@ pub fn register(custom: &[CustomSite]) -> Vec<CustomSiteError> {
 ///
 /// # Errors
 ///
-/// The first [`CustomSiteError`] that applies ([`CustomSiteError::TooLate`]
-/// never does).
+/// The first [`CustomSiteError`] that applies.
 pub fn validate(site: &CustomSite) -> Result<(), CustomSiteError> {
     let id = &site.id;
     if id.is_empty()
@@ -251,9 +311,9 @@ fn is_domain_name(domain: &str) -> bool {
 /// `site` as a table entry that lives as long as the app.
 ///
 /// The table holds `&'static` data, as the built-in entries are compiled
-/// in. A user's site is made once at startup and kept until the app quits,
-/// so its strings are deliberately leaked (handed to the program for good)
-/// rather than freed.
+/// in. A user's site is made when it joins the table and kept until the
+/// app quits, so its strings are deliberately leaked (handed to the
+/// program for good) rather than freed.
 fn leak_site(site: &CustomSite) -> &'static Site {
     // `String::leak` turns an owned string into a `&'static str`.
     let leak = |text: &str| -> &'static str { text.to_owned().leak() };
@@ -291,6 +351,20 @@ struct Site {
     /// The site does not keep the volume itself (see volume_memory.js).
     forgets_volume: bool,
     scripts: &'static [Script],
+}
+
+impl Site {
+    /// Whether this entry is `custom`, exactly as the user gave it.
+    fn is(&self, custom: &CustomSite) -> bool {
+        let same_place = match self.place {
+            Place::Web { home, domain } => home == custom.home && domain == custom.domain,
+            Place::Jellyfin => false,
+        };
+        self.id == custom.id
+            && self.name == custom.name
+            && same_place
+            && self.sign_in.iter().eq(custom.sign_in.iter())
+    }
 }
 
 /// Where a site lives.
@@ -820,6 +894,48 @@ mod tests {
         assert_eq!(Platform::from_id("myspace"), None);
     }
 
+    #[test]
+    fn a_refill_keeps_unchanged_sites_and_adds_changed_ones() {
+        let kept = custom("kept", "https://kept.example.com/", "example.com");
+        let before = custom("edited", "https://a.example.org/", "example.org");
+        let (first, added) = Registry::built_in().refill(&[&kept, &before]);
+        assert_eq!(added.len(), 2);
+        let after = CustomSite {
+            name: "Renamed".to_owned(),
+            ..before.clone()
+        };
+
+        let (second, added) = first.refill(&[&kept, &after]);
+
+        // The kept site has the same Platform; the edited one a new entry,
+        // while the old entry still answers for the Platform held before.
+        assert_eq!(
+            second.all[..first.all.len() - 1],
+            first.all[..first.all.len() - 1]
+        );
+        assert_eq!(added, [platform_at(first.sites.len())]);
+        assert_eq!(second.all.last(), added.first());
+        assert_eq!(second.sites.len(), first.sites.len() + 1);
+        assert_eq!(second.sites[first.sites.len()].name, "Renamed");
+        assert_eq!(second.sites[first.sites.len() - 1].name, before.name);
+    }
+
+    #[test]
+    fn a_removed_site_leaves_the_list_but_keeps_its_entry() {
+        let site = custom("gone", "https://gone.example.com/", "example.com");
+        let (first, _) = Registry::built_in().refill(&[&site]);
+
+        let (second, added) = first.refill(&[]);
+
+        assert!(added.is_empty());
+        assert_eq!(second.all.len(), Platform::BUILT_IN.len());
+        assert_eq!(second.sites.len(), first.sites.len());
+        // Adding it back as it was reuses its entry.
+        let (third, added) = second.refill(&[&site]);
+        assert!(added.is_empty());
+        assert_eq!(third.all, first.all);
+    }
+
     fn custom(id: &str, home: &str, domain: &str) -> CustomSite {
         CustomSite {
             id: id.to_owned(),
@@ -883,10 +999,11 @@ mod tests {
 
     #[test]
     fn custom_sites_follow_the_built_in_ones() {
-        let site = leak_site(&custom("my-tv", "https://example.com/", "example.com"));
+        let site = custom("my-tv", "https://example.com/", "example.com");
 
-        let table = Registry::new(vec![site]);
+        let (table, added) = Registry::built_in().refill(&[&site]);
 
+        assert_eq!(added, [platform_at(Platform::BUILT_IN.len())]);
         assert_eq!(table.all.len(), Platform::BUILT_IN.len() + 1);
         let added = table.sites[Platform::BUILT_IN.len()];
         assert_eq!(added.id, "my-tv");

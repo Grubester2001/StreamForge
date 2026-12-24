@@ -14,8 +14,13 @@ All notable changes to this project are documented here. The format follows
   the Add sites window), the shortcuts and the page theme, one page per
   section with a list of the sections down the side. Each change applies
   as soon as it is made. The menu keeps the sites and the quick switches:
-  Mini player, Side by side, Swap panes, Jellyfin servers, the extension
-  windows and Restart to apply.
+  Mini player, Side by side, Swap panes, Jellyfin servers and the
+  extension windows.
+- **No more Restart to apply**: adding, changing, removing, showing or
+  hiding a site applies at once. The menu bar and the tray follow, the
+  open pages get a new site's script (it runs from their next page on),
+  and a shortcut for the site works. The Restart to apply entry and the
+  Restart now buttons are gone; the tray keeps Restart App.
 
 ## [3.2.0] - 2026-12-23
 

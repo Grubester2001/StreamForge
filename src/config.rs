@@ -221,8 +221,7 @@ pub struct SiteState {
     /// `options.resumeOnStart`. Updated automatically.
     last_url: String,
 
-    /// Left out of the menu bar and the tray (Settings → Sites). Applied at
-    /// the next start.
+    /// Left out of the menu bar and the tray (Settings… → Sites).
     hidden: bool,
 
     /// No speed controls on this site's videos (Settings → Speed
@@ -234,8 +233,7 @@ pub struct SiteState {
 
     /// A site the user added: its name, home page and domain (all three
     /// needed), and optionally the domains its sign-in pages use. Left out
-    /// of the file when unset, as for the built-in sites. Applied at the
-    /// next start.
+    /// of the file when unset, as for the built-in sites.
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,15 +254,15 @@ impl SiteState {
     }
 
     /// What is left of a site the user removed while the app runs: its id
-    /// is one of the user's sites registered at startup, but the entry no
-    /// longer describes the site. The site's view may still be open, and
+    /// is, or was, one of the user's sites in the site table, but the entry
+    /// no longer describes the site. The site's view may still be open, and
     /// writing its last page (or another setting) again would leave an
     /// entry no build can use.
     ///
     /// # Arguments
     ///
-    /// * `registered_custom` - Whether the entry's id is a site the user
-    ///   added that was registered at startup.
+    /// * `registered_custom` - Whether the entry's id is, or was, a site
+    ///   the user added in the site table ([`crate::platform::was_custom`]).
     fn is_removed_site(&self, registered_custom: bool) -> bool {
         registered_custom && !self.is_custom()
     }
@@ -276,10 +274,11 @@ fn write_sites<S: serde::Serializer>(
     sites: &BTreeMap<String, SiteState>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    serializer.collect_map(sites.iter().filter(|(id, state)| {
-        let registered_custom = Platform::from_id(id).is_some_and(Platform::is_custom);
-        !state.is_removed_site(registered_custom)
-    }))
+    serializer.collect_map(
+        sites
+            .iter()
+            .filter(|(id, state)| !state.is_removed_site(crate::platform::was_custom(id))),
+    )
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -1016,7 +1015,8 @@ impl Config {
     /// as the Add sites window does: entries of sites not in the list are
     /// removed (with their `lastUrl`), and the listed ones are added or
     /// updated. An entry with only some of `name`, `home` and `domain` (a
-    /// hand edit in progress) is left alone. Applied at the next start.
+    /// hand edit in progress) is left alone. The app then refills the site
+    /// table ([`crate::platform::register`]).
     ///
     /// # Arguments
     ///
@@ -1052,8 +1052,8 @@ impl Config {
         changed
     }
 
-    /// Show or hide a site in the menu bar and the tray (from the next
-    /// start). Hiding the last visible site is refused.
+    /// Show or hide a site in the menu bar and the tray. Hiding the last
+    /// visible site is refused.
     ///
     /// # Arguments
     ///

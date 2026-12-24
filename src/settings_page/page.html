@@ -27,8 +27,6 @@
            background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600;
            cursor: pointer; }
   button:hover { background: var(--accent-hover); }
-  button.secondary { background: var(--secondary); color: var(--on-secondary); }
-  button.secondary:hover { background: var(--secondary-hover); }
   /* The script sends each change at once, so the Save button is only for pages without it. */
   form.live button.save { display: none; }
 </style>
@@ -43,7 +41,6 @@
     <input type="hidden" name="token" value="{{TOKEN}}">
     <button type="submit" class="save">Save</button>
   </form>
-  {{EXTRA}}
 </main>
 <script nonce="{{NONCE}}">
   // Send the form as soon as a control changes, so each change applies at

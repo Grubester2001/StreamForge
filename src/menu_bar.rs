@@ -10,8 +10,6 @@
 //!                                            │ Settings…           │
 //!                                            │ Jellyfin servers…   │
 //!                                            │ SponsorBlock…       │
-//!                                            │─────────────────────│
-//!                                            │ Restart to apply    │
 //!                                            └─────────────────────┘
 //! ```
 //!
@@ -19,8 +17,8 @@
 //! right, holds the quick switches (the mini player, side by side), the
 //! Settings window (every other setting, src/settings_page), the Jellyfin
 //! server page, and the bundled extensions' settings windows (Windows only,
-//! usable while that extension is installed). "Restart to apply" restarts
-//! the app, which the sites to show need.
+//! usable while that extension is installed). The site entries follow the
+//! user's changes at once ([`MenuBar::set_sites`]).
 //!
 //! Uses `muda` (the menu crate behind tray-icon), so clicks arrive through
 //! the same `MenuEvent` handler as the tray menu (see `UserEvent::Menu` in
@@ -36,6 +34,7 @@ use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem};
 /// What a menu-bar entry asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuBarAction {
+    /// Open this site's home page.
     Open(Platform),
     /// Open a bundled extension's settings window.
     ExtensionSettings(Bundled),
@@ -50,8 +49,6 @@ pub enum MenuBarAction {
     SideBySide(bool),
     /// Swap the two sites shown side by side.
     SwapPanes,
-    /// Restart the app (to apply the sites to show).
-    Restart,
 }
 
 /// Which entries the bar offers, and the switches' initial states.
@@ -69,6 +66,8 @@ pub struct MenuBarOptions<'a> {
 pub struct MenuBar {
     /// Kept alive for as long as the window shows it.
     menu: Menu,
+    /// One entry per site, at the start of the bar.
+    sites: Vec<(MenuItem, Platform)>,
     items: Vec<(MenuId, MenuBarAction)>,
     /// "Side by side".
     side_by_side: CheckMenuItem,
@@ -108,13 +107,6 @@ impl MenuBar {
 
         let menu = Menu::new();
         let mut items = Vec::new();
-        for &platform in options.visible_sites {
-            let item = MenuItem::new(platform.display_name(), true, None);
-            items.push((item.id().clone(), MenuBarAction::Open(platform)));
-            if let Err(e) = menu.append(&item) {
-                log::warn!(target: "menu", "{e}");
-            }
-        }
 
         let settings = Submenu::new("Settings", true);
         // Adds an entry reporting `action` to the submenu.
@@ -148,15 +140,16 @@ impl MenuBar {
         } else {
             Vec::new()
         };
-        let _ = settings.append(&PredefinedMenuItem::separator());
-        entry("Restart to apply", true, MenuBarAction::Restart);
         // Last: on Windows `right_justify_last` moves it to the right edge.
         if let Err(e) = menu.append(&settings) {
             log::warn!(target: "menu", "{e}");
         }
 
+        let sites = site_entries(&menu, 0, options.visible_sites, site_label, &[]);
+
         Self {
             menu,
+            sites,
             items,
             side_by_side,
             extension_pages,
@@ -168,6 +161,9 @@ impl MenuBar {
     pub fn action_for(&self, event: &MenuEvent) -> Option<MenuBarAction> {
         if event.id == *self.side_by_side.id() {
             return Some(MenuBarAction::SideBySide(self.side_by_side.is_checked()));
+        }
+        if let Some((_, platform)) = self.sites.iter().find(|(item, _)| event.id == *item.id()) {
+            return Some(MenuBarAction::Open(*platform));
         }
         self.items
             .iter()
@@ -185,6 +181,16 @@ impl MenuBar {
     pub fn set_side_by_side_checked(&self, checked: bool) {
         self.swap_panes.set_enabled(checked);
         self.side_by_side.set_checked(checked);
+    }
+
+    /// Show an entry for each of `sites` (after the user changed which
+    /// sites there are, or which show), in place of the current ones.
+    ///
+    /// # Arguments
+    ///
+    /// * `sites` - The sites to show, in menu order.
+    pub fn set_sites(&mut self, sites: &[Platform]) {
+        self.sites = site_entries(&self.menu, 0, sites, site_label, &self.sites);
     }
 
     /// Make the settings entries of exactly the `installed` extensions
@@ -210,6 +216,51 @@ impl MenuBar {
             log::warn!(target: "menu", "could not change menu bar visibility: {e}");
         }
     }
+}
+
+/// A site's entry in the bar: its name.
+fn site_label(platform: Platform) -> String {
+    platform.display_name().to_owned()
+}
+
+/// Put an entry for each of `sites` into `menu` from position `at` on,
+/// in place of the entries in `old` (which are taken out). Shared by the
+/// menu bar and the tray, whose site entries follow the user's changes.
+///
+/// # Arguments
+///
+/// * `menu` - The menu to change.
+/// * `at` - Where the first site's entry goes.
+/// * `sites` - The sites, in menu order.
+/// * `label` - Each entry's text.
+/// * `old` - The entries to replace (none when building the menu).
+///
+/// # Returns
+///
+/// The new entries, each with its site.
+pub fn site_entries(
+    menu: &Menu,
+    at: usize,
+    sites: &[Platform],
+    label: fn(Platform) -> String,
+    old: &[(MenuItem, Platform)],
+) -> Vec<(MenuItem, Platform)> {
+    for (item, _) in old {
+        if let Err(e) = menu.remove(item) {
+            log::warn!(target: "menu", "{e}");
+        }
+    }
+    sites
+        .iter()
+        .enumerate()
+        .map(|(offset, &platform)| {
+            let item = MenuItem::new(label(platform), true, None);
+            if let Err(e) = menu.insert(&item, at + offset) {
+                log::warn!(target: "menu", "{e}");
+            }
+            (item, platform)
+        })
+        .collect()
 }
 
 /// Show `menu` as `window`'s bar, dark to match both sites' dark themes.
@@ -475,6 +526,11 @@ mod tests {
         visible_sites: Platform::BUILT_IN,
     };
 
+    /// The sites the bar has an entry for, in order.
+    fn sites(bar: &MenuBar) -> Vec<Platform> {
+        bar.sites.iter().map(|(_, platform)| *platform).collect()
+    }
+
     /// The event a click on the entry reporting `action` sends.
     fn click(bar: &MenuBar, action: MenuBarAction) -> MenuEvent {
         let (id, _) = bar
@@ -489,9 +545,12 @@ mod tests {
     fn every_platform_has_an_entry() {
         let bar = MenuBar::build(ALL_ON);
 
-        for &platform in Platform::BUILT_IN {
-            let event = click(&bar, MenuBarAction::Open(platform));
-            assert_eq!(bar.action_for(&event), Some(MenuBarAction::Open(platform)));
+        assert_eq!(sites(&bar), Platform::BUILT_IN);
+        for (item, platform) in &bar.sites {
+            let event = MenuEvent {
+                id: item.id().clone(),
+            };
+            assert_eq!(bar.action_for(&event), Some(MenuBarAction::Open(*platform)));
         }
     }
 
@@ -503,15 +562,20 @@ mod tests {
             ..ALL_ON
         });
 
-        let opened: Vec<Platform> = bar
-            .items
-            .iter()
-            .filter_map(|(_, action)| match action {
-                MenuBarAction::Open(platform) => Some(*platform),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(opened, visible);
+        assert_eq!(sites(&bar), visible);
+    }
+
+    #[test]
+    fn the_site_entries_can_be_replaced() {
+        let mut bar = MenuBar::build(ALL_ON);
+        let old = bar.sites[0].0.id().clone();
+
+        bar.set_sites(&[Platform::Twitch, Platform::Youtube]);
+
+        assert_eq!(sites(&bar), [Platform::Twitch, Platform::Youtube]);
+        assert_eq!(bar.action_for(&MenuEvent { id: old }), None);
+        // The sites, then Settings.
+        assert_eq!(bar.menu.items().len(), 3);
     }
 
     #[test]
@@ -522,7 +586,6 @@ mod tests {
             MenuBarAction::Settings,
             MenuBarAction::JellyfinServers,
             MenuBarAction::MiniPlayer,
-            MenuBarAction::Restart,
         ] {
             assert_eq!(bar.action_for(&click(&bar, action)), Some(action));
         }

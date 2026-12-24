@@ -6,8 +6,8 @@
 //! * left-click shows/hides the window, or toggles play/pause when
 //!   `options.trayClickPlayPause` is set;
 //! * right-click menu: Play/Pause, Next, Previous, Sleep timer ▸, Mini
-//!   player, ─, one `Open <site>` entry per platform, Show, ─, Restart, ─,
-//!   Quit;
+//!   player, ─, one `Open <site>` entry per platform (following the
+//!   user's changes, [`Tray::set_sites`]), ─, Show, ─, Restart, ─, Quit;
 //! * Sleep timer ▸ Off / 15 / 30 / 60 / 90 minutes, the running one checked
 //!   (src/sleep_timer.rs);
 //! * the icon switches to a "paused" variant and the tooltip shows
@@ -18,6 +18,7 @@
 //! [`Tray::action_for_menu`] to work out what was clicked.
 
 use crate::bridge::MediaInfo;
+use crate::menu_bar::site_entries;
 use crate::platform::Platform;
 use crate::sleep_timer;
 use crate::window::APP_NAME;
@@ -45,6 +46,10 @@ pub enum TrayAction {
 
 pub struct Tray {
     icon: TrayIcon,
+    /// The icon's menu (a handle to the one the icon shows).
+    menu: Menu,
+    /// One "Open …" entry per site, from [`SITES_AT`] on.
+    sites: Vec<(MenuItem, Platform)>,
     /// Normal icon (`tray.png`).
     playing_icon: Icon,
     /// Shown while paused (`tray-paused.png`).
@@ -65,6 +70,10 @@ struct Shown {
     tooltip: String,
     paused_icon: bool,
 }
+
+/// Where the first "Open …" entry goes in the menu: after Play/Pause,
+/// Next, Previous, Sleep timer, Mini player and a separator.
+const SITES_AT: usize = 6;
 
 /// Windows limits tray tooltips to this many characters.
 const MAX_TOOLTIP_CHARS: usize = 127;
@@ -116,47 +125,34 @@ impl Tray {
         let playing_icon = icon_from_png(PLAYING_ICON_PNG);
         let paused_icon = icon_from_png(PAUSED_ICON_PNG);
 
-        let mut entries = vec![
-            ("Play/Pause".to_owned(), TrayAction::PlayPause),
-            ("Next".to_owned(), TrayAction::Next),
-            ("Previous".to_owned(), TrayAction::Previous),
-        ];
-        for &platform in sites {
-            entries.push((
-                format!("Open {}", platform.display_name()),
-                TrayAction::Open(platform),
-            ));
-        }
-        entries.extend([
-            ("Show".to_owned(), TrayAction::Show),
-            ("Restart App".to_owned(), TrayAction::Restart),
-            ("Quit".to_owned(), TrayAction::Quit),
-        ]);
         let menu = Menu::new();
         let mut items = Vec::new();
         let mut sleep_items = Vec::new();
         let mini_item = CheckMenuItem::new("Mini player", true, false, None);
-        for (label, action) in entries {
-            // Separators before the site list, "Restart" and "Quit".
-            let first_site = sites
-                .first()
-                .is_some_and(|&p| action == TrayAction::Open(p));
-            if first_site || matches!(action, TrayAction::Restart | TrayAction::Quit) {
-                let _ = menu.append(&PredefinedMenuItem::separator());
-            }
-            let item = MenuItem::new(label, true, None);
-            items.push((item.id().clone(), action));
-            let _ = menu.append(&item);
-            if action == TrayAction::Previous {
-                let _ = menu.append(&sleep_submenu(&mut items, &mut sleep_items));
-                let _ = menu.append(&mini_item);
-            }
+        for (label, action) in [
+            ("Play/Pause", TrayAction::PlayPause),
+            ("Next", TrayAction::Next),
+            ("Previous", TrayAction::Previous),
+        ] {
+            append_entry(&menu, &mut items, label, action);
         }
+        let _ = menu.append(&sleep_submenu(&mut items, &mut sleep_items));
+        let _ = menu.append(&mini_item);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        // The sites go here (SITES_AT), before this separator.
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        append_entry(&menu, &mut items, "Show", TrayAction::Show);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        append_entry(&menu, &mut items, "Restart App", TrayAction::Restart);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+        append_entry(&menu, &mut items, "Quit", TrayAction::Quit);
+        let sites = site_entries(&menu, SITES_AT, sites, open_label, &[]);
 
         let icon = TrayIconBuilder::new()
             .with_icon(playing_icon.clone())
             .with_tooltip(APP_NAME)
-            .with_menu(Box::new(menu))
+            // `clone` gives the icon a handle to the same menu.
+            .with_menu(Box::new(menu.clone()))
             // Left click is handled by us (show/hide); only right click
             // should open the menu.
             .with_menu_on_left_click(false)
@@ -164,6 +160,8 @@ impl Tray {
 
         Ok(Self {
             icon,
+            menu,
+            sites,
             playing_icon,
             paused_icon,
             items,
@@ -171,6 +169,16 @@ impl Tray {
             mini_item,
             shown: None,
         })
+    }
+
+    /// Offer an "Open …" entry for each of `sites` (after the user changed
+    /// which sites there are, or which show), in place of the current ones.
+    ///
+    /// # Arguments
+    ///
+    /// * `sites` - The sites to offer, in menu order.
+    pub fn set_sites(&mut self, sites: &[Platform]) {
+        self.sites = site_entries(&self.menu, SITES_AT, sites, open_label, &self.sites);
     }
 
     /// Show whether the mini player is on (it can also be switched from
@@ -197,6 +205,9 @@ impl Tray {
         // muda has already flipped the check mark: it reads the new state.
         if event.id == *self.mini_item.id() {
             return Some(TrayAction::MiniPlayer(self.mini_item.is_checked()));
+        }
+        if let Some((_, platform)) = self.sites.iter().find(|(item, _)| event.id == *item.id()) {
+            return Some(TrayAction::Open(*platform));
         }
         self.items
             .iter()
@@ -232,6 +243,23 @@ impl Tray {
         }
         self.shown = Some(next);
     }
+}
+
+/// Add an entry reporting `action` at the end of `menu`.
+fn append_entry(
+    menu: &Menu,
+    items: &mut Vec<(MenuId, TrayAction)>,
+    label: &str,
+    action: TrayAction,
+) {
+    let item = MenuItem::new(label, true, None);
+    items.push((item.id().clone(), action));
+    let _ = menu.append(&item);
+}
+
+/// A site's "Open …" entry.
+fn open_label(platform: Platform) -> String {
+    format!("Open {}", platform.display_name())
 }
 
 /// Sleep timer ▸ Off, 15 minutes, ...: Off checked, as the timer starts off.

@@ -31,14 +31,11 @@
   button.secondary { background: var(--secondary); color: var(--on-secondary); }
   button.secondary:hover { background: var(--secondary-hover); }
   form.add button { margin-top: 1.25rem; }
-  li form, .notice form { margin: 0; }
+  li form { margin: 0; }
   .cancel { margin-left: 1rem; color: var(--faint); }
   .cancel:hover { color: var(--fg); }
   .error { padding: .6rem .75rem; border-radius: 6px; background: var(--error-bg); color: var(--error-fg); }
   li .error { display: block; padding: 0; background: none; font-size: 13px; }
-  .notice { display: flex; align-items: center; gap: 1rem; padding: .6rem .75rem;
-            border-radius: 6px; background: var(--notice-bg); }
-  .notice p { flex: 1; margin: 0; color: var(--notice-fg); }
   .hint { font-size: 13px; margin: .3rem 0 0; }
 </style>
 </head>
@@ -49,8 +46,7 @@
   <p>Add a video or music site that plays in the page. It gets an entry in
      the menu bar and the tray, and the media keys and resume on start work
      there too.</p>
-  {{NOTICE}}
-  <h2>Your sites</h2>
+  <h2>Added</h2>
   {{SITES}}
   <h2>{{FORM_TITLE}}</h2>
   {{ERROR}}

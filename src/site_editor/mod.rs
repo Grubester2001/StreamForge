@@ -4,13 +4,13 @@
 //! The page is one of the app's own, answered from Rust like the Jellyfin
 //! pages (src/jellyfin): [`PAGE_URL`] lists the sites and has a form for a
 //! new one, or for the site being edited, and its buttons send plain form
-//! requests back to the app, guarded by a token. [`page`] answers each request; the app
-//! saves the new list ([`PageAction::Save`]) and restarts on request, as
-//! the site table is filled once at startup (src/platform).
+//! requests back to the app, guarded by a token. [`page`] answers each
+//! request; the app saves the new list ([`PageAction::Save`]) and puts it
+//! into the site table at once (src/platform), so the menus change with it.
 //!
-//! The current list is kept in a process-wide registry ([`init`],
-//! [`set_sites`]) because the page handler, created with the web views,
-//! has no access to the app's config.
+//! The current list is kept in a process-wide registry ([`set_sites`])
+//! because the page handler, created with the web views, has no access to
+//! the app's config.
 
 use crate::jellyfin::{PAGES_ORIGIN, escape_html};
 use crate::platform::{self, CustomSite, CustomSiteError};
@@ -18,51 +18,33 @@ use crate::settings_page::{Nav, nav};
 use std::sync::{LazyLock, RwLock};
 use url::Url;
 
-/// The Add sites page.
+/// The Your sites page.
 #[cfg(windows)]
 pub const PAGE_URL: &str = "http://streamforge.localhost/sites";
-/// The Add sites page.
+/// The Your sites page.
 #[cfg(not(windows))]
 pub const PAGE_URL: &str = "streamforge://localhost/sites";
 
-/// The user's sites: as registered at startup, and as saved since.
-struct State {
-    started: Vec<CustomSite>,
-    current: Vec<CustomSite>,
-}
-
-/// The registry (see the module docs). A `RwLock` lets readers in at once.
-static STATE: RwLock<State> = RwLock::new(State {
-    started: Vec::new(),
-    current: Vec::new(),
-});
+/// The registry: the user's sites (see the module docs). A `RwLock` lets
+/// readers in at once.
+static STATE: RwLock<Vec<CustomSite>> = RwLock::new(Vec::new());
 
 /// A random value only the app's own page knows: a link on another site
-/// cannot add, remove or restart without it.
+/// cannot add or remove sites without it.
 static TOKEN: LazyLock<String> = LazyLock::new(|| crate::random::alphanumeric(32));
 
-/// Record the user's sites at startup (config.json's, as registered).
+/// Record the user's sites: config.json's at startup, and each list saved
+/// since, so the page lists them.
 ///
 /// # Arguments
 ///
-/// * `sites` - [`crate::config::Config::custom_sites`].
-pub fn init(sites: &[CustomSite]) {
-    let mut state = STATE.write().unwrap_or_else(|poison| poison.into_inner());
-    sites.clone_into(&mut state.started);
-    sites.clone_into(&mut state.current);
-}
-
-/// Record the sites just saved, so the page lists them and offers to
-/// restart.
-///
-/// # Arguments
-///
-/// * `sites` - The list from [`PageAction::Save`].
+/// * `sites` - [`crate::config::Config::custom_sites`], or the list from
+///   [`PageAction::Save`].
 pub fn set_sites(sites: &[CustomSite]) {
     // A poisoned lock only means another thread panicked while holding
-    // it; the lists are still valid, so keep using them.
+    // it; the list is still valid, so keep using it.
     let mut state = STATE.write().unwrap_or_else(|poison| poison.into_inner());
-    sites.clone_into(&mut state.current);
+    sites.clone_into(&mut state);
 }
 
 /// Why a new site was refused. The messages are shown on the page.
@@ -229,7 +211,7 @@ fn parse_home(typed: &str) -> Result<Url, SiteFormError> {
         .ok_or_else(|| SiteFormError::BadHome(typed.to_owned()))
 }
 
-/// What the app should do for a request to the Add sites page.
+/// What the app should do for a request to the Your sites page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PageAction {
     /// Show this HTML; nothing else to do.
@@ -241,15 +223,13 @@ pub enum PageAction {
         /// The new list, already checked.
         sites: Vec<CustomSite>,
     },
-    /// Show this HTML and restart the app, so the saved sites take effect.
-    Restart(String),
     /// The request lacked the page's token.
     Forbidden,
     /// No such page.
     NotFound,
 }
 
-/// Answer a request for the Add sites page, using the registry.
+/// Answer a request for the Your sites page, using the registry.
 ///
 /// # Arguments
 ///
@@ -259,8 +239,8 @@ pub enum PageAction {
 ///
 /// What to show and do.
 pub fn page(url: &str) -> PageAction {
-    let state = STATE.read().unwrap_or_else(|poison| poison.into_inner());
-    page_for(url, &state, &TOKEN)
+    let current = STATE.read().unwrap_or_else(|poison| poison.into_inner());
+    page_for(url, &current, &TOKEN)
 }
 
 /// True if `path` is one of this module's pages (as opposed to Jellyfin's).
@@ -273,7 +253,7 @@ pub fn is_page(path: &str) -> bool {
 }
 
 /// [`page`] with the registry and token passed in, for testing.
-fn page_for(url: &str, state: &State, token: &str) -> PageAction {
+fn page_for(url: &str, current: &[CustomSite], token: &str) -> PageAction {
     let Ok(url) = Url::parse(url) else {
         return PageAction::NotFound;
     };
@@ -283,96 +263,69 @@ fn page_for(url: &str, state: &State, token: &str) -> PageAction {
             .map(|(_, value)| value.into_owned())
     };
     let show = |sites: &[CustomSite], form: &SiteForm, error: Option<&str>| {
-        page_html(sites, &state.started, token, form, error)
+        page_html(sites, token, form, error)
     };
     let path = url.path().trim_end_matches('/');
     if path != "/sites" && is_page(path) && param("token").as_deref() != Some(token) {
         return PageAction::Forbidden;
     }
     match path {
-        "/sites" => PageAction::Show(show(&state.current, &SiteForm::default(), None)),
+        "/sites" => PageAction::Show(show(current, &SiteForm::default(), None)),
         "/sites/edit" => {
             let id = param("id").unwrap_or_default();
             // A site removed meanwhile (in another window) leaves the form
             // empty, for a new site.
-            let form = state
-                .current
+            let form = current
                 .iter()
                 .find(|site| site.id == id)
                 .map(SiteForm::from_site)
                 .unwrap_or_default();
-            PageAction::Show(show(&state.current, &form, None))
+            PageAction::Show(show(current, &form, None))
         }
         "/sites/add" => {
             let form = SiteForm::from_url(&url);
-            match new_site(&form, &state.current) {
+            match new_site(&form, current) {
                 Ok(site) => {
-                    let mut sites = state.current.clone();
+                    let mut sites = current.to_vec();
                     // An edit replaces the site in place; one removed
                     // meanwhile is added again.
                     match sites.iter_mut().find(|old| old.id == form.editing) {
                         Some(old) => *old = site,
                         None => sites.push(site),
                     }
-                    // The order config.json gives them at the next start.
+                    // The order config.json gives them.
                     sites.sort_by(|a, b| a.id.cmp(&b.id));
                     let html = show(&sites, &SiteForm::default(), None);
-                    if sites == state.current {
+                    if sites == current {
                         PageAction::Show(html)
                     } else {
                         PageAction::Save { html, sites }
                     }
                 }
-                Err(err) => PageAction::Show(show(&state.current, &form, Some(&err.to_string()))),
+                Err(err) => PageAction::Show(show(current, &form, Some(&err.to_string()))),
             }
         }
         "/sites/remove" => {
             let id = param("id").unwrap_or_default();
-            let sites: Vec<CustomSite> = state
-                .current
+            let sites: Vec<CustomSite> = current
                 .iter()
                 .filter(|site| site.id != id)
                 .cloned()
                 .collect();
             let html = show(&sites, &SiteForm::default(), None);
-            if sites.len() == state.current.len() {
+            if sites.len() == current.len() {
                 PageAction::Show(html)
             } else {
                 PageAction::Save { html, sites }
             }
         }
-        "/sites/restart" => PageAction::Restart(crate::page_theme::fill(RESTARTING)),
         _ => PageAction::NotFound,
     }
 }
 
-/// Shown while the app restarts (the window closes with it).
-const RESTARTING: &str = "<!doctype html><html lang=\"en\" data-theme=\"{{THEME}}\">\
-     <meta charset=\"utf-8\"><title>Add sites</title><style>{{THEME_CSS}}\
-     body { background: var(--bg); color: var(--fg); font: 15px system-ui, sans-serif;\
-     display: grid; place-items: center; min-height: 90vh; }</style>\
-     <body><p>Restarting StreamForge…</p></body></html>";
-
-/// The page: `sites` listed, a restart notice when they differ from
-/// `started`, and the form filled with `form` and `error`: for a new
-/// site, or for changing the one `form.editing` names.
-fn page_html(
-    sites: &[CustomSite],
-    started: &[CustomSite],
-    token: &str,
-    form: &SiteForm,
-    error: Option<&str>,
-) -> String {
-    let notice = if sites == started {
-        String::new()
-    } else {
-        format!(
-            "<div class=\"notice\"><p>Restart StreamForge to see the changes in the menus.</p>\
-             <form method=\"get\" action=\"{PAGES_ORIGIN}sites/restart\">\
-             <input type=\"hidden\" name=\"token\" value=\"{token}\">\
-             <button type=\"submit\">Restart now</button></form></div>"
-        )
-    };
+/// The page: `sites` listed, and the form filled with `form` and
+/// `error`: for a new site, or for changing the one `form.editing` names.
+fn page_html(sites: &[CustomSite], token: &str, form: &SiteForm, error: Option<&str>) -> String {
     let list = if sites.is_empty() {
         "<p class=\"empty\">None yet.</p>".to_owned()
     } else {
@@ -400,7 +353,6 @@ fn page_html(
         .replace("{{FORM_TITLE}}", form_title)
         .replace("{{SUBMIT}}", submit)
         .replace("{{CANCEL}}", &cancel)
-        .replace("{{NOTICE}}", &notice)
         .replace("{{ERROR}}", &error)
         .replace("{{SITES}}", &list)
         .replace("{{NAME}}", &escape_html(&form.name))
@@ -449,13 +401,6 @@ mod tests {
             home: format!("https://{id}/"),
             domain: id.to_owned(),
             sign_in: Vec::new(),
-        }
-    }
-
-    fn state(started: &[CustomSite], current: &[CustomSite]) -> State {
-        State {
-            started: started.to_vec(),
-            current: current.to_vec(),
         }
     }
 
@@ -543,33 +488,31 @@ mod tests {
     #[test]
     fn changes_need_the_token() {
         let saved = [site("ppv.st", "PPV")];
-        let state = state(&saved, &saved);
 
         for path in [
             "/sites/add?name=X&home=x.com",
             "/sites/remove?id=ppv.st",
             "/sites/edit?id=ppv.st",
-            "/sites/restart",
         ] {
-            assert_eq!(page_for(&at(path), &state, "secret"), PageAction::Forbidden);
+            assert_eq!(page_for(&at(path), &saved, "secret"), PageAction::Forbidden);
         }
         assert!(matches!(
-            page_for(&at("/sites"), &state, "secret"),
-            PageAction::Show(html) if html.contains("PPV") && !html.contains("Restart now")
+            page_for(&at("/sites"), &saved, "secret"),
+            PageAction::Show(html) if html.contains("PPV")
         ));
         assert_eq!(
-            page_for(&at("/sitesx"), &state, "secret"),
+            page_for(&at("/sitesx"), &saved, "secret"),
             PageAction::NotFound
         );
     }
 
     #[test]
-    fn adding_saves_the_sorted_list_and_offers_a_restart() {
-        let state = state(&[], &[site("zz.example.com", "Z")]);
+    fn adding_saves_the_sorted_list() {
+        let saved = [site("zz.example.com", "Z")];
 
         let action = page_for(
             &at("/sites/add?name=My+TV&home=tv.example.org%2Flive&token=t"),
-            &state,
+            &saved,
             "t",
         );
 
@@ -578,14 +521,12 @@ mod tests {
         };
         let ids: Vec<&str> = sites.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, ["tv.example.org", "zz.example.com"]);
-        assert!(html.contains("My TV") && html.contains("Restart now"));
+        assert!(html.contains("My TV"));
     }
 
     #[test]
     fn a_refused_site_keeps_what_was_typed() {
-        let state = state(&[], &[]);
-
-        let action = page_for(&at("/sites/add?name=%3Cb%3E&home=&token=t"), &state, "t");
+        let action = page_for(&at("/sites/add?name=%3Cb%3E&home=&token=t"), &[], "t");
 
         assert!(matches!(
             action,
@@ -595,24 +536,16 @@ mod tests {
     }
 
     #[test]
-    fn removing_saves_the_rest_and_back_to_the_start_needs_no_restart() {
+    fn removing_saves_the_rest() {
         let both = [site("a.example.com", "A"), site("b.example.com", "B")];
         let only_a = [site("a.example.com", "A")];
 
-        let removed = page_for(
-            &at("/sites/remove?id=b.example.com&token=t"),
-            &state(&only_a, &both),
-            "t",
-        );
-        let unknown = page_for(
-            &at("/sites/remove?id=c.example.com&token=t"),
-            &state(&only_a, &both),
-            "t",
-        );
+        let removed = page_for(&at("/sites/remove?id=b.example.com&token=t"), &both, "t");
+        let unknown = page_for(&at("/sites/remove?id=c.example.com&token=t"), &both, "t");
 
         assert!(matches!(
             removed,
-            PageAction::Save { html, sites } if sites == only_a && !html.contains("Restart now")
+            PageAction::Save { html, sites } if sites == only_a && !html.contains("B</")
         ));
         assert!(matches!(unknown, PageAction::Show(_)));
     }
@@ -624,11 +557,7 @@ mod tests {
             ..site("ppv.st", "PPV")
         }];
 
-        let action = page_for(
-            &at("/sites/edit?id=ppv.st&token=t"),
-            &state(&saved, &saved),
-            "t",
-        );
+        let action = page_for(&at("/sites/edit?id=ppv.st&token=t"), &saved, "t");
 
         let PageAction::Show(html) = action else {
             panic!("expected a page, got {action:?}");
@@ -642,23 +571,22 @@ mod tests {
     #[test]
     fn saving_an_edit_replaces_the_site_in_place() {
         let saved = [site("a.example.com", "A"), site("b.example.com", "B")];
-        let state = state(&saved, &saved);
 
         let renamed = page_for(
             &at("/sites/add?editing=a.example.com&name=Alpha&home=a.example.com%2Ftv&token=t"),
-            &state,
+            &saved,
             "t",
         );
         let unchanged = page_for(
             &at(
                 "/sites/add?editing=b.example.com&name=B&home=https%3A%2F%2Fb.example.com%2F&token=t",
             ),
-            &state,
+            &saved,
             "t",
         );
         let onto_another = page_for(
             &at("/sites/add?editing=a.example.com&name=A&home=b.example.com&token=t"),
-            &state,
+            &saved,
             "t",
         );
 
@@ -670,20 +598,13 @@ mod tests {
             (sites[0].name.as_str(), sites[0].home.as_str()),
             ("Alpha", "https://a.example.com/tv")
         );
-        assert!(html.contains("New site") && html.contains("Restart now"));
-        assert!(matches!(unchanged, PageAction::Show(html) if !html.contains("Restart now")));
+        assert!(html.contains("New site"));
+        assert!(matches!(unchanged, PageAction::Show(_)));
         assert!(matches!(
             onto_another,
             PageAction::Show(html) if html.contains("B is already added")
                 && html.contains("name=\"editing\" value=\"a.example.com\"")
         ));
-    }
-
-    #[test]
-    fn restarting_is_asked_for_with_the_token() {
-        let action = page_for(&at("/sites/restart?token=t"), &state(&[], &[]), "t");
-
-        assert!(matches!(action, PageAction::Restart(html) if html.contains("Restarting")));
     }
 
     #[test]

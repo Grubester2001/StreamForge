@@ -54,7 +54,7 @@ pub enum Setting {
     SpeedOverlayCorner(OverlayCorner),
     /// The speed controls on one site.
     SiteSpeedController(Platform, bool),
-    /// Whether a site is in the menu bar and the tray (at the next start).
+    /// Whether a site is in the menu bar and the tray.
     SiteVisible(Platform, bool),
     /// The colours of the app's own pages.
     PageTheme(PageTheme),
@@ -236,8 +236,6 @@ pub enum PageAction {
         /// What the form changed, in page order.
         changes: Vec<Setting>,
     },
-    /// Show this HTML and restart the app, so the sites apply.
-    Restart(String),
     /// The request lacked the page's token.
     Forbidden,
     /// No such page.
@@ -263,13 +261,6 @@ pub fn page(url: &str, nonce: &str) -> PageAction {
         token: &TOKEN,
         nonce,
     };
-    if url.path() == "/settings/restart" {
-        return if page.has_token(&url) {
-            PageAction::Restart(crate::page_theme::fill(RESTARTING))
-        } else {
-            PageAction::Forbidden
-        };
-    }
     let Some((nav, save)) = Nav::of_path(url.path().trim_end_matches('/')) else {
         return PageAction::NotFound;
     };
@@ -449,13 +440,6 @@ fn hide_field(part: Hide) -> String {
     format!("hide.{part:?}")
 }
 
-/// Shown while the app restarts (the window closes with it).
-const RESTARTING: &str = "<!doctype html><html lang=\"en\" data-theme=\"{{THEME}}\">\
-     <meta charset=\"utf-8\"><title>Settings</title><style>{{THEME_CSS}}\
-     body { background: var(--bg); color: var(--fg); font: 15px system-ui, sans-serif;\
-     display: grid; place-items: center; min-height: 90vh; }</style>\
-     <body><p>Restarting StreamForge…</p></body></html>";
-
 /// What every rendering of a page shares.
 struct Page<'a> {
     token: &'a str,
@@ -478,16 +462,6 @@ impl Page<'_> {
             Nav::Appearance => (APPEARANCE_INTRO, appearance_fields(cfg)),
             Nav::YourSites | Nav::Shortcuts => ("", String::new()),
         };
-        let extra = if section == Nav::Sites {
-            format!(
-                "<form method=\"get\" action=\"{PAGES_ORIGIN}settings/restart\" class=\"restart\">\
-                 <input type=\"hidden\" name=\"token\" value=\"{}\">\
-                 <button type=\"submit\" class=\"secondary\">Restart now</button></form>",
-                self.token
-            )
-        } else {
-            String::new()
-        };
         let path = section.path().trim_start_matches('/');
         crate::page_theme::fill(include_str!("page.html"))
             .replace("{{NAV}}", &nav(section))
@@ -496,7 +470,6 @@ impl Page<'_> {
             .replace("{{SAVE_URL}}", &format!("{PAGES_ORIGIN}{path}/save"))
             .replace("{{TOKEN}}", self.token)
             .replace("{{NONCE}}", self.nonce)
-            .replace("{{EXTRA}}", &extra)
             .replace("{{FIELDS}}", &fields)
     }
 }
@@ -507,8 +480,7 @@ const YOUTUBE_INTRO: &str = "How YouTube plays and looks. Changes apply at once,
                              pages already open.";
 const SPEED_INTRO: &str = "Playback-speed keys (S, D, R, G, Z, X, V) and an overlay on the \
                            sites' videos. Changes apply at once.";
-const SITES_INTRO: &str = "The sites in the menu bar and the tray. Changes apply at the next \
-                           start.";
+const SITES_INTRO: &str = "The sites in the menu bar and the tray. Changes apply at once.";
 const APPEARANCE_INTRO: &str = "The colours of the app's own pages, such as this one.";
 
 /// A checkbox with its label.
@@ -767,13 +739,9 @@ mod tests {
     }
 
     #[test]
-    fn saving_and_restarting_need_the_token() {
+    fn saving_needs_the_token() {
         assert_eq!(
             super::page("streamforge://localhost/settings/save?keepPlaying=on", "n"),
-            PageAction::Forbidden
-        );
-        assert_eq!(
-            super::page("streamforge://localhost/settings/restart", "n"),
             PageAction::Forbidden
         );
         assert_eq!(

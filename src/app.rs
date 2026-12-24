@@ -152,10 +152,10 @@ impl App {
         // The user's sites join the table before anything asks for a site,
         // and the Your sites page starts from them.
         let custom_sites = cfg.custom_sites();
-        for err in crate::platform::register(&custom_sites) {
+        for err in crate::platform::register(&custom_sites).errors {
             log::warn!(target: "config", "{err}");
         }
-        site_editor::init(&custom_sites);
+        site_editor::set_sites(&custom_sites);
         // Before the web view exists, so its handlers know the servers' pages.
         jellyfin::set_servers(&cfg.jellyfin_servers());
         let proxy = event_loop.create_proxy();
@@ -163,7 +163,7 @@ impl App {
 
         let window =
             window::create(event_loop, &cfg).context("could not create the main window")?;
-        // Settings → Sites; read once, as the change applies at the next start.
+        // Settings… → Sites (changes later go through `show_sites`).
         let sites = cfg.visible_sites();
         // Before the web view, so the view is laid out below the bar.
         let menu_bar = MenuBar::new(
@@ -454,7 +454,6 @@ impl App {
                 self.on_jellyfin_connected(server.as_ref(), resume);
             }
             UserEvent::CustomSites(sites) => self.set_custom_sites(&sites),
-            UserEvent::Restart => self.restart_app(control_flow),
             UserEvent::ShortcutKeys(keys) => self.set_shortcut_keys(keys),
             UserEvent::Settings(changes) => {
                 for change in changes {
@@ -1052,7 +1051,7 @@ impl App {
     ) {
         // Menu bar entries first; otherwise it is a tray entry.
         if let Some(action) = self.menu_bar.as_ref().and_then(|b| b.action_for(event)) {
-            self.on_menu_bar_action(action, target, control_flow);
+            self.on_menu_bar_action(action, target);
         } else if let Some(action) = self.tray.as_ref().and_then(|t| t.action_for_menu(event)) {
             self.on_tray_action(action, control_flow);
         }
@@ -1062,7 +1061,6 @@ impl App {
         &mut self,
         action: MenuBarAction,
         target: &EventLoopWindowTarget<UserEvent>,
-        control_flow: &mut ControlFlow,
     ) {
         match action {
             MenuBarAction::Open(platform) => self.open(platform, None),
@@ -1077,7 +1075,6 @@ impl App {
             MenuBarAction::JellyfinServers => {
                 self.open(Platform::Jellyfin, Some(jellyfin::SETUP_URL));
             }
-            MenuBarAction::Restart => self.restart_app(control_flow),
         }
     }
 
@@ -1098,6 +1095,7 @@ impl App {
                 // refused it too, so it still shows it checked).
                 if self.cfg.set_site_visible(platform, visible) {
                     self.save_now();
+                    self.show_sites();
                 }
             }
             Setting::SpeedController(_)
@@ -1288,13 +1286,43 @@ impl App {
         }
     }
 
-    /// The Your sites page saved the user's sites: into config.json, for
-    /// the next start.
+    /// The Your sites page saved the user's sites: into config.json, and
+    /// into the site table at once. The open views get the scripts of the
+    /// sites added (or changed), and the menus, the tray and the shortcuts
+    /// follow.
     fn set_custom_sites(&mut self, sites: &[crate::platform::CustomSite]) {
         site_editor::set_sites(sites);
-        if self.cfg.set_custom_sites(sites) {
-            log::info!(target: "config", "{} site(s) of your own saved", sites.len());
-            self.save_now();
+        if !self.cfg.set_custom_sites(sites) {
+            return;
+        }
+        log::info!(target: "config", "{} site(s) of your own saved", sites.len());
+        self.save_now();
+        let registration = crate::platform::register(&self.cfg.custom_sites());
+        for err in &registration.errors {
+            log::warn!(target: "config", "{err}");
+        }
+        for platform in registration.added {
+            for script in platform.init_scripts(&self.cfg) {
+                for view in self.views() {
+                    crate::add_page_script(&view.webview, &script);
+                }
+            }
+        }
+        self.show_sites();
+        // A shortcut can open one of the user's sites.
+        let unregistered = self.shortcuts.apply(&self.proxy, self.cfg.shortcuts());
+        shortcut_editor::set_keys(&self.cfg.shortcuts().keys, &unregistered);
+        settings_page::set_config(&self.cfg);
+    }
+
+    /// Give the menu bar and the tray an entry for each site to show now.
+    fn show_sites(&mut self) {
+        let sites = self.cfg.visible_sites();
+        if let Some(bar) = &mut self.menu_bar {
+            bar.set_sites(&sites);
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.set_sites(&sites);
         }
     }
 

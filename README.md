@@ -93,8 +93,7 @@ downloads the pinned linuxdeploy tools it uses.
   servers): dark by default, or light, dark blue or gray, under
   **Settings… → Appearance**. The pages already open change at once.
 - **Hide sites you do not use**: **Settings… → Sites** has a checkbox per
-  site; unchecked sites leave the menu bar and the tray after a restart
-  (**Restart now** there, or **Settings → Restart to apply**).
+  site; unchecked sites leave the menu bar and the tray at once.
 - **Playback speed on every site**, with the keys of the VideoSpeed Controller
   extension: `S` / `D` slower / faster, `R` reset, `G` preferred speed (1.8),
   `Z` / `X` back / forward 10 s, `V` show or hide the overlay. See
@@ -412,11 +411,13 @@ one), and **Add site**. The page lists the sites you added, each with
 **Edit** and **Remove** buttons, and says why one it lists was not added.
 **Edit** fills the form with the site, to change its name, home page,
 domain or sign-in domains in place; it keeps its last page and its
-switches unless its domain changes. Changes apply at the next start; **Restart now** restarts the app for you.
+switches unless its domain changes. Changes apply at once: the menu bar
+and the tray follow, and the open pages get a new site's script from
+their next page on.
 
 The window writes config.json, where an entry under `sites` with a
 `name`, a `home` page and a `domain` adds a site, after the built-in
-ones, at the next start:
+ones (a hand edit applies at the next start):
 
 ```jsonc
 "sites": {

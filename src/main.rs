@@ -194,8 +194,6 @@ enum UserEvent {
     },
     /// The Your sites page saved the user's sites (already checked).
     CustomSites(Vec<platform::CustomSite>),
-    /// The Settings window asked for a restart, so its changes apply.
-    Restart,
     /// The Settings window changed these settings (already written into
     /// its own copy of the config; the app applies them).
     Settings(Vec<settings_page::Setting>),
@@ -485,6 +483,65 @@ fn with_app_pages<'a>(
 ) -> WebViewBuilder<'a> {
     builder
 }
+
+/// Add `script` to the scripts `webview` runs at the start of every page,
+/// as `with_initialization_script` does when the view is built: for a
+/// site the user added while the view was open. It runs from the next page
+/// load on.
+///
+/// # Arguments
+///
+/// * `webview` - A site view.
+/// * `script` - The script's source.
+#[cfg(windows)]
+fn add_page_script(webview: &WebView, script: &str) {
+    use webview2_com::AddScriptToExecuteOnDocumentCreatedCompletedHandler;
+    use windows::core::HSTRING;
+    use wry::WebViewExtWindows;
+
+    // WebView2 reports the script's id when done; the script stays for the
+    // view's lifetime, so the id is not needed.
+    let handler =
+        AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|result, _id| result));
+    // SAFETY: called on the UI thread with a live web view; the HSTRING
+    // outlives the call, which copies it.
+    let added = unsafe {
+        webview
+            .webview()
+            .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler)
+    };
+    if let Err(e) = added {
+        log::warn!(target: "webview", "could not add a page script: {e}");
+    }
+}
+
+/// Linux version of the function above, through WebKitGTK's content
+/// manager (top frame only, as wry adds its initialization scripts).
+#[cfg(target_os = "linux")]
+fn add_page_script(webview: &WebView, script: &str) {
+    use webkit2gtk::{
+        UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime,
+        WebViewExt,
+    };
+    use wry::WebViewExtUnix;
+
+    let Some(manager) = webview.webview().user_content_manager() else {
+        log::warn!(target: "webview", "a web view has no content manager");
+        return;
+    };
+    let script = UserScript::new(
+        script,
+        UserContentInjectedFrames::TopFrame,
+        UserScriptInjectionTime::Start,
+        &[],
+        &[],
+    );
+    manager.add_script(&script);
+}
+
+/// Other systems: the script arrives with the next view built.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn add_page_script(_webview: &WebView, _script: &str) {}
 
 /// Reload `webview`'s page when its web process dies (Linux): WebKitGTK
 /// leaves a blank view behind otherwise, with nothing in the log. A page
@@ -1166,10 +1223,6 @@ fn site_editor_page(uri: &str, proxy: &EventLoopProxy<UserEvent>) -> (u16, Strin
             let _ = proxy.send_event(UserEvent::CustomSites(sites));
             (200, html)
         }
-        site_editor::PageAction::Restart(html) => {
-            let _ = proxy.send_event(UserEvent::Restart);
-            (200, html)
-        }
         site_editor::PageAction::Forbidden => (403, "Forbidden".to_owned()),
         site_editor::PageAction::NotFound => (404, "Not found".to_owned()),
     }
@@ -1208,10 +1261,6 @@ fn settings_page_page(uri: &str, nonce: &str, proxy: &EventLoopProxy<UserEvent>)
             if !changes.is_empty() {
                 let _ = proxy.send_event(UserEvent::Settings(changes));
             }
-            (200, html)
-        }
-        settings_page::PageAction::Restart(html) => {
-            let _ = proxy.send_event(UserEvent::Restart);
             (200, html)
         }
         settings_page::PageAction::Forbidden => (403, "Forbidden".to_owned()),
