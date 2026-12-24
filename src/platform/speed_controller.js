@@ -13,16 +13,17 @@
 //
 // The keys act on the largest video on the page (a playing one first) and
 // are ignored while typing, with Ctrl/Alt/Shift/Meta held, and on live
-// streams, which cannot be sped up. A small overlay in the video's top-left
-// corner shows the speed; hovering it shows - and + buttons, and clicking the
-// number works like R.
+// streams, which cannot be sped up. A small overlay in a corner of the video
+// (top left unless Settings → Speed controls → Overlay corner says otherwise)
+// shows the speed; hovering it shows - and + buttons, and clicking the number
+// works like R.
 //
 // The chosen speed is remembered per site (localStorage) and applied once to
 // each newly loaded video, so a speed picked in the site's own menu is never
 // fought over.
 //
 // It runs on every page but stays idle while switched off (Settings → Speed
-// controls), for all sites or for this one. Rust fills in the settings
+// controls), for all sites or for this one. Corner and switches apply at once. Rust fills in the settings
 // (src/platform/mod.rs: `speed_controller_script`) and hands changed ones to
 // open pages through `window.__appSpeedController.apply`, also when a page
 // loads, so a page whose script predates a change gets it too.
@@ -33,7 +34,8 @@
   if (window.top !== window || window.__speedController) return;
   window.__speedController = true;
 
-  // { on: bool, offHosts: [domain, ...] }
+  // { on: bool, corner: 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right',
+  //   offHosts: [domain, ...] }
   let settings = __SETTINGS__;
   const pageHost = location.hostname;
   /** On for all sites, and not switched off for this one. */
@@ -48,6 +50,8 @@
   // Videos smaller than this (thumbnail previews) get no overlay.
   const MIN_OVERLAY_WIDTH = 200;
   const FLASH_MS = 1500;
+  // The overlay's distance from the video's edges, in CSS pixels.
+  const INSET = 8;
   const STORAGE_KEY = 'streamforge.speed';
 
   const clamp = (speed) => Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
@@ -86,7 +90,7 @@
   // ---------------------------------------------------------------------------
 
   const CSS = `
-    :host { all: initial; position: fixed; top: 0; left: 0; z-index: 2147483647; }
+    :host { all: initial; position: fixed; z-index: 2147483647; }
     :host([hidden]) { display: none; }
     .bar { display: flex; align-items: center; gap: 2px; padding: 3px;
       border-radius: 6px; background: rgba(0, 0, 0, 0.6); color: #fff;
@@ -161,7 +165,22 @@
       const parent = document.fullscreenElement || document.documentElement;
       if (host.parentNode !== parent) parent.append(host);
       label.textContent = `${current.playbackRate.toFixed(2)}x`;
-      host.style.transform = `translate(${Math.max(0, rect.left) + 8}px, ${Math.max(0, rect.top) + 8}px)`;
+      // Anchored by the corner's own sides, so the bar grows away from the
+      // corner when hovering shows its buttons. The video's part off screen
+      // does not count. Fixed positions are measured from the viewport less
+      // its scrollbars, which is what the root's client size is.
+      const [vertical, horizontal] = settings.corner.split('-');
+      const view = document.documentElement;
+      const gap = {
+        top: rect.top,
+        bottom: view.clientHeight - rect.bottom,
+        left: rect.left,
+        right: view.clientWidth - rect.right,
+      };
+      for (const side of ['top', 'bottom', 'left', 'right']) {
+        host.style[side] =
+          side === vertical || side === horizontal ? `${Math.max(0, gap[side]) + INSET}px` : 'auto';
+      }
     });
   };
 
@@ -279,7 +298,7 @@
     true,
   );
 
-  // New settings from the app: the overlay shows or hides at once.
+  // New settings from the app: the overlay shows, hides or moves at once.
   window.__appSpeedController = {
     apply(next) {
       settings = next;

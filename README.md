@@ -196,6 +196,7 @@ changes are overwritten when the app saves on exit.
     "customWindowTitle": "My Player",// optional; default follows the page title
     "zoomFactor": 1.0,
     "speedController": true,         // playback-speed keys and overlay (Settings → Speed controls)
+    "speedOverlayCorner": "top-left", // or top-right, bottom-left, bottom-right
     "keepPlayingAcrossSites": true   // a playing site keeps playing while you open another
   },
   "sideBySide": {                    // two sites at once (Settings → Side by side)
@@ -533,7 +534,10 @@ where WebKitGTK cannot load extensions.
 | `V` | show or hide the overlay |
 
 - The overlay in the video's top-left corner shows the speed; hover it for
-  `-` and `+` buttons, and click the number to reset.
+  `-` and `+` buttons, and click the number to reset. To move it to
+  another corner (away from a site's own buttons), pick one under
+  **Settings → Speed controls → Overlay corner** (saved as
+  `options.speedOverlayCorner`).
 - The keys act on the largest video on the page, and are ignored while you
   type and while Ctrl, Alt, Shift or the Windows key is held.
 - The speed is remembered per site and given to each newly loaded video
@@ -543,8 +547,8 @@ where WebKitGTK cannot load extensions.
   site's own buttons), uncheck that site under **Settings → Speed
   controls** (saved as `sites.<id>.speedControllerOff`). To turn it off
   everywhere, uncheck **Settings → Speed controls → Speed controls on
-  videos** (saved as `options.speedController`). Either change applies at
-  once, to the pages already open too.
+  videos** (saved as `options.speedController`). Each of these changes
+  applies at once, to the pages already open too.
 
 **Volume.** Kick and Pluto TV start every video at their own default
 volume, so the app remembers the volume and mute state there

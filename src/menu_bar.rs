@@ -38,6 +38,7 @@
 //! Its Settings menu leaves out the bundled extension and Twitch ad blocking
 //! (they need WebView2) and BetterTTV (not yet tried with WebKitGTK).
 
+use crate::config::OverlayCorner;
 use crate::extensions::Bundled;
 use crate::platform::Platform;
 use crate::youtube_tweaks::{Hide, Quality, Theme, Tweaks};
@@ -75,6 +76,8 @@ pub enum MenuBarAction {
     SiteVisible(Platform, bool),
     /// A site's checkbox under Settings → Speed controls now reads `on`.
     SiteSpeedController(Platform, bool),
+    /// A corner was picked under Settings → Speed controls → Overlay corner.
+    SpeedOverlayCorner(OverlayCorner),
     /// A checkbox under Settings → YouTube now reads `hidden`.
     YoutubeHide(Hide, bool),
     /// A quality was picked under Settings → YouTube → Quality.
@@ -125,11 +128,12 @@ impl Switch {
 type Toggle = (CheckMenuItem, Switch);
 
 /// One of a group of entries of which exactly one is checked (Settings →
-/// YouTube → Quality and Theme).
+/// YouTube → Quality and Theme, Settings → Speed controls → Overlay corner).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Quality(Quality),
     Theme(Theme),
+    Corner(OverlayCorner),
 }
 
 impl Choice {
@@ -143,6 +147,7 @@ impl Choice {
         match self {
             Choice::Quality(quality) => MenuBarAction::YoutubeQuality(quality),
             Choice::Theme(theme) => MenuBarAction::YoutubeTheme(theme),
+            Choice::Corner(corner) => MenuBarAction::SpeedOverlayCorner(corner),
         }
     }
 }
@@ -162,6 +167,8 @@ pub struct MenuBarOptions<'a> {
     /// The sites whose checkbox under Settings → Speed controls starts
     /// checked.
     pub speed_controller_sites: &'a [Platform],
+    /// The corner checked under Settings → Speed controls → Overlay corner.
+    pub speed_overlay_corner: OverlayCorner,
     /// Initial state of "SponsorBlock on YouTube".
     pub sponsorblock: bool,
     /// Initial state of "BetterTTV on Twitch".
@@ -182,7 +189,7 @@ pub struct MenuBar {
     menu: Menu,
     items: Vec<(MenuId, MenuBarAction)>,
     toggles: Vec<Toggle>,
-    /// Settings → YouTube → Quality and Theme.
+    /// Settings → YouTube → Quality and Theme, and the overlay corners.
     choices: Vec<(CheckMenuItem, Choice)>,
     /// The bundled extensions' settings entries, usable only while that
     /// extension is installed (see [`MenuBar::set_installed`]).
@@ -316,7 +323,7 @@ impl MenuBar {
             &mut toggles,
             &mut choices,
         ));
-        let _ = settings.append(&speed_submenu(&options, &mut toggles));
+        let _ = settings.append(&speed_submenu(&options, &mut toggles, &mut choices));
         let _ = settings.append(&sites_submenu(options.visible_sites, &mut toggles));
         let restart = MenuItem::new("Restart to apply", true, None);
         items.push((restart.id().clone(), MenuBarAction::Restart));
@@ -500,13 +507,15 @@ fn sites_submenu(visible: &[Platform], toggles: &mut Vec<Toggle>) -> tray_icon::
     sites
 }
 
-/// Settings → Speed controls: the switch for all sites, then one checkbox
-/// per site. Both apply at once: the app hands the change to the open pages.
+/// Settings → Speed controls: the switch for all sites, the overlay's
+/// corner (a group of which one is checked), then one checkbox per site.
+/// All apply at once: the app hands the change to the open pages.
 ///
 /// # Arguments
 ///
 /// * `options` - The initial states.
 /// * `toggles` - Gets the checkboxes.
+/// * `choices` - Gets the corner entries.
 ///
 /// # Returns
 ///
@@ -514,6 +523,7 @@ fn sites_submenu(visible: &[Platform], toggles: &mut Vec<Toggle>) -> tray_icon::
 fn speed_submenu(
     options: &MenuBarOptions<'_>,
     toggles: &mut Vec<Toggle>,
+    choices: &mut Vec<(CheckMenuItem, Choice)>,
 ) -> tray_icon::menu::Submenu {
     use tray_icon::menu::{PredefinedMenuItem, Submenu};
 
@@ -526,6 +536,14 @@ fn speed_submenu(
     );
     let _ = speed.append(&all);
     toggles.push((all, Switch::SpeedController));
+    let corner = Submenu::new("Overlay corner", true);
+    for choice in OverlayCorner::ALL {
+        let checked = choice == options.speed_overlay_corner;
+        let item = CheckMenuItem::new(choice.label(), true, checked, None);
+        let _ = corner.append(&item);
+        choices.push((item, Choice::Corner(choice)));
+    }
+    let _ = speed.append(&corner);
     let _ = speed.append(&PredefinedMenuItem::separator());
     for &platform in Platform::all() {
         let item = CheckMenuItem::new(
@@ -803,6 +821,7 @@ mod tests {
         keep_playing: true,
         speed_controller: true,
         speed_controller_sites: Platform::BUILT_IN,
+        speed_overlay_corner: OverlayCorner::TopLeft,
         sponsorblock: true,
         betterttv: true,
         twitch_adblock: true,
@@ -1011,7 +1030,8 @@ mod tests {
             checked,
             [
                 Choice::Quality(Quality::Hd1440),
-                Choice::Theme(Theme::Youtube)
+                Choice::Theme(Theme::Youtube),
+                Choice::Corner(OverlayCorner::TopLeft)
             ]
         );
     }

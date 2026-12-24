@@ -333,6 +333,10 @@ pub struct Options {
     /// the open pages.
     pub speed_controller: bool,
 
+    /// The corner of the video the speed overlay sits in (Settings → Speed
+    /// controls → Overlay corner). Applied at once to the open pages.
+    pub speed_overlay_corner: OverlayCorner,
+
     /// Switching site while something plays keeps it playing, hidden, until
     /// the new site plays (see src/views.rs). Switched under Settings.
     pub keep_playing_across_sites: bool,
@@ -356,8 +360,46 @@ impl Default for Options {
             custom_window_title: None,
             zoom_factor: 1.0,
             speed_controller: true,
+            speed_overlay_corner: OverlayCorner::default(),
             keep_playing_across_sites: true,
             extra: Map::new(),
+        }
+    }
+}
+
+/// The corner of the video the speed overlay sits in. Saved, and handed to
+/// the page script, as `"top-left"` and so on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OverlayCorner {
+    /// The default: clear of most players' own controls, which sit at the
+    /// bottom.
+    #[default]
+    TopLeft,
+    /// Top right.
+    TopRight,
+    /// Bottom left.
+    BottomLeft,
+    /// Bottom right.
+    BottomRight,
+}
+
+impl OverlayCorner {
+    /// Every corner, in menu order.
+    pub const ALL: [OverlayCorner; 4] = [
+        OverlayCorner::TopLeft,
+        OverlayCorner::TopRight,
+        OverlayCorner::BottomLeft,
+        OverlayCorner::BottomRight,
+    ];
+
+    /// The menu entry's label.
+    pub fn label(self) -> &'static str {
+        match self {
+            OverlayCorner::TopLeft => "Top left",
+            OverlayCorner::TopRight => "Top right",
+            OverlayCorner::BottomLeft => "Bottom left",
+            OverlayCorner::BottomRight => "Bottom right",
         }
     }
 }
@@ -1199,6 +1241,15 @@ impl Config {
         self.options.speed_controller = on;
     }
 
+    /// Put the speed overlay in another corner of the video (menu bar).
+    ///
+    /// # Arguments
+    ///
+    /// * `corner` - The new corner.
+    pub fn set_speed_overlay_corner(&mut self, corner: OverlayCorner) {
+        self.options.speed_overlay_corner = corner;
+    }
+
     /// True unless the speed controls are switched off for `platform`
     /// (Settings → Speed controls). The site's own setting: the speed
     /// controls also need `options.speedController`.
@@ -1615,6 +1666,22 @@ mod tests {
         let json = serde_json::to_value(&cfg).expect("serialises");
         assert_eq!(json["options"]["speedController"], false);
         assert_eq!(json["options"]["keepPlayingAcrossSites"], false);
+    }
+
+    #[test]
+    fn speed_overlay_corner_starts_top_left_and_saves_in_kebab_case() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.options().speed_overlay_corner, OverlayCorner::TopLeft);
+
+        cfg.set_speed_overlay_corner(OverlayCorner::BottomRight);
+
+        let json = serde_json::to_value(&cfg).expect("serialises");
+        assert_eq!(json["options"]["speedOverlayCorner"], "bottom-right");
+        let back: Config = serde_json::from_value(json).expect("parses");
+        assert_eq!(
+            back.options().speed_overlay_corner,
+            OverlayCorner::BottomRight
+        );
     }
 
     #[test]

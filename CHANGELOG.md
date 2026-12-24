@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Overlay corner**: **Settings → Speed controls → Overlay corner** puts
+  the speed overlay in any corner of the video, so it can stay clear of a
+  site's own buttons without switching the controls off. Saved as
+  `options.speedOverlayCorner`; applies at once to the open pages.
+
 ### Changed
 
 - **Speed controls per site**: **Settings → Speed controls** now holds the

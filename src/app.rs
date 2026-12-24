@@ -177,6 +177,7 @@ impl App {
                 keep_playing: cfg.options().keep_playing_across_sites,
                 speed_controller: cfg.options().speed_controller,
                 speed_controller_sites: &speed_controller_sites,
+                speed_overlay_corner: cfg.options().speed_overlay_corner,
                 sponsorblock: cfg.youtube().sponsor_block,
                 betterttv: cfg.twitch().better_ttv,
                 twitch_adblock: cfg.twitch().adblock.enabled,
@@ -1033,6 +1034,11 @@ impl App {
                     self.save_now();
                     self.apply_speed_controller();
                 }
+            }
+            MenuBarAction::SpeedOverlayCorner(corner) => {
+                self.cfg.set_speed_overlay_corner(corner);
+                self.save_now();
+                self.apply_speed_controller();
             }
             MenuBarAction::Restart => self.restart_app(control_flow),
             MenuBarAction::YoutubeHide(part, hidden) => {

@@ -526,7 +526,7 @@ pub fn speed_controller_apply_js(cfg: &Config) -> String {
 }
 
 /// The speed controller's settings as a JavaScript object literal: whether
-/// it is on, and the hosts of the sites it is switched off for (each
+/// it is on, the overlay's corner, and the hosts of the sites it is switched off for (each
 /// site's domain, or for Jellyfin, which has none, its servers' hosts).
 fn speed_settings(cfg: &Config) -> String {
     // `Cow` holds the built-in domains borrowed and the server hosts owned,
@@ -546,7 +546,13 @@ fn speed_settings(cfg: &Config) -> String {
         }
     }
     // JSON is also a valid JavaScript object literal.
-    serde_json::json!({ "on": cfg.options().speed_controller, "offHosts": off_hosts }).to_string()
+    let options = cfg.options();
+    serde_json::json!({
+        "on": options.speed_controller,
+        "corner": options.speed_overlay_corner,
+        "offHosts": off_hosts,
+    })
+    .to_string()
 }
 
 /// volume_memory.js, told the domains of the sites that forget the volume.
@@ -682,7 +688,9 @@ mod tests {
 
         let script = speed_controller_script(&off);
 
-        assert!(script.contains(r#"let settings = {"offHosts":[],"on":false};"#));
+        assert!(
+            script.contains(r#"let settings = {"corner":"top-left","offHosts":[],"on":false};"#)
+        );
         assert!(
             page_scripts(&off)
                 .iter()
@@ -690,7 +698,7 @@ mod tests {
         );
         assert_eq!(
             speed_controller_apply_js(&off),
-            r#"window.__appSpeedController?.apply({"offHosts":[],"on":false});"#
+            r#"window.__appSpeedController?.apply({"corner":"top-left","offHosts":[],"on":false});"#
         );
     }
 
@@ -723,9 +731,18 @@ mod tests {
         let none_off = speed_controller_script(&Config::default());
         let kick_off = speed_controller_script(&cfg);
 
-        assert!(none_off.contains(r#"{"offHosts":[],"on":true}"#));
-        assert!(kick_off.contains(r#"{"offHosts":["kick.com"],"on":true}"#));
+        assert!(none_off.contains(r#""offHosts":[],"on":true}"#));
+        assert!(kick_off.contains(r#""offHosts":["kick.com"],"on":true}"#));
         assert!(!kick_off.contains("__SETTINGS__"));
+    }
+
+    #[test]
+    fn speed_controller_is_told_the_overlay_corner() {
+        let mut cfg = Config::default();
+        cfg.set_speed_overlay_corner(crate::config::OverlayCorner::BottomRight);
+
+        assert!(speed_controller_script(&cfg).contains(r#"{"corner":"bottom-right","#));
+        assert!(speed_controller_apply_js(&cfg).contains(r#"{"corner":"bottom-right","#));
     }
 
     #[test]
