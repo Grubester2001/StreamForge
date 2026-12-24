@@ -12,6 +12,11 @@ All notable changes to this project are documented here. The format follows
   the speed overlay in any corner of the video, so it can stay clear of a
   site's own buttons without switching the controls off. Saved as
   `options.speedOverlayCorner`; applies at once to the open pages.
+- **Edit a site** in the Add sites window: each of your sites has an
+  **Edit** button that fills the form with it, to change its name, home
+  page, domain or sign-in domains in place instead of removing and adding
+  it again. The site keeps its last page and its switches unless its
+  domain changes.
 
 ### Changed
 

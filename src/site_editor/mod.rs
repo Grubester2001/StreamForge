@@ -1,9 +1,9 @@
 //! The Add sites window (Settings → Add sites…): the user's own sites,
-//! added and removed without editing config.json.
+//! added, changed and removed without editing config.json.
 //!
 //! The window shows one of the app's own pages, answered from Rust like
 //! the Jellyfin pages (src/jellyfin): [`PAGE_URL`] lists the sites and has
-//! a form for a new one, and its buttons send plain form requests back to
+//! a form for a new one, or for the site being edited, and its buttons send plain form requests back to
 //! the app, guarded by a token. [`page`] answers each request; the app
 //! saves the new list ([`PageAction::Save`]) and restarts on request, as
 //! the site table is filled once at startup (src/platform).
@@ -77,14 +77,14 @@ pub enum SiteFormError {
     #[error("\"{0}\" is not a web address like https://watch.example.com/live.")]
     BadHome(String),
     /// A site with this id (its domain) is already in the list.
-    #[error("{0} is already added; remove it first to change it.")]
+    #[error("{0} is already added; use its Edit button to change it.")]
     Taken(String),
     /// The site table would refuse it.
     #[error("{0}")]
     Site(#[from] CustomSiteError),
 }
 
-/// What was typed into the new-site form.
+/// What was typed into the site form.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SiteForm {
     /// The site's name, for the menus.
@@ -95,11 +95,24 @@ pub struct SiteForm {
     pub domain: String,
     /// Sign-in domains, separated by spaces or commas.
     pub sign_in: String,
+    /// The id of the site being changed; empty for a new site.
+    pub editing: String,
 }
 
 impl SiteForm {
+    /// The form filled in to change `site`.
+    fn from_site(site: &CustomSite) -> Self {
+        Self {
+            name: site.name.clone(),
+            home: site.home.clone(),
+            domain: site.domain.clone(),
+            sign_in: site.sign_in.join(" "),
+            editing: site.id.clone(),
+        }
+    }
+
     /// The form's fields from a request's query (`name`, `home`,
-    /// `domain`, `signIn`); missing ones are empty.
+    /// `domain`, `signIn`, `editing`); missing ones are empty.
     fn from_url(url: &Url) -> Self {
         let mut form = Self::default();
         // `query_pairs` decodes `%20`, `+` and the like, as a browser would.
@@ -109,6 +122,7 @@ impl SiteForm {
                 "home" => &mut form.home,
                 "domain" => &mut form.domain,
                 "signIn" => &mut form.sign_in,
+                "editing" => &mut form.editing,
                 _ => continue,
             };
             value.as_ref().clone_into(field);
@@ -121,12 +135,13 @@ impl SiteForm {
 /// sites already added.
 ///
 /// The site's id is its domain (`ppv.st`, `watch.example.com`), so each
-/// domain is added once.
+/// domain is added once. The site being edited (`form.editing`) may keep
+/// its own.
 ///
 /// # Arguments
 ///
 /// * `form` - What was typed.
-/// * `existing` - The sites already in the list.
+/// * `existing` - The sites already in the list, the edited one included.
 ///
 /// # Returns
 ///
@@ -186,7 +201,10 @@ pub fn new_site(form: &SiteForm, existing: &[CustomSite]) -> Result<CustomSite, 
         domain,
         sign_in,
     };
-    if let Some(taken) = existing.iter().find(|other| other.id == site.id) {
+    if let Some(taken) = existing
+        .iter()
+        .find(|other| other.id == site.id && other.id != form.editing)
+    {
         return Err(SiteFormError::Taken(taken.name.clone()));
     }
     platform::validate(&site)?;
@@ -272,17 +290,36 @@ fn page_for(url: &str, state: &State, token: &str) -> PageAction {
     }
     match path {
         "/sites" => PageAction::Show(show(&state.current, &SiteForm::default(), None)),
+        "/sites/edit" => {
+            let id = param("id").unwrap_or_default();
+            // A site removed meanwhile (in another window) leaves the form
+            // empty, for a new site.
+            let form = state
+                .current
+                .iter()
+                .find(|site| site.id == id)
+                .map(SiteForm::from_site)
+                .unwrap_or_default();
+            PageAction::Show(show(&state.current, &form, None))
+        }
         "/sites/add" => {
             let form = SiteForm::from_url(&url);
             match new_site(&form, &state.current) {
                 Ok(site) => {
                     let mut sites = state.current.clone();
-                    sites.push(site);
+                    // An edit replaces the site in place; one removed
+                    // meanwhile is added again.
+                    match sites.iter_mut().find(|old| old.id == form.editing) {
+                        Some(old) => *old = site,
+                        None => sites.push(site),
+                    }
                     // The order config.json gives them at the next start.
                     sites.sort_by(|a, b| a.id.cmp(&b.id));
-                    PageAction::Save {
-                        html: show(&sites, &SiteForm::default(), None),
-                        sites,
+                    let html = show(&sites, &SiteForm::default(), None);
+                    if sites == state.current {
+                        PageAction::Show(html)
+                    } else {
+                        PageAction::Save { html, sites }
                     }
                 }
                 Err(err) => PageAction::Show(show(&state.current, &form, Some(&err.to_string()))),
@@ -315,7 +352,8 @@ const RESTARTING: &str = "<!doctype html><html lang=\"en\"><meta charset=\"utf-8
      <p>Restarting StreamForge…</p></body></html>";
 
 /// The page: `sites` listed, a restart notice when they differ from
-/// `started`, and the form filled with `form` and `error`.
+/// `started`, and the form filled with `form` and `error`: for a new
+/// site, or for changing the one `form.editing` names.
 fn page_html(
     sites: &[CustomSite],
     started: &[CustomSite],
@@ -342,11 +380,23 @@ fn page_html(
     let error = error
         .map(|e| format!("<p class=\"error\">{}</p>", escape_html(e)))
         .unwrap_or_default();
+    let (form_title, submit, cancel) = if form.editing.is_empty() {
+        ("New site", "Add site", String::new())
+    } else {
+        (
+            "Edit site",
+            "Save changes",
+            format!("<a class=\"cancel\" href=\"{PAGES_ORIGIN}sites\">Cancel</a>"),
+        )
+    };
     // The app's own values first and the typed ones last, so nothing typed
     // can stand in for a placeholder that is still to be filled.
     include_str!("page.html")
         .replace("{{ADD_URL}}", &format!("{PAGES_ORIGIN}sites/add"))
         .replace("{{TOKEN}}", token)
+        .replace("{{FORM_TITLE}}", form_title)
+        .replace("{{SUBMIT}}", submit)
+        .replace("{{CANCEL}}", &cancel)
         .replace("{{NOTICE}}", &notice)
         .replace("{{ERROR}}", &error)
         .replace("{{SITES}}", &list)
@@ -354,10 +404,11 @@ fn page_html(
         .replace("{{HOME}}", &escape_html(&form.home))
         .replace("{{DOMAIN}}", &escape_html(&form.domain))
         .replace("{{SIGN_IN}}", &escape_html(&form.sign_in))
+        .replace("{{EDITING}}", &escape_html(&form.editing))
 }
 
 /// One site's row: name, home page, why it was not added (a hand edit
-/// the table refused), and its Remove button.
+/// the table refused), and its Edit and Remove buttons.
 fn site_item(site: &CustomSite, token: &str) -> String {
     let refused = platform::validate(site)
         .err()
@@ -370,6 +421,10 @@ fn site_item(site: &CustomSite, token: &str) -> String {
         .unwrap_or_default();
     format!(
         "<li><div><strong>{name}</strong><span class=\"url\">{home}</span>{refused}</div>\
+         <form method=\"get\" action=\"{PAGES_ORIGIN}sites/edit\">\
+         <input type=\"hidden\" name=\"id\" value=\"{id}\">\
+         <input type=\"hidden\" name=\"token\" value=\"{token}\">\
+         <button type=\"submit\" class=\"secondary\">Edit</button></form>\
          <form method=\"get\" action=\"{PAGES_ORIGIN}sites/remove\">\
          <input type=\"hidden\" name=\"id\" value=\"{id}\">\
          <input type=\"hidden\" name=\"token\" value=\"{token}\">\
@@ -490,6 +545,7 @@ mod tests {
         for path in [
             "/sites/add?name=X&home=x.com",
             "/sites/remove?id=ppv.st",
+            "/sites/edit?id=ppv.st",
             "/sites/restart",
         ] {
             assert_eq!(page_for(&at(path), &state, "secret"), PageAction::Forbidden);
@@ -556,6 +612,68 @@ mod tests {
             PageAction::Save { html, sites } if sites == only_a && !html.contains("Restart now")
         ));
         assert!(matches!(unknown, PageAction::Show(_)));
+    }
+
+    #[test]
+    fn edit_fills_the_form_with_the_site() {
+        let saved = [CustomSite {
+            sign_in: vec!["auth.ppv.st".into(), "login.ppv.st".into()],
+            ..site("ppv.st", "PPV")
+        }];
+
+        let action = page_for(
+            &at("/sites/edit?id=ppv.st&token=t"),
+            &state(&saved, &saved),
+            "t",
+        );
+
+        let PageAction::Show(html) = action else {
+            panic!("expected a page, got {action:?}");
+        };
+        assert!(html.contains("Edit site") && html.contains("Save changes"));
+        assert!(html.contains("name=\"editing\" value=\"ppv.st\""));
+        assert!(html.contains("value=\"auth.ppv.st login.ppv.st\""));
+        assert!(html.contains(">Cancel</a>"));
+    }
+
+    #[test]
+    fn saving_an_edit_replaces_the_site_in_place() {
+        let saved = [site("a.example.com", "A"), site("b.example.com", "B")];
+        let state = state(&saved, &saved);
+
+        let renamed = page_for(
+            &at("/sites/add?editing=a.example.com&name=Alpha&home=a.example.com%2Ftv&token=t"),
+            &state,
+            "t",
+        );
+        let unchanged = page_for(
+            &at(
+                "/sites/add?editing=b.example.com&name=B&home=https%3A%2F%2Fb.example.com%2F&token=t",
+            ),
+            &state,
+            "t",
+        );
+        let onto_another = page_for(
+            &at("/sites/add?editing=a.example.com&name=A&home=b.example.com&token=t"),
+            &state,
+            "t",
+        );
+
+        let PageAction::Save { html, sites } = renamed else {
+            panic!("expected a save, got {renamed:?}");
+        };
+        assert_eq!(sites.len(), 2);
+        assert_eq!(
+            (sites[0].name.as_str(), sites[0].home.as_str()),
+            ("Alpha", "https://a.example.com/tv")
+        );
+        assert!(html.contains("New site") && html.contains("Restart now"));
+        assert!(matches!(unchanged, PageAction::Show(html) if !html.contains("Restart now")));
+        assert!(matches!(
+            onto_another,
+            PageAction::Show(html) if html.contains("B is already added")
+                && html.contains("name=\"editing\" value=\"a.example.com\"")
+        ));
     }
 
     #[test]

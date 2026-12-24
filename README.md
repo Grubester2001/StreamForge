@@ -391,9 +391,11 @@ inside the Brave browser).
 
 **Settings → Add sites…** opens a window for this: enter the site's name
 and home page (the domain is taken from the home page unless you give
-one), and **Add site**. The window lists the sites you added, each with a
-**Remove** button, and says why one it lists was not added. Changes apply
-at the next start; **Restart now** restarts the app for you.
+one), and **Add site**. The window lists the sites you added, each with
+**Edit** and **Remove** buttons, and says why one it lists was not added.
+**Edit** fills the form with the site, to change its name, home page,
+domain or sign-in domains in place; it keeps its last page and its
+switches unless its domain changes. Changes apply at the next start; **Restart now** restarts the app for you.
 
 The window writes config.json, where an entry under `sites` with a
 `name`, a `home` page and a `domain` adds a site, after the built-in
